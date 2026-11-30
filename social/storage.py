@@ -258,8 +258,11 @@ def _inspect_media(data, filename, settings):
         frame_count = sum(1 for _ in container.decode(video))
         if not frame_count or not container.duration:
             raise ValueError("Empty or invalid video stream")
+        from .video_provenance import read_video_provenance
+
         return {
             "mime": VIDEO_MIMES[suffix],
+            **({"embedded_provenance": read_video_provenance(data)} if VIDEO_MIMES[suffix] == "video/mp4" else {}),
             "width": codec.width,
             "height": codec.height,
             "bytes": len(data),

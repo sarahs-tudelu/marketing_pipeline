@@ -50,7 +50,7 @@ CHECKS = {
         "The caption reads like a customer quote, and no customer permission is recorded.",
         "caption",
     ),
-    "disclosure": ("The AI label can't be applied on this platform.", "recheck"),
+    "disclosure": ("Studio could not verify the required AI disclosure.", "recheck"),
     "rights": ("Media rights or customer permission are missing or expired.", "media"),
     "media": ("The media doesn't meet this platform's format limits.", "media"),
     "provenance_integrity": ("The media file changed after it was saved.", "media"),

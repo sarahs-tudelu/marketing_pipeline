@@ -66,7 +66,7 @@ def inspect_xmp(info):
         derived = rdf.find("rdf:Description/xmpMM:DerivedFrom/stRef:documentID", NS)
         result["derived_from"] = (derived.text or "")[:100] if derived is not None else ""
     except (ET.ParseError, ValueError, TypeError, UnicodeError):
-        result["error"] = "Image XMP could not be safely or unambiguously read"
+        result["error"] = "Embedded XMP could not be safely or unambiguously read"
     return result
 
 
@@ -77,7 +77,7 @@ def read_image_provenance(data):
 
 def declaration_xmp(source, generator, source_checksum):
     if source not in TYPES or not generator or not re.fullmatch(r"[a-f0-9]{64}", source_checksum):
-        raise ValueError("An AI source, generator and original checksum are required for image disclosure")
+        raise ValueError("An AI source, generator and original checksum are required for embedded disclosure")
     root = ET.Element(tag("x", "xmpmeta"))
     rdf = ET.SubElement(root, tag("rdf", "RDF"))
     description = ET.SubElement(rdf, tag("rdf", "Description"), {tag("rdf", "about"): ""})
@@ -92,24 +92,28 @@ def declaration_xmp(source, generator, source_checksum):
 def verify_asset_metadata(asset, settings):
     """Re-read the stored file. Database flags or cached metadata never constitute byte evidence."""
     from .storage import storage
+    from .video_provenance import read_video_provenance
 
     evidence = {"asset_id": asset.id, "asset_checksum": asset.checksum, "byte_verified": False}
-    if not asset.media["mime"].startswith("image/"):
-        return evidence | {"reason": "Embedded video provenance is not verified by the image metadata checker"}
+
+    video = asset.media["mime"] == "video/mp4"
+    if not video and not asset.media["mime"].startswith("image/"):
+        return evidence | {"reason": "Use an MP4 delivery copy to verify video disclosure."}
+    kind = "video" if video else "image"
     if settings is None:
-        return evidence | {"reason": "Storage settings are required to verify embedded image provenance"}
+        return evidence | {"reason": f"Storage settings are required to verify embedded {kind} provenance"}
     store = storage(settings)
     try:
         data = store.read(asset.storage_key)
         if hashlib.sha256(data).hexdigest() != asset.checksum:
             return evidence | {"reason": "File checksum differs from the asset record"}
-        observed = read_image_provenance(data)
+        observed = read_video_provenance(data) if video else read_image_provenance(data)
         valid = observed["ai_declared"] and observed["digital_source_type"] == TYPES.get(asset.source)
         return evidence | observed | {"byte_verified": valid,
                                      "reason": "IPTC AI declaration verified in delivered bytes" if valid else
-                                     "Missing, invalid or inconsistent IPTC AI-source declaration in image bytes"}
+                                     observed.get("error") or f"Missing, invalid or inconsistent IPTC AI-source declaration in {kind} bytes"}
     except Exception:
-        return evidence | {"reason": "Embedded image provenance could not be read; check storage and retry"}
+        return evidence | {"reason": f"Embedded {kind} provenance could not be read. Check storage and retry."}
     finally:
         if hasattr(store, "client"):
             store.client.close()

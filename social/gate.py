@@ -482,6 +482,12 @@ def run_gate(db, settings, post, *, human_actor=None, **kwargs):
     if post.status != "generated":
         db.rollback()
         raise PostConflict("This post has already changed status. Refresh its page before running checks.")
+    from .video_provenance import prepare_video_declarations
+
+    if prepare_video_declarations(db, settings, post) and human_actor:
+        # The approval was for the old file. Show the checked delivery copy for a fresh approval.
+        human_actor = None
+        post.human_review_required = True
     results, assets = evaluate(db, settings, post, **kwargs)
     transition(db, post, "checked", "Automated checks completed")
     failures = [c.name for c in results if not c.passed]
