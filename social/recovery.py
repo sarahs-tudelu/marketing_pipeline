@@ -30,6 +30,7 @@ CAPTION_REASONS = {
     "Caption parts need nonempty text within the supported length": "The writer returned an empty or overlong line.",
     "Caption parts must be objects": "The writer's answer wasn't in the expected format.",
     "Composed caption parts need kind, text and fact_ids": "The writer's answer wasn't in the expected format.",
+    "Topical hashtags must be one part of #Tags with no citations": "The hashtags aren't one line of plain #Tags without numbers.",
 }
 
 # check name: (what went wrong, what fixes it). Fix kinds pick the buttons on the post page.
@@ -39,7 +40,8 @@ CHECKS = {
     "media_urls": ("The platform couldn't load the media file from storage.", "recheck"),
     "length": ("The caption is longer than this platform allows.", "caption"),
     "hashtags": (
-        "The caption has too many hashtags, or ones that aren't approved for this platform.",
+        "The caption has too many hashtags, a banned phrase in a hashtag, or one that isn't the platform's "
+        "brand hashtag or listed in the post's hashtags.",
         "caption",
     ),
     "mentions_links": ("The caption has @mentions or links this platform's settings don't allow.", "caption"),

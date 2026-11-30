@@ -125,11 +125,45 @@ def number_tokens(value):
     return set(re.findall(r"(?<!\w)\d+(?:[.,]\d+)*(?:%)?", value))
 
 
+# A topical tag the writer chose: letters first, no digits (quantities need cited facts), 3 to 40 characters.
+HASHTAG_RE = re.compile(r"[^\W\d_][^\W\d]{2,39}")
+
+
+def hashtag_line(text):
+    """True when text is only topical #Tags, the shape of a hashtags part."""
+    tags = text.split()
+    return bool(tags) and all(t.startswith("#") and HASHTAG_RE.fullmatch(t[1:]) for t in tags)
+
+
+def hashtag_part(tags, brand, slots):
+    """The writer's topical hashtags as a caption part, after the brand hashtags, within the platform's room."""
+    taken = {t.casefold() for t in brand}
+    chosen = []
+    for tag in tags if isinstance(tags, list) else []:
+        tag = tag.strip().lstrip("#") if isinstance(tag, str) else ""
+        if HASHTAG_RE.fullmatch(tag) and tag.casefold() not in taken:
+            taken.add(tag.casefold())
+            chosen.append(tag)
+    chosen = chosen[: max(slots, 0)]
+    return {"kind": "hashtags", "text": " ".join("#" + t for t in chosen), "fact_ids": []} if chosen else None
+
+
+def content_hashtags(parts):
+    return [
+        tag.lstrip("#")
+        for part in parts
+        if isinstance(part, dict) and part.get("kind") == "hashtags"
+        for tag in part.get("text", "").split()
+    ]
+
+
 def validate_parts(parts, facts):
     if not isinstance(parts, list) or not parts or len(parts) > 12:
         raise ValueError("A caption needs between one and twelve source-linked parts")
     by_id = {f.id: f for f in facts.facts}
     creative = composed(parts)
+    if sum(isinstance(p, dict) and p.get("kind") == "hashtags" for p in parts) > 1:
+        raise ValueError("Topical hashtags must be one part of #Tags with no citations")
     for part in parts:
         if not isinstance(part, dict):
             raise ValueError("Caption parts must be objects")
@@ -144,8 +178,12 @@ def validate_parts(parts, facts):
             if text not in [fact.text, *fact.variants]:
                 raise ValueError("Legacy caption parts must exactly match an approved fact/variant")
             continue
-        if part.get("kind") not in {"claim", "copy"} or "fact_id" in part or "fact_ids" not in part:
+        if part.get("kind") not in {"claim", "copy", "hashtags"} or "fact_id" in part or "fact_ids" not in part:
             raise ValueError("Composed caption parts need kind, text and fact_ids")
+        if part["kind"] == "hashtags":
+            if ids or not hashtag_line(text):
+                raise ValueError("Topical hashtags must be one part of #Tags with no citations")
+            continue
         if (part["kind"] == "claim") != bool(ids):
             raise ValueError("Claims require fact IDs; nonfactual copy must use an empty citation list")
         cited = [by_id[id] for id in ids]
@@ -162,21 +200,23 @@ def validate_parts(parts, facts):
 
 def render(parts, profile, facts, platform, settings):
     validate_parts(parts, facts)
-    texts = [part["text"] for part in parts]
+    texts = [part["text"] for part in parts if part.get("kind") != "hashtags"]
     # Existing saved captions keep their original rendering. New copy has its own opening and rhythm.
     lines = texts if composed(parts) else [profile.lead_in, " ".join(texts)]
-    lines.extend(caption_footer(caption_fact_ids(parts), profile, facts, platform, settings))
+    lines.extend(caption_footer(caption_fact_ids(parts), profile, facts, platform, settings,
+                                content_hashtags(parts)))
     return "\n\n".join(lines)
 
 
-def caption_footer(fact_ids, profile, facts, platform, settings):
+def caption_footer(fact_ids, profile, facts, platform, settings, topical=()):
     by_id = {f.id: f for f in facts.facts}
     lines = []
     if profile.allow_links and (platform != "x" or settings.x_include_links):
         links = [by_id[id].url for id in fact_ids if id in by_id and by_id[id].url]
         lines.extend(dict.fromkeys(links))
     lines.extend(facts.required_disclaimers)
-    tags = facts.hashtags.get(platform, [])[: profile.hashtag_limit]
+    # Brand hashtags first; the writer's topical ones follow and the hashtag check enforces the limit.
+    tags = list(dict.fromkeys(facts.hashtags.get(platform, [])[: profile.hashtag_limit] + list(topical)))
     if tags:
         lines.append(" ".join("#" + t.lstrip("#") for t in tags))
     return lines

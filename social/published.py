@@ -21,6 +21,7 @@ from .facts import (
     caption_footer,
     composed,
     content_digest,
+    hashtag_line,
     part_fact_ids,
     render,
 )
@@ -89,9 +90,14 @@ def editable_parts(settings, post, facts):
     parts = [{"text": p["text"], "fact_ids": part_fact_ids(p)} for p in post.parts or []]
     if not parts:
         ids = post.fact_ids or []
-        footer = caption_footer(ids, profiles(settings)[post.platform], facts, post.platform, settings)
+        # Topical hashtags follow the brand hashtag on the last line; keep them editable as their own line.
+        last = post.caption.rsplit("\n\n", 1)[-1]
+        brand = facts.hashtags.get(post.platform, [])
+        topical = [t for t in last.split() if t.lstrip("#") not in brand] if hashtag_line(last) else []
+        footer = caption_footer(ids, profiles(settings)[post.platform], facts, post.platform, settings,
+                                [t.lstrip("#") for t in topical])
         text = post.caption.removesuffix("\n\n" + "\n\n".join(footer)) if footer else post.caption
-        return [{"text": text, "fact_ids": ids}]
+        return [{"text": text, "fact_ids": ids}] + ([{"text": " ".join(topical), "fact_ids": []}] if topical else [])
     if not composed(post.parts):
         parts.insert(0, {"text": profiles(settings)[post.platform].lead_in, "fact_ids": []})
     return parts
@@ -116,7 +122,9 @@ def form_parts(form):
     for i, value in enumerate(form.getlist("part_text")):
         if text := str(value).strip():
             ids = list(dict.fromkeys(form.getlist(f"citations_{i}")))
-            result.append({"kind": "claim" if ids else "copy", "text": text, "fact_ids": ids})
+            # A paragraph of only #Tags is the topical hashtags line, shown after the brand hashtag.
+            kind = "claim" if ids else "hashtags" if hashtag_line(text) else "copy"
+            result.append({"kind": kind, "text": text, "fact_ids": ids})
     return result
 
 

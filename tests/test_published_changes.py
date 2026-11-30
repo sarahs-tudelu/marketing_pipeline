@@ -364,8 +364,10 @@ def test_legacy_caption_opens_without_doubling_footer(db, settings, published_po
     post = published_post
     post.parts = []
     db.commit()
-    (row,) = published.context(db, settings, post)["edit_parts"]
-    assert row["fact_ids"] == post.fact_ids and "Internal demo." not in row["text"]
+    # The fixture's topical hashtags open as their own line after the caption body.
+    row, tags = published.context(db, settings, post)["edit_parts"]
+    assert row["fact_ids"] == post.fact_ids and "Internal demo." not in row["text"] and "#" not in row["text"]
+    assert tags["text"].startswith("#") and not tags["fact_ids"]
 
 
 def test_crm_editor_cannot_manage_published_post(db, settings, published_post, monkeypatch):

@@ -11,7 +11,16 @@ from . import usage
 from .audio_review import review_audio
 from .config import REAL_MEDIA_ONLY, profiles
 from .db import now, uid
-from .facts import Facts, active, caption_fact_ids, composed, content_digest, part_fact_ids, render
+from .facts import (
+    Facts,
+    active,
+    caption_fact_ids,
+    composed,
+    content_digest,
+    content_hashtags,
+    part_fact_ids,
+    render,
+)
 from .image_provenance import verify_asset_metadata
 from .lifecycle import PostConflict, lock_post, transition
 from .models import CheckResult, FactSheet, Post
@@ -228,14 +237,19 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         ),
     )
     hashtags = re.findall(r"#\w+", post.caption)
-    check(
-        "hashtags",
-        lambda: (
-            len(hashtags) <= profile.hashtag_limit
-            and all(t.lstrip("#") in facts.hashtags.get(post.platform, []) for t in hashtags),
-            {"hashtags": hashtags},
-        ),
-    )
+
+    def hashtag_rules():
+        # Brand hashtags are approved per platform; topical ones come from the post's hashtags part, which
+        # the caption review checks like any other copy.
+        topical = content_hashtags(post.parts)
+        allowed = set(facts.hashtags.get(post.platform, [])) | set(topical)
+        squashed = [re.sub(r"[\W_]+", "", p.casefold()) for p in facts.banned_phrases]
+        banned = [t for t in hashtags if any(p and p in t.casefold() for p in squashed)]
+        return len(hashtags) <= profile.hashtag_limit and all(
+            t.lstrip("#") in allowed for t in hashtags
+        ) and not banned, {"hashtags": hashtags, "topical": topical, "matches": banned}
+
+    check("hashtags", hashtag_rules)
     check(
         "mentions_links",
         lambda: (

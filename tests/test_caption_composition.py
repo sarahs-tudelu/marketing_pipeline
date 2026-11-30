@@ -181,3 +181,119 @@ def test_generation_uses_different_style_briefs_and_recent_captions(db, settings
     assert all(post.caption in context["recent_captions"] for context in contexts)
     for key in ("opening", "tone", "angle", "punctuation", "rhythm"):
         assert len({context["style_brief"][key] for context in contexts}) > 1
+
+
+def test_caption_context_describes_media_without_production_notes(db, settings, post, assets):
+    contexts = []
+
+    class Capture(Providers):
+        def caption(self, context):
+            contexts.append(context)
+            return super().caption(context)
+
+    assets[0].tags = assets[0].tags | {
+        "creative_brief": {"prompt": "Dinner on a rooftop terrace", "concept": "", "kind": "promotional"},
+        "video_sequence": [
+            {"index": 0, "duration": 4, "prompt": "Rods above the roof run up to higher wall anchors",
+             "shot": {"setting": "a rooftop terrace at dusk", "system": "Pergolas",
+                      "configuration": "fixed louvers at 45 degrees"}},
+            {"index": 1, "duration": 3, "original_asset_id": "original", "original_kind": "video"},
+        ],
+        "end_card": {"seconds": 3},
+    }
+    selected = draft(db, "linkedin", "Media story", [assets[0].id], post.facts_id, product="demo")
+    generate(db, settings, selected, providers=Capture(settings))
+    context = contexts[0]
+    [media] = context["media"]
+    assert media["idea"] == "Dinner on a rooftop terrace" and media["product"] == "demo"
+    assert media["scenes"] == [
+        {"seconds": 4, "setting": "a rooftop terrace at dusk", "system": "Pergolas"},
+        {"seconds": 3, "footage": "original company video"},
+    ]
+    assert media["ends_with"] == "the Tudelu logo"
+    sent = json.dumps(context)
+    assert "wall anchors" not in sent and "45 degrees" not in sent
+    # Company media is described for the writer too, not only AI media.
+    assert context["visual_context"][0]["asset_id"] == assets[0].id
+    assert context["hashtag_rules"] == {"brand": ["Tudelu"], "content_slots": 2}
+    assert context["banned_phrases"]
+
+
+def test_writer_receives_each_facts_review_limits(db, settings, post):
+    from social.pipeline import fact_limits
+
+    facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
+    facts.products = [{"id": "demo", "claim_provenance": {"demo.context": {"limits": "No performance claim."}}}]
+    assert fact_limits(facts) == {"demo.context": "No performance claim."}
+
+
+def test_topical_hashtags_follow_the_brand_hashtag_and_pass_the_gate(db, settings, post):
+    assert post.parts[-1] == {"kind": "hashtags", "text": "#ArchitecturalDesign #DesignInspiration", "fact_ids": []}
+    assert post.caption.endswith("\n\n#Tudelu #ArchitecturalDesign #DesignInspiration")
+    results = run_gate(db, settings, post)
+    assert post.status == "approved"
+    assert next(c for c in results if c.name == "hashtags").details["topical"] == [
+        "ArchitecturalDesign", "DesignInspiration"
+    ]
+
+
+def test_writer_hashtags_are_cleaned_and_kept_within_the_platform_limit(settings):
+    parts = composed_parts()
+    response = {"parts": parts, "hashtags": ["#OutdoorLiving", "tudelu", "3DDesign", "two words", "PergolaDesign",
+                                            "OneTooMany"]}
+    claude = Claude(
+        settings.model_copy(update={"anthropic_api_key": SecretStr("fixture")}),
+        httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(response)}]}
+        ))),
+    )
+    written = claude.generate({"platform": "linkedin", "hashtag_rules": {"brand": ["Tudelu"], "content_slots": 2}})
+    assert written == [*parts, {"kind": "hashtags", "text": "#OutdoorLiving #PergolaDesign", "fact_ids": []}]
+    assert claude.generate({"platform": "pinterest", "hashtag_rules": {"brand": [], "content_slots": 0}}) == parts
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        {"kind": "hashtags", "text": "#Patio", "fact_ids": ["company.name"]},
+        {"kind": "hashtags", "text": "#Patio2026", "fact_ids": []},
+        {"kind": "hashtags", "text": "Patio", "fact_ids": []},
+    ],
+)
+def test_hashtag_parts_are_uncited_letter_tags(db, settings, post, tags):
+    facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
+    with pytest.raises(ValueError, match="Topical hashtags"):
+        validate_parts([*composed_parts(), tags], facts)
+    with pytest.raises(ValueError, match="Topical hashtags"):
+        validate_parts([*composed_parts(), *[{"kind": "hashtags", "text": "#Patio", "fact_ids": []}] * 2], facts)
+
+
+@pytest.mark.parametrize("tags", ["#BestInClass", "#Guaranteed", "#Patio #Garden #Terrace"])
+def test_hashtag_check_holds_banned_phrases_and_too_many_tags(db, settings, post, tags):
+    render_parts(db, settings, post, [*composed_parts(), {"kind": "hashtags", "text": tags, "fact_ids": []}])
+    results = run_gate(db, settings, post)
+    assert post.status == "held"
+    assert not next(c for c in results if c.name == "hashtags").passed
+
+
+def test_published_caption_editor_keeps_the_hashtags_line(db, settings, post):
+    from starlette.datastructures import FormData
+
+    from social.published import editable_parts, form_parts
+
+    facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
+    rows = editable_parts(settings, post, facts)
+    form = FormData([("part_text", r["text"]) for r in rows]
+                    + [(f"citations_{i}", id) for i, r in enumerate(rows) for id in r["fact_ids"]])
+    assert form_parts(form) == post.parts
+    assert form_parts(FormData([("part_text", "#Patio2026")]))[0]["kind"] == "copy"
+
+
+def test_published_editor_separates_topical_hashtags_when_parts_are_missing(db, settings, post):
+    from social.published import editable_parts
+
+    facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
+    post.parts = []
+    body, tags = editable_parts(settings, post, facts)
+    assert "#" not in body["text"] and "Internal demo." not in body["text"]
+    assert tags == {"text": "#ArchitecturalDesign #DesignInspiration", "fact_ids": []}

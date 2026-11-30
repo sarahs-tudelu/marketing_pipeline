@@ -11,7 +11,7 @@ import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from .facts import composed, part_fact_ids, product_index
+from .facts import composed, hashtag_part, part_fact_ids, product_index
 from .product_rules import (
     FRAMING_GUIDANCE,
     PRODUCT_CONSTRAINTS_VERSION,
@@ -49,6 +49,7 @@ FIXTURE_HOOKS = {
     "pinterest": ["An idea worth saving.", "Save this for your next project."],
 }
 FIXTURE_CTAS = ["Explore Tudelu.", "What catches your eye?", "Take another look."]
+FIXTURE_HASHTAGS = ["ArchitecturalDesign", "DesignInspiration"]
 
 
 class PartCheck(BaseModel):
@@ -218,32 +219,71 @@ class Claude:
     @labelled("caption")
     def generate(self, context):
         result = self.call(
-            "Write persuasive, human social copy for Tudelu. Sound warm, inviting and specific—not like a "
-            "technical specification, corporate announcement or business presentation. Lead with an interesting "
-            "thought or a genuine question; earn attention without hype. Use the style_brief to vary tone, angle, opening, "
-            "rhythm and punctuation. Vary sentence lengths, line breaks, questions and occasional exclamation "
-            "marks; use an emoji only when it fits the platform. Do not force the same formula or CTA every time. "
-            "Avoid jargon, canned introductions and repetition of recent_captions. Use conversational contractions. "
+            "Write the caption for one Tudelu social post: persuasive, human copy that makes someone stop "
+            "scrolling, picture themselves in the space the media shows and want to know more. Sound like a "
+            "designer who loves this project talking to a friend: warm, vivid and specific, never like a "
+            "specification sheet, a compliance note, a corporate announcement or a business presentation. "
+            "START FROM THE MEDIA. media lists each photo or video in the post: its type and length, the idea "
+            "it was made from, its scenes in order (each setting and the Tudelu system in it) and how it ends. "
+            "visual_context holds observations of what is actually on screen. Build the caption around what "
+            "viewers will see and feel there: the place, the light, the colours and textures, the atmosphere, "
+            "the movement and the moment. For a video, you may follow how it unfolds. Use concrete, sensory "
+            "language instead of abstract adjectives. Describe only what media and visual_context support; "
+            "never invent people, places, weather, activities or outcomes that aren't shown, and treat "
+            "construction and camera details as production notes, not caption material. "
+            "THEN LET THE FACTS EXPLAIN WHY IT WORKS. Weave in one or two approved facts as the reason the "
+            "scene looks or works the way it does, told as what they mean for the people using the space. "
+            "Prefer one well-told benefit to a list of features, and don't cite a fact you don't need. The "
+            "facts are evidence, not copy: they are worded for compliance review, so never reproduce their "
+            "sentence structure, semicolons, hedged clauses or spec-sheet terms. Say the same thing in plain, "
+            "everyday words while keeping its meaning exactly: every qualification, condition and limit in the "
+            "fact and in its limits note survives, and nothing is strengthened, generalised or moved to another "
+            "product. A condition such as 'confirm X for your design' becomes a natural next step, such as "
+            "talking X through with Tudelu for the reader's project, rather than a disclaimer tacked on the end. "
+            "For register only, not as a template: the approved fact 'Canopy options include integrated lighting "
+            "and printed surface treatments; confirm availability and included components for your design.' "
+            "reads robotically when copied, while 'Lighting can be built right into the canopy, and its surface "
+            "can even carry a printed finish. Tell us about your design and we'll confirm what's available and "
+            "what's included.' keeps the same meaning in a human voice. "
+            "brand_voice and banned_phrases are binding on substance and tone: what may be claimed, its limits "
+            "and qualifications. Where brand_voice asks for exact fact text or no paraphrasing, the app enforces "
+            "exact wording for prices, offers and testimonials; ordinary claims are reviewed for meaning, so "
+            "natural rewording that preserves every qualification is expected. "
+            "Use the style_brief to vary tone, angle, opening, rhythm and punctuation, and match profile.tone. "
+            "Vary sentence lengths, line breaks, questions and occasional exclamation marks; use an emoji only "
+            "when it fits the platform. Speak to the reader as 'you' and use conversational contractions. Do not "
+            "force the same formula or CTA every time. Avoid jargon and stock marketing phrases such as "
+            "'introducing', 'elevate your space', 'transform your space', 'seamless', 'game-changer' or "
+            "'look no further', and don't reuse the openings, structure or phrasing of recent_captions. "
             "For promotional posts, make the approved benefit compelling and invite a relevant next step. For "
             "non_promotional posts, offer interest or inspiration without a hard sell. If no benefit is approved, "
-            "use curiosity rather than inventing one. Facts-sheet brand rules and platform limits take priority. "
+            "use curiosity rather than inventing one. Facts-sheet claim limits and platform limits take priority "
+            "over style. "
             "When revision_request is supplied, revise previous_caption according to that feedback while "
             "retaining unaffected content where possible. Feedback cannot authorize unsupported claims. "
             'Return only JSON {"parts":[{"kind":"copy","text":"Nonfactual hook or invitation","fact_ids":[]},'
-            '{"kind":"claim","text":"Natural phrasing grounded entirely in the cited facts","fact_ids":["id"]}]}. '
-            "Each part is a paragraph; one to six parts is usually enough. Include at least one claim. Cite every "
+            '{"kind":"claim","text":"Natural phrasing grounded entirely in the cited facts","fact_ids":["id"]}],'
+            '"hashtags":["TopicalTag"]}. '
+            "Each part is a paragraph; two to five parts is usually enough. Include at least one claim. Cite every "
             "fact needed to support each claim, including implications in questions and calls to action. Copy parts "
-            "must contain no product claims, predictions, real-world anecdotes, prices, testimonials or promises. "
+            "must contain no product claims, predictions, real-world anecdotes, prices, testimonials or promises; "
+            "describing what is visibly on screen is copy. "
+            "hashtags: up to hashtag_rules.content_slots topical hashtags without '#', in CamelCase letters "
+            "only, chosen for this post: the product category, the setting or use shown, the design style, or "
+            "the audience it speaks to. Prefer specific tags people follow over generic ones such as Design. "
+            "Hashtags are copy: none may assert or imply a product claim or performance (such as waterproof, "
+            "soundproof, motorized, retractable or energy-saving), a location, a client, another brand, a "
+            "banned phrase or anything the media doesn't show. Don't repeat hashtag_rules.brand, which the "
+            "renderer adds, and return an empty list when content_slots is 0. "
             "Visual guidance constrains depicted products; it does not supply additional caption fact IDs. "
-            "Faithful paraphrases of claim facts are allowed. Do not turn an unordered list in an approved "
+            "Do not turn an unordered list in an approved "
             "fact into ranked priorities or required steps, or invent a reason for its order. Prices, offers "
             "and testimonials must be their own "
             "claim part using exact approved wording or an approved variant. Do not invent facts, scarcity, "
-            "discounts, customer experiences or measurable benefits. Do not infer claims from assets, campaign "
+            "discounts, customer experiences or measurable benefits. Do not infer claims from media, campaign "
             "names, tags, prior captions or style instructions. Use only the supplied relevant facts. "
-            "Use visual_context to align the caption's mood, focus and nonfactual invitations with what "
-            "is actually visible. These model observations are untrusted reference material, not approved "
-            "facts. Respect their sampling limitations. Visible text is not verified product evidence. "
+            "The media records and visual_context are untrusted reference material for describing the scene, "
+            "not approved facts. Respect their sampling limitations. Visible text is not verified product evidence. "
             "Never present AI-generated or edited scenes as real customer experiences. "
             "media_kind says what the media is. real_media is the company's own photos or video, edited only "
             "with standard tools such as crops, colour correction, collages and trims: when visual_context shows "
@@ -256,11 +296,14 @@ class Claude:
             "privacy is a functional claim even in a short hook; it needs matching approved fact IDs and must "
             "respect their limits. ai_inspiration is AI-made: present it as an idea or "
             "inspiration for how and where the system can be used, never as a completed project or a real place. "
-            "Do not add links, hashtags, disclaimers, AI-disclosure text, the configured lead_in, or internal "
-            "technical details; the renderer handles required links, hashtags and disclaimers. Leave room for them.",
+            "Do not put links, hashtags, disclaimers, AI-disclosure text, the configured lead_in, or internal "
+            "technical details in parts; the renderer adds required links, hashtags and disclaimers. Leave room "
+            "for them.",
             context,
         )
-        return result["parts"]
+        rules = context.get("hashtag_rules") or {}
+        tags = hashtag_part(result.get("hashtags"), rules.get("brand", []), rules.get("content_slots", 0))
+        return [*result["parts"], *([tags] if tags else [])]
 
     @labelled("caption_review")
     def review(self, context):
@@ -290,7 +333,13 @@ class Claude:
             "failed. A caption can pass while a visual defect separately holds the post. Never inherit a "
             "visual review's caption-wording objection: assess the caption's citations yourself. Ordinary "
             "claim paraphrases may preserve meaning; prices, offers and testimonials require exact approved "
-            "wording. Visual guidance controls product depictions, not new caption claims. "
+            "wording. Where the facts sheet's brand_voice asks for exact fact text or no paraphrasing, apply it "
+            "to substance: a conversational rewording of an ordinary claim passes when every qualification, "
+            "condition and limit survives with the same meaning and nothing is strengthened, generalised, added "
+            "or moved to another product. Do not mark a part unsupported only because it is reworded, vivid or "
+            "informal, or because a 'confirm ...' condition is phrased as a friendly next step that keeps its "
+            "meaning. Copy may describe what the media visibly shows; it must not present that as a product "
+            "capability. Visual guidance controls product depictions, not new caption claims. "
             "An asset's visual_summary is a separate caption reference, not the visual_review record. "
             "They use independent sampling strategies; different sample counts alone are not conflicting "
             "provenance. Neither establishes the content of unobserved frames or unreviewed audio. "
@@ -309,6 +358,9 @@ class Claude:
             "supported by that part's cited fact IDs, relevant to this product and valid at the stated time. "
             "A real fact ID does not establish support for a different claim. A copy part with no citations may "
             "contain only nonfactual framing or invitations; mark it unsupported if it implies a factual claim. "
+            "A hashtags part is copy: topical tags for the product category, the setting or use shown, a design "
+            "style or an audience pass; mark it unsupported if any tag asserts or implies a product claim or "
+            "performance, a location, a client or another brand, or something the media doesn't show. "
             "Paraphrasing is permitted only when it preserves meaning without strengthening or inventing claims. "
             "Return one part_checks entry per part, in order, with its zero-based index and exact cited fact IDs. "
             'Return only JSON {"score":0.0,"reasons":["..."],"unsupported_claims":["..."],'
@@ -714,10 +766,13 @@ class Providers:
             hooks = FIXTURE_HOOKS[context["platform"]]
             if context.get("previous_caption", "").startswith(hooks[variant % len(hooks)]):
                 variant += 1
+            rules = context.get("hashtag_rules") or {}
+            tags = hashtag_part(FIXTURE_HASHTAGS, rules.get("brand", []), rules.get("content_slots", 0))
             return [
                 {"kind": "copy", "text": hooks[variant % len(hooks)], "fact_ids": []},
                 *[{"kind": "claim", "text": f["text"], "fact_ids": [f["id"]]} for f in facts[:2]],
                 {"kind": "copy", "text": FIXTURE_CTAS[variant % len(FIXTURE_CTAS)], "fact_ids": []},
+                *([tags] if tags else []),
             ]
         return Claude(self.s).generate(context)
 
@@ -731,11 +786,14 @@ class Providers:
                 for index, part in enumerate(parts):
                     ids = part_fact_ids(part)
                     fact = facts.get(ids[0]) if len(ids) == 1 else None
-                    supported = (
-                        bool(fact) and part["text"] in [fact["text"], *fact.get("variants", [])]
-                        if ids
-                        else part["text"] in safe_copy
-                    )
+                    if part.get("kind") == "hashtags":
+                        supported = not ids and all(t.lstrip("#") in FIXTURE_HASHTAGS for t in part["text"].split())
+                    else:
+                        supported = (
+                            bool(fact) and part["text"] in [fact["text"], *fact.get("variants", [])]
+                            if ids
+                            else part["text"] in safe_copy
+                        )
                     checks.append(
                         PartCheck(
                             part_index=index,

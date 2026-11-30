@@ -56,6 +56,54 @@ def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="
     return post
 
 
+def media_record(asset):
+    """What the caption writer may describe: the idea and scenes behind the media, not its production notes.
+
+    Generation prompts, configurations and camera directions stay out; read as copy material they make
+    captions sound like construction specifications.
+    """
+    tags = asset.tags or {}
+    brief = tags.get("creative_brief") or {}
+    video = asset.media.get("mime", "").startswith("video/")
+    record = {"asset_id": asset.id, "type": "video" if video else "photo", "source": asset.source}
+    if video and asset.media.get("duration"):
+        record["seconds"] = round(float(asset.media["duration"]), 1)
+    if brief.get("prompt"):
+        record["idea"] = brief["prompt"]
+    if brief.get("concept"):
+        record["concept"] = brief["concept"]
+    if product := tags.get("product_family") or tags.get("product"):
+        record["product"] = product
+    if brief.get("system"):
+        record["system"] = brief["system"]
+    scenes = []
+    for segment in tags.get("video_sequence") or []:
+        if not isinstance(segment, dict):
+            continue
+        shot = segment.get("shot") if isinstance(segment.get("shot"), dict) else {}
+        scene = {key: shot[key] for key in ("setting", "system") if shot.get(key)}
+        if segment.get("original_asset_id"):
+            scene["footage"] = "original company " + ("photo" if segment.get("original_kind") == "photo" else "video")
+        if scene:
+            scenes.append({"seconds": segment.get("duration")} | scene)
+    if scenes:
+        record["scenes"] = scenes
+    if tags.get("end_card"):
+        record["ends_with"] = "the Tudelu logo"
+    return record
+
+
+def fact_limits(facts):
+    """Each claim's review limits, so the writer can reword a fact without overstating it."""
+    return {
+        fact_id: provenance["limits"]
+        for product in facts.products
+        if isinstance(product, dict)
+        for fact_id, provenance in (product.get("claim_provenance") or {}).items()
+        if isinstance(provenance, dict) and provenance.get("limits")
+    }
+
+
 def caption_proposal(db, settings, post, providers=None, *, revision_request="", previous_caption=""):
     """Compose caption parts using the post's original media, brief, facts and platform profile."""
     providers = providers or Providers(settings)
@@ -71,6 +119,8 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         .order_by(Post.created_at.desc())
         .limit(8)
     ).all()
+    limits = fact_limits(facts)
+    brand_tags = facts.hashtags.get(post.platform, [])[: profile.hashtag_limit]
     context = {
         "platform": post.platform,
         "content_kind": post.kind,
@@ -79,15 +129,16 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         "campaign": post.campaign,
         "revision_request": revision_request,
         "previous_caption": previous_caption,
-        "assets": [{"id": a.id, "source": a.source, "tags": a.tags} for a in assets],
-        "creative_brief": [a.tags.get("creative_brief", {}) for a in assets],
+        "media": [media_record(a) for a in assets],
         "facts": [
-            f.model_dump(mode="json")
+            f.model_dump(mode="json") | ({"limits": limits[f.id]} if f.id in limits else {})
             for f in facts.facts
             if active(f, now()) and f.product in {post.product, "company"}
         ],
         "brand_voice": facts.brand_voice,
+        "banned_phrases": facts.banned_phrases,
         "disclaimers": facts.required_disclaimers,
+        "hashtag_rules": {"brand": brand_tags, "content_slots": max(profile.hashtag_limit - len(brand_tags), 0)},
         "ai_disclosure": post.ai_disclosure,
         # Real company media shows completed projects; AI media is inspiration for how they can be used.
         "media_kind": "ai_inspiration" if post.ai_disclosure else "real_media",
@@ -101,17 +152,18 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
                 "bright and enthusiastic without hype",
             ][(variant // 5) % 5],
             "angle": [
-                "spotlight one approved detail instead of listing everything",
-                "invite the reader to explore an approved benefit",
-                "use a fresh question grounded in the approved facts",
-                "make one supported idea memorable with simple language",
-            ][(variant // 25) % 4],
+                "put the reader inside the scene, then let one approved detail explain why it works",
+                "tell the moment the media captures, then reveal the detail that makes it possible",
+                "show what one approved detail lets people do or feel in this setting",
+                "raise a question about what's on screen and answer it with an approved fact",
+                "contrast how the space feels with the simple approved detail behind it",
+            ][(variant // 25) % 5],
             "opening": [
-                "a genuine question",
-                "a short, inviting statement",
-                "an unexpected but factual angle",
-                "a conversational invitation",
-                "start directly with an approved benefit",
+                "a vivid line about what the media shows",
+                "a genuine question the scene raises",
+                "a short, sensory statement",
+                "a conversational invitation into the scene",
+                "an unexpected but accurate angle on the moment shown",
             ][variant % 5],
             "rhythm": [
                 "short and punchy",
@@ -130,10 +182,17 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
     from .visual_context import current_summary, ensure_visual_summary
 
     # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only
-    # platforms describe what the photo or video shows, since no generation prompt exists.
+    # platforms describe what the photo or video shows, since no generation prompt exists. Other
+    # company media is described when possible so the caption can speak to what's on screen.
     for asset in assets:
         if requires_ai_review(asset) or post.platform in REAL_MEDIA_ONLY:
             ensure_visual_summary(db, settings, asset)
+        else:
+            try:
+                ensure_visual_summary(db, settings, asset)
+            except Exception as exc:
+                event("caption_visual_summary_skipped", post_id=post.id, asset_id=asset.id,
+                      error_type=type(exc).__name__)
     context["visual_context"] = [
         {"asset_id": a.id, **summary}
         for a in assets if (summary := current_summary(a, settings))
