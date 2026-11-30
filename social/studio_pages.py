@@ -6,7 +6,7 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from . import connections, crm_access, published, reposts
+from . import caption_editing, connections, crm_access, published, reposts
 from .analytics import report
 from .asset_edit import form_values as asset_edit_values
 from .availability import LABELS
@@ -118,6 +118,8 @@ def post_context(db, settings, post, *, editor):
     if post.status == "awaiting_review":
         context["reviewed_digest"] = content_digest(post, assets) if None not in assets else ""
         context["post_wants_live"] = not requires_simulation(db, post) and settings.wants_live(post.platform, db.get(Account, post.platform))
+    if post.status in caption_editing.EDITABLE:
+        context.update(caption_editing.context(db, settings, post))
     if post.status == "published":
         context.update(published.context(db, settings, post))
         context["availability"] = db.get(PostAvailability, post.id)

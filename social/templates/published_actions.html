@@ -27,24 +27,10 @@
   {% else %}
     <details {% if manage_open %}open{% endif %}><summary>Edit caption</summary>
       {% if not direct_caption %}<p>Prepare the caption here, then apply it in {{ platform }} if the post is eligible for editing.</p>{% endif %}
-      <form method="post" action="{{ base }}rewrite{{ post_query }}#manage-publication">{{ fields() }}
-        <label>AI rewrite instructions (optional)<textarea name="instructions" rows="2" maxlength="2000" placeholder="For example, shorten the opening">{{ rewrite_notes|default('') }}</textarea></label>
-        <button data-busy="suggest-caption">Suggest an AI rewrite</button>
-      </form>
-      {% if rewrite_ready %}<p role="status">The suggested rewrite is ready below. You can edit it before previewing.</p>{% endif %}
-      <form method="post" action="{{ base }}preview{{ post_query }}#manage-publication" data-caption-editor>{{ fields() }}
-        <h3>Edit the wording</h3>
-        <p class="muted">Select a supporting fact for each product claim. The preview includes the platform’s links, disclosures and hashtags. A paragraph of only #Hashtags is shown after the brand hashtag.</p>
-        {% set rows = edit_parts + ([{'text': '', 'fact_ids': []}] if edit_parts|length < 12 else []) %}
-        {% for part in rows %}{% set index = loop.index0 %}
-          <label for="caption-paragraph-{{ index }}">{{ 'Additional paragraph (optional)' if not part.text else 'Paragraph ' ~ loop.index }}</label>
-          <textarea id="caption-paragraph-{{ index }}" name="part_text" rows="2" maxlength="5000">{{ part.text }}</textarea>
-          <details><summary>Supporting facts ({{ part.fact_ids|length }})</summary>
-            {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="citations_{{ index }}" value="{{ fact.id }}" {% if fact.id in part.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}
-          </details>
-        {% endfor %}
-        <button>Preview caption</button>
-      </form>
+      {% set suggest_url = base ~ 'rewrite' ~ post_query ~ '#manage-publication' %}
+      {% set save_url = base ~ 'preview' ~ post_query ~ '#manage-publication' %}
+      {% set save_label, save_step, editor_version = 'Preview caption', 'previewing', edit_version %}
+      {% include 'caption_editor.html' %}
       {% if prepared_step %}
       <div data-caption-preview>
         <h3>Caption ready to apply</h3>

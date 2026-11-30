@@ -276,10 +276,10 @@ def test_hashtag_check_holds_banned_phrases_and_too_many_tags(db, settings, post
     assert not next(c for c in results if c.name == "hashtags").passed
 
 
-def test_published_caption_editor_keeps_the_hashtags_line(db, settings, post):
+def test_caption_editor_keeps_the_hashtags_line(db, settings, post):
     from starlette.datastructures import FormData
 
-    from social.published import editable_parts, form_parts
+    from social.caption_editing import editable_parts, form_parts
 
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     rows = editable_parts(settings, post, facts)
@@ -289,8 +289,8 @@ def test_published_caption_editor_keeps_the_hashtags_line(db, settings, post):
     assert form_parts(FormData([("part_text", "#Patio2026")]))[0]["kind"] == "copy"
 
 
-def test_published_editor_separates_topical_hashtags_when_parts_are_missing(db, settings, post):
-    from social.published import editable_parts
+def test_caption_editor_separates_topical_hashtags_when_parts_are_missing(db, settings, post):
+    from social.caption_editing import editable_parts
 
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     post.parts = []

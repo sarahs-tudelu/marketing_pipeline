@@ -118,6 +118,40 @@ def test_caption_feedback_reaches_provider_and_requires_review(db, settings, pos
     assert post.status == 'awaiting_review' and not post.human_approved_digest
 
 
+def test_review_uses_the_published_caption_editor(db, settings, post):
+    ready(db, settings, post)
+    original = post.caption
+    with TestClient(create_app(settings)) as client:
+        detail = client.get(f'/posts/{post.id}')
+        for text in ('Edit caption', 'AI rewrite instructions (optional)', 'Suggest an AI rewrite',
+                     'Edit the wording', 'Supporting facts', 'Save &amp; recheck'):
+            assert text in detail.text
+        assert 'Request caption changes' not in detail.text and 'Fact parts JSON' not in detail.text
+        assert detail.context['edit_parts'] == [{'text': p['text'], 'fact_ids': p['fact_ids']} for p in post.parts]
+        form = {'csrf': detail.context['csrf']}
+        suggestion = client.post(f'/forms/posts/{post.id}/suggest-caption',
+                                 data=form | {'instructions': 'Try a different opening'})
+        assert suggestion.status_code == 200 and suggestion.context['rewrite_ready']
+        assert 'The suggested rewrite is ready below. You can edit it before saving.' in suggestion.text
+        parts = suggestion.context['edit_parts']
+        assert parts[0]['text'] != post.parts[0]['text']
+        db.refresh(post)
+        assert post.caption == original and post.status == 'awaiting_review'
+        # Two hashtag lines are invalid; the page keeps what was typed.
+        bad = client.post(f'/forms/posts/{post.id}/edit', data=form | {'part_text': ['#One #Two', '#Three #Four']})
+        assert bad.status_code == 400 and bad.context['edit_parts'][1]['text'] == '#Three #Four'
+        db.refresh(post)
+        assert post.status == 'awaiting_review' and post.caption == original
+        payload = {'part_text': [p['text'] for p in parts]}
+        for i, part in enumerate(parts):
+            payload[f'citations_{i}'] = part['fact_ids']
+        saved = client.post(f'/forms/posts/{post.id}/edit', data=form | payload)
+        assert saved.status_code == 200
+    db.refresh(post)
+    assert post.status == 'awaiting_review' and not post.human_approved_digest
+    assert post.caption.startswith(parts[0]['text']) and post.caption != original
+
+
 @pytest.mark.parametrize('automated', [False, True])
 def test_media_origin_controls_human_review(db, settings, automated):
     brief = brief_for(db, settings, workflow='immediate')

@@ -6,30 +6,20 @@ from datetime import timedelta
 import httpx
 from sqlalchemy import func, select
 
-from . import usage
+from . import caption_editing, usage
 from .adapters import adapter
 from .adapters.base import PublishError
 from .adapters.published import change, supports
+from .caption_editing import facts_for
 from .config import profiles
 from .connections import live_controls_available
 from .db import now, uid
 from .delivery_privacy import requires_simulation
-from .facts import (
-    Facts,
-    active,
-    caption_fact_ids,
-    caption_footer,
-    composed,
-    content_digest,
-    hashtag_line,
-    part_fact_ids,
-    render,
-)
+from .facts import active, caption_fact_ids, content_digest, render
 from .gate import check_rights, evaluate
 from .human_review import lock_delivery
 from .lifecycle import PostConflict, lock_post, transition
-from .models import Account, FactSheet, Post, PostAvailability, RequestRecord, Transition
-from .pipeline import caption_proposal
+from .models import Account, Post, PostAvailability, RequestRecord, Transition
 from .security import digest
 from .storage import load_assets
 
@@ -82,50 +72,15 @@ def claim(db, post, expected):
         raise PostConflict("A previous update needs confirmation. Check its outcome first.")
 
 
-def facts_for(db, post):
-    return Facts.model_validate(db.get(FactSheet, post.facts_id).document)
-
-
-def editable_parts(settings, post, facts):
-    parts = [{"text": p["text"], "fact_ids": part_fact_ids(p)} for p in post.parts or []]
-    if not parts:
-        ids = post.fact_ids or []
-        # Topical hashtags follow the brand hashtag on the last line; keep them editable as their own line.
-        last = post.caption.rsplit("\n\n", 1)[-1]
-        brand = facts.hashtags.get(post.platform, [])
-        topical = [t for t in last.split() if t.lstrip("#") not in brand] if hashtag_line(last) else []
-        footer = caption_footer(ids, profiles(settings)[post.platform], facts, post.platform, settings,
-                                [t.lstrip("#") for t in topical])
-        text = post.caption.removesuffix("\n\n" + "\n\n".join(footer)) if footer else post.caption
-        return [{"text": text, "fact_ids": ids}] + ([{"text": " ".join(topical), "fact_ids": []}] if topical else [])
-    if not composed(post.parts):
-        parts.insert(0, {"text": profiles(settings)[post.platform].lead_in, "fact_ids": []})
-    return parts
-
-
 def context(db, settings, post):
-    facts = facts_for(db, post)
     outstanding = pending(db, post)
-    return {
+    return caption_editing.context(db, settings, post) | {
         "edit_version": revision(db, post),
-        "edit_parts": editable_parts(settings, post, facts),
-        "edit_facts": [f for f in facts.facts if f.product in {post.product, "company"} and active(f, now())],
         "direct_caption": supports(db, post, "caption"),
         "direct_delete": supports(db, post, "delete"),
         "pending_change": outstanding,
         "can_reconcile": outstanding and reconcilable(settings, outstanding),
     }
-
-
-def form_parts(form):
-    result = []
-    for i, value in enumerate(form.getlist("part_text")):
-        if text := str(value).strip():
-            ids = list(dict.fromkeys(form.getlist(f"citations_{i}")))
-            # A paragraph of only #Tags is the topical hashtags line, shown after the brand hashtag.
-            kind = "claim" if ids else "hashtags" if hashtag_line(text) else "copy"
-            result.append({"kind": kind, "text": text, "fact_ids": ids})
-    return result
 
 
 def saved_preview(db, post, actor, version, step):
@@ -163,24 +118,9 @@ def new_record(db, post, action, actor, version, state, **details):
 @usage.for_post
 def rewrite(db, settings, post, version, instructions):
     claim(db, post, version)
-    if len(instructions) > 2000:
-        raise ValueError("Keep rewrite instructions under 2,000 characters.")
-    if None in load_assets(db, post.asset_ids):
-        raise ValueError("The original media record is missing. Restore it before requesting a rewrite.")
-    try:
-        parts, caption = caption_proposal(
-            db,
-            settings,
-            post,
-            revision_request=instructions or "Rewrite this caption.",
-            previous_caption=post.caption,
-        )
-    except (KeyError, TypeError) as exc:
-        raise ValueError(
-            "The writer returned an invalid caption. Try the rewrite again or enter your wording."
-        ) from exc
+    parts = caption_editing.proposal(db, settings, post, instructions)
     db.commit()
-    return parts, caption
+    return parts
 
 
 @usage.for_post

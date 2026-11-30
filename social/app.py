@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import connections, crm_access, published
+from . import caption_editing, connections, crm_access, published
 from .campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
 from .clip_replace import needs_runway_music, replace_part
 from .config import PLATFORMS, REAL_MEDIA_ONLY, get_settings, profiles
@@ -1338,10 +1338,10 @@ def create_app(settings=None):
             if action == "rewrite":
                 notes = str(form.get("instructions", ""))
                 values["rewrite_notes"] = notes[:2000]
-                parts, _ = await run_in_threadpool(published.rewrite, db, settings, post, version, notes)
+                parts = await run_in_threadpool(published.rewrite, db, settings, post, version, notes)
                 values.update(edit_parts=parts, rewrite_ready=True, edit_version=version)
             elif action == "preview":
-                parts = published.form_parts(form)
+                parts = caption_editing.form_parts(form)
                 values["edit_parts"] = parts
                 entry = await run_in_threadpool(published.preview, db, settings, post, actor, version, parts)
                 values.update(caption_preview=entry.request["caption"], prepared_step=entry.step, edit_version=version)
@@ -1376,6 +1376,32 @@ def create_app(settings=None):
         return RedirectResponse(listing if post.status == "deleted" else f"/posts/{post_id}{query}#manage-publication",
                                 status_code=303)
 
+    @app.post("/forms/posts/{post_id}/suggest-caption", dependencies=mutation)
+    async def suggest_caption(post_id: str, request: Request, db: DB):
+        # The same editor as a published post: the suggestion fills the paragraphs; nothing is saved yet.
+        post = db.get(Post, post_id)
+        if not post or post.status == "deleted":
+            raise HTTPException(404)
+        form = await request.form()
+        notes = str(form.get("instructions", ""))
+        values = {"rewrite_notes": notes[:2000]}
+        try:
+            if post_processing(engine, post_id):
+                raise PostBusy("This post is being processed")
+            parts = await run_in_threadpool(caption_editing.suggest, db, settings, post, notes)
+            values.update(edit_parts=parts, rewrite_ready=True)
+        except PostBusy:
+            db.rollback()
+            return page(request, db, "post", post, post_busy=True, status_code=202)
+        except PostConflict:
+            db.rollback()
+            query = source_query(request.query_params.get("source"), request.query_params.get("campaign_id"))
+            return RedirectResponse(f"/posts/{post_id}{query}", status_code=303)
+        except ValueError as exc:
+            db.rollback()
+            return page(request, db, "post", post, error_message=str(exc), post_values=values, status_code=400)
+        return page(request, db, "post", post, post_values=values)
+
     @app.post("/forms/posts/{post_id}/{action}", dependencies=mutation)
     async def form_action(post_id: str, action: str, request: Request, db: DB):
         form = await request.form()
@@ -1392,6 +1418,8 @@ def create_app(settings=None):
         if not post or post.status == "deleted":
             raise HTTPException(404)
         parts = json.loads(form["parts"]) if "parts" in form else None
+        if "part_text" in form:  # The paragraph caption editor.
+            parts = caption_editing.form_parts(form)
         try:
             if post_processing(engine, post_id):
                 raise PostBusy("This post is being processed")
@@ -1413,7 +1441,8 @@ def create_app(settings=None):
             db.rollback()
             if queue_delete:
                 return page(request, db, "media-queue", error_message=str(exc), status_code=400)
-            return page(request, db, "post", post, error_message=str(exc), status_code=400)
+            typed = {"edit_parts": parts} if "part_text" in form else None  # Keep the editor's wording.
+            return page(request, db, "post", post, error_message=str(exc), status_code=400, post_values=typed)
         if action == "restart" and post.status == "deleted":
             return RedirectResponse(f"/admin/create?from_post={post.id}", status_code=303)
         if action == "approve" and source == "media-queue" and post.status in DELIVERY_STATES:
