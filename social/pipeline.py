@@ -56,18 +56,11 @@ def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="
     return post
 
 
-@usage.for_post
-def generate(db, settings, post, providers=None, *, revision_request="", previous_caption=""):
-    lock_post(db, post)
-    if post.status != "draft":
-        db.rollback()
-        raise PostConflict(
-            "This post has already moved beyond draft. Refresh its page to see the caption and status."
-        )
+def caption_proposal(db, settings, post, providers=None, *, revision_request="", previous_caption=""):
+    """Compose caption parts using the post's original media, brief, facts and platform profile."""
     providers = providers or Providers(settings)
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     assets = load_assets(db, post.asset_ids)
-    post.ai_disclosure = any(requires_ai_review(a) for a in assets)
     profile = profiles(settings)[post.platform]
     variant = int(hashlib.sha256(post.id.encode()).hexdigest()[:8], 16)
     recent = db.scalars(
@@ -134,20 +127,34 @@ def generate(db, settings, post, providers=None, *, revision_request="", previou
         },
         "recent_captions": [p.caption for p in recent],
     }
-    try:
-        from .visual_context import current_summary, ensure_visual_summary
+    from .visual_context import current_summary, ensure_visual_summary
 
-        # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only
-        # platforms describe what the photo or video shows, since no generation prompt exists.
-        for asset in assets:
-            if requires_ai_review(asset) or post.platform in REAL_MEDIA_ONLY:
-                ensure_visual_summary(db, settings, asset)
-        context["visual_context"] = [
-            {"asset_id": a.id, **summary}
-            for a in assets if (summary := current_summary(a, settings))
-        ]
-        parts = providers.caption(context)
-        caption = render(parts, profile, facts, post.platform, settings)
+    # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only
+    # platforms describe what the photo or video shows, since no generation prompt exists.
+    for asset in assets:
+        if requires_ai_review(asset) or post.platform in REAL_MEDIA_ONLY:
+            ensure_visual_summary(db, settings, asset)
+    context["visual_context"] = [
+        {"asset_id": a.id, **summary}
+        for a in assets if (summary := current_summary(a, settings))
+    ]
+    parts = providers.caption(context)
+    caption = render(parts, profile, facts, post.platform, settings)
+    return parts, caption
+
+
+@usage.for_post
+def generate(db, settings, post, providers=None, *, revision_request="", previous_caption=""):
+    lock_post(db, post)
+    if post.status != "draft":
+        db.rollback()
+        raise PostConflict(
+            "This post has already moved beyond draft. Refresh its page to see the caption and status."
+        )
+    post.ai_disclosure = any(requires_ai_review(a) for a in load_assets(db, post.asset_ids))
+    try:
+        parts, caption = caption_proposal(db, settings, post, providers, revision_request=revision_request,
+                                          previous_caption=previous_caption)
         post.parts, post.caption = parts, caption
         post.fact_ids = caption_fact_ids(parts)
         transition(
@@ -219,7 +226,7 @@ def publish_due(db, settings, at=None, client=None):
     from .adapters.base import Deferred, PublishError
     from .connections import refresh_account
     from .delivery_privacy import reconcile_reservations, requires_simulation
-    from .scheduler import COUNTED, permitted
+    from .scheduler import delivery_history, permitted
 
     at = at or now()
     candidates = db.scalars(
@@ -257,7 +264,7 @@ def publish_due(db, settings, at=None, client=None):
             )
         )
         if not already_delivered:
-            others = db.scalars(select(Post).where(Post.id != post.id, Post.status.in_(COUNTED))).all()
+            others = delivery_history(db, post)
             if not permitted(
                 at, post, others, profiles(settings)[post.platform], settings, respect_target=False
             ):

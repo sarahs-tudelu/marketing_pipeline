@@ -297,6 +297,8 @@ class Claude:
             "Consult the separate audio_review for soundtrack evidence. A visual review's audio limitation "
             "does not mean audio is unreviewed when audio_review passed with full-track evidence. A failed "
             "or unavailable audio_review remains blocking. "
+            "For review_scope published_caption, evaluate the proposed wording against the saved media "
+            "evidence from publication. Flag unsupported descriptions of what is seen or heard. "
             "Assess disclosure against the supplied platform method; automatic caption disclosure is disabled. "
             "For preserved_metadata, use disclosure_check.passed and its embedded_evidence from checksum-verified "
             "file bytes. An IPTC DigitalSourceType AI declaration satisfies this app's image-metadata method; "
@@ -710,6 +712,8 @@ class Providers:
             facts = context["facts"]
             variant = context.get("style_brief", {}).get("variant", 0)
             hooks = FIXTURE_HOOKS[context["platform"]]
+            if context.get("previous_caption", "").startswith(hooks[variant % len(hooks)]):
+                variant += 1
             return [
                 {"kind": "copy", "text": hooks[variant % len(hooks)], "fact_ids": []},
                 *[{"kind": "claim", "text": f["text"], "fact_ids": [f["id"]]} for f in facts[:2]],

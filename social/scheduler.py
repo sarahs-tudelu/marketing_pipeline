@@ -13,6 +13,14 @@ from .models import Account, Control, Post
 COUNTED = {"scheduled", "publishing", "published", "awaiting_manual"}
 
 
+def delivery_history(db, post):
+    # Removing a published post does not undo the delivery for platform cadence limits.
+    removed_after_delivery = (Post.status == "deleted") & Post.published_at.is_not(None)
+    return db.scalars(select(Post).where(
+        Post.id != post.id, Post.status.in_(COUNTED) | removed_after_delivery
+    )).all()
+
+
 def in_window(at, profile):
     local = at.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(profile.timezone))
     return any(
@@ -22,10 +30,11 @@ def in_window(at, profile):
 
 
 def permitted(at, post, others, profile, settings, respect_target=True):
+    others = [p for p in others if p.status in COUNTED or (p.status == "deleted" and p.published_at)]
     relevant = [
         p
         for p in others
-        if p.platform == post.platform and p.account_id == post.account_id and p.status in COUNTED
+        if p.platform == post.platform and p.account_id == post.account_id
     ]
     moments = [(p.published_at or p.scheduled_at) for p in relevant if p.published_at or p.scheduled_at]
     if not in_window(at, profile):
@@ -57,7 +66,6 @@ def permitted(at, post, others, profile, settings, respect_target=True):
             previous.campaign == post.campaign
             and previous.platform != post.platform
             and stamp
-            and previous.status in COUNTED
         ):
             if abs((at - stamp).total_seconds()) < settings.campaign_stagger_minutes * 60:
                 return False
@@ -86,7 +94,7 @@ def schedule(db, settings, post, earliest=None):
     post.account_id = account.external_id or "dry-" + post.platform
     profile = profiles(settings)[post.platform]
     candidate = max(earliest or now(), now()).replace(second=0, microsecond=0) + timedelta(minutes=1)
-    others = db.scalars(select(Post).where(Post.id != post.id, Post.status.in_(COUNTED))).all()
+    others = delivery_history(db, post)
     for _ in range(60 * 24 * 31):
         if permitted(candidate, post, others, profile, settings):
             post.scheduled_at = candidate

@@ -13,7 +13,7 @@
 <div class="section-head"><div><h2>{{ post.campaign }}</h2><p>Prompted by {{ post.prompted_by_label or "Unrecorded" }}</p><p class="muted">{{ post.platform|title }} · {{ 'Human review required' if post.human_review_required else 'Automated campaign' }}{% if post.scheduled_at %} · Scheduled {{ post.scheduled_at }} UTC{% endif %}</p></div><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></div>
 {% if post.status == 'awaiting_review' %}<div class="banner review-banner"><b>Ready for your review</b><span>This post will wait here until you approve its media and caption.</span></div>{% endif %}
 <div class="review-workspace">
-  <section class="review-media"><h2>Media to be posted</h2>
+  <section class="review-media"><h2>{{ 'Published media' if post.status == 'published' else 'Media to be posted' }}</h2>
     {% for a in posting_assets %}{% set asset_url = media_base_url ~ '/' ~ (a.storage_key|urlencode) %}
     <figure>
       {% if a.media.mime.startswith('video/') %}<video src="{{ asset_url }}" controls preload="metadata" playsinline aria-label="Review {{ a.original_name }}"></video>
@@ -28,7 +28,7 @@
     {% else %}{% set plan = a.tags.get('reference_plan') %}{% set reference_label = 'Product reference' %}{% include 'reference_plan.html' %}{% endif %}
     {% else %}<p>Media is not available yet.</p>{% endfor %}
   </section>
-  <section class="review-caption"><h2>Caption to be posted</h2><div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>
+  <section class="review-caption"><h2>{{ 'Published caption' if post.status == 'published' else 'Caption to be posted' }}</h2><div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>
     {% if post.live_url %}<p><a href="{{ post.live_url }}" target="_blank" rel="noopener noreferrer">View published post</a></p>{% endif %}
     {% if post.error %}<p class="error">{{ post.error }}</p>{% endif %}
     {% if post.status == 'awaiting_review' %}<p class="muted">Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.</p>
@@ -44,6 +44,7 @@
     {% if post.status == 'awaiting_manual' %}<div class="banner">{{ 'Simulated inbox. In live mode: ' if post.dry_run else '' }}Open TikTok's inbox notification, paste this caption, and finish posting in the app. AI-generated label: <b>{{ 'ON' if post.ai_disclosure else 'not required unless further AI editing is added' }}</b>.</div>{% endif %}
   </section>
 </div>
+{% if post.status == 'published' %}{% include 'published_actions.html' %}{% endif %}
 {% include 'post_retry.html' %}{% include 'post_held.html' %}
 {% if post.status in ['held','awaiting_review'] and not (clip_fix and clip_fix.pending) %}
 <section><h2>Request caption changes</h2><form method="post" action="/forms/posts/{{ post.id }}/rewrite{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><label>What should change in the caption?<textarea name="revision_request" rows="3" maxlength="2000" required placeholder="Make it shorter, focus on the entrance canopy, and use a warmer opening."></textarea></label><button>Revise caption for review</button></form><p class="muted">The revised caption goes through the checks and returns here for your approval.</p></section>
@@ -53,4 +54,9 @@
 {% if post.status in ['held','draft','awaiting_review'] and not (clip_fix and clip_fix.pending) %}<section><details><summary>Advanced caption editing</summary><p>Use claim parts with supporting fact_ids, and copy parts with empty fact_ids for nonfactual hooks or invitations. Prices, offers and quotes must keep approved wording.</p><form method="post" action="/forms/posts/{{ post.id }}/edit{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Fact parts JSON<textarea name="parts" rows="8">{{ json.dumps(post.parts, indent=2) }}</textarea></label><button>Save &amp; recheck</button></form></details></section>{% endif %}
 <section><details><summary>Lifecycle</summary><ol class="timeline">{% for t in history %}<li><b>{{ t.to_status|replace('_',' ') }}</b><small>{{ t.created_at }} UTC · {{ t.actor }}</small><p>{{ t.reason }}</p></li>{% endfor %}</ol></details></section>
 <section><h2>Check history</h2>{% for c in checks %}<details><summary><span class="{{ 'pass' if c.passed else 'error' }}">{{ 'PASS' if c.passed else 'HOLD' }}</span> {{ c.name|replace('_',' ') }} <small>{{ c.created_at }}</small></summary><pre>{{ json.dumps(c.details,indent=2) }}</pre></details>{% else %}<p>No checks yet.</p>{% endfor %}</section>
-<section><details><summary>Request audit</summary><p>Credentials are redacted. Binary bodies reference the preserved asset bytes and their checksums.</p>{% for r in requests %}<details><summary>{{ r.step }} · {{ r.state }} · {{ 'simulated' if r.dry_run else 'live' }}</summary><pre>{{ json.dumps(r.request,indent=2) }}</pre>{% if r.dry_run %}<pre>{{ json.dumps(r.response,indent=2) }}</pre>{% endif %}</details>{% else %}<p>Requests appear when the worker delivers this post.</p>{% endfor %}</details></section>
+<section><details><summary>Request audit</summary><p>Credentials are redacted. Binary bodies reference the preserved asset bytes and their checksums.</p>
+  {% for r in requests %}<details><summary>{{ r.step }} · {{ r.state }} · {{ 'simulated' if r.dry_run else 'live' }}</summary>
+    <pre>{{ json.dumps(dict(r.request.items()|rejectattr(0, 'equalto', 'embedding')), indent=2) }}</pre>
+    {% if r.dry_run or r.step.startswith('published-change-') %}<pre>{{ json.dumps(r.response, indent=2) }}</pre>{% endif %}
+  </details>{% else %}<p>Requests appear when the worker delivers this post.</p>{% endfor %}
+</details></section>

@@ -36,6 +36,15 @@ def profile():
     )
 
 
+def test_post_removed_after_delivery_counts_toward_spacing(settings, profile):
+    at = datetime(2026, 11, 2, 10)
+    previous = record(at - timedelta(minutes=2))
+    previous.status = "deleted"
+    assert not permitted(at, record(at), [previous], profile, settings)
+    previous.published_at = None  # A deleted draft did not consume a delivery.
+    assert permitted(at, record(at), [previous], profile, settings)
+
+
 def test_rolling_cap_crosses_midnight_and_excludes_exact_boundary(settings, profile):
     at = datetime(2026, 11, 2, 10)
     p = record(at)

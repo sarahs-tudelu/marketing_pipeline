@@ -143,7 +143,25 @@ def check_disclosure(post, assets, live=False, *, settings=None):
     }
 
 
-def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=False):
+def check_rights(db, assets, at, live):
+    from .asset_edit import ancestry
+
+    sources, missing = ancestry(db, assets)
+    # Not public media supports dry runs only; legacy unclassified text keeps its prior behavior.
+    private = [a.id for a in sources if a.rights == "not_public"] if live else []
+    current = all(a.rights and (not a.rights_expire_at or at < a.rights_expire_at) for a in sources)
+    unpermitted = [a.id for a in sources if a.tags.get("real_customer_content") and not (a.customer_permission and a.permission_reference)] if live else []
+    details = {}
+    if private:
+        details["not_public_for_live"] = private
+    if missing:
+        details["missing_source_assets"] = missing
+    if unpermitted:
+        details["missing_customer_permission"] = unpermitted
+    return current and not private and not missing and not unpermitted, details
+
+
+def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=False, *, caption_only=False):
     at = at or now()
     providers = providers or Providers(settings)
     profile = profiles(settings)[post.platform]
@@ -153,6 +171,8 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     results = []
 
     def check(name, fn):
+        if caption_only and name in {"media_urls", "drive_media", "media", "video_finish", "provenance_integrity"}:
+            return
         try:
             passed, details = fn()
         except Exception as exc:
@@ -241,24 +261,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     needed = any(requires_ai_review(a) for a in assets)
     check("disclosure", lambda: check_disclosure(post, assets, live, settings=settings))
 
-    def rights():
-        from .asset_edit import ancestry
-
-        sources, missing = ancestry(db, assets)
-        # Not public media supports dry runs only; legacy unclassified text keeps its prior behavior.
-        private = [a.id for a in sources if a.rights == "not_public"] if live else []
-        current = all(a.rights and (not a.rights_expire_at or at < a.rights_expire_at) for a in sources)
-        unpermitted = [a.id for a in sources if a.tags.get("real_customer_content") and not (a.customer_permission and a.permission_reference)] if live else []
-        details = {}
-        if private:
-            details["not_public_for_live"] = private
-        if missing:
-            details["missing_source_assets"] = missing
-        if unpermitted:
-            details["missing_customer_permission"] = unpermitted
-        return current and not private and not missing and not unpermitted, details
-
-    check("rights", rights)
+    check("rights", lambda: check_rights(db, assets, at, live))
     if post.platform in REAL_MEDIA_ONLY:
         check("drive_media", lambda: (not (error := real_drive_media_error(db, assets)), {"reason": error}))
     check("media", lambda: (not (errors := media_errors(assets, profile, post.platform)), {"errors": errors}))
@@ -423,14 +426,24 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
             or result.request_conflict.strip()
         ) and all(c in approved for c in result.visible_claims), details
 
-    check("audio_review", lambda: review_audio(db, settings, assets, context, facts, at, providers))
-    audio_check = results[-1]
-    context["audio_review"] = {"passed": audio_check.passed, "details": audio_check.details}
-    for record, asset in zip(context["assets"], assets):
-        record["media"] = asset.media
-    check("vision_review", vision_review)
-    visual_check = results[-1]
-    context["visual_review"] = {"passed": visual_check.passed, "details": visual_check.details}
+    if caption_only:
+        context["review_scope"] = "published_caption"
+        # The media is already public. Its original checks can substantiate the new wording.
+        for name, key in (("vision_review", "visual_review"), ("audio_review", "audio_review")):
+            prior = db.scalar(select(CheckResult).where(
+                CheckResult.post_id == post.id, CheckResult.name == name
+            ).order_by(CheckResult.id.desc()).limit(1))
+            if prior:
+                context[key] = {"passed": prior.passed, "details": prior.details}
+    else:
+        check("audio_review", lambda: review_audio(db, settings, assets, context, facts, at, providers))
+        audio_check = results[-1]
+        context["audio_review"] = {"passed": audio_check.passed, "details": audio_check.details}
+        for record, asset in zip(context["assets"], assets):
+            record["media"] = asset.media
+        check("vision_review", vision_review)
+        visual_check = results[-1]
+        context["visual_review"] = {"passed": visual_check.passed, "details": visual_check.details}
     check("model_review", model_review)
     check(
         "live_readiness",

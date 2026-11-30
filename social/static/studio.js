@@ -7,6 +7,12 @@
   let postBusy = false;
   let postEdited = false;
   postForms.forEach((form) => form.addEventListener("input", () => { postEdited = true; }));
+  const captionPreview = document.querySelector("[data-caption-preview]");
+  if (captionPreview) {
+    document.querySelector("[data-caption-editor]").addEventListener("input", () => {
+      captionPreview.hidden = true;
+    });
+  }
 
   const campaignForm = document.querySelector("form[data-creative-brief]");
   if (campaignForm) {
@@ -100,6 +106,10 @@
     approve: ["Rechecking post…", "Checking the reviewed content before scheduling."],
     edit: ["Saving and checking…", "Reviewing your changes."],
     delete: ["Deleting draft…", "Removing this draft from your workspace."],
+    "delete-published": ["Deleting post…", "Waiting for confirmation."],
+    "suggest-caption": ["Writing a suggested caption…", "The rewrite will appear for review."],
+    "apply-caption": ["Applying caption…", "Waiting for confirmation."],
+    preview: ["Checking caption…", "Reviewing the wording and supporting facts."],
     stop: ["Stopping scheduled delivery...", "Saving this post for review."],
     restart: ["Starting again...", "Keeping the original idea and saved media."],
     regenerate: ["Queuing it…", "Everything else is reused."],

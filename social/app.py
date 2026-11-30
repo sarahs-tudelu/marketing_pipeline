@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import connections, crm_access
+from . import connections, crm_access, published
 from .campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
 from .clip_replace import needs_runway_music, replace_part
 from .config import PLATFORMS, REAL_MEDIA_ONLY, get_settings, profiles
@@ -1317,6 +1317,64 @@ def create_app(settings=None):
                 post_values={"change_request": text[:2000], "change_picks": picks},
             )
         return RedirectResponse(queue_location(request), status_code=303)
+
+    @app.post("/forms/posts/{post_id}/published/{action}", dependencies=mutation)
+    async def manage_published(post_id: str, action: str, request: Request, db: DB):
+        post = db.get(Post, post_id)
+        if not post:
+            raise HTTPException(404)
+        form = await request.form()
+        actor, version = request.state.actor, str(form.get("version", ""))
+        query = source_query(request.query_params.get("source"), request.query_params.get("campaign_id"))
+        listing = list_location("published-posts", request.query_params.get("campaign_id"))
+        confirmed = form.get("confirmed") == "on"
+        x_id = str(form.get("x_id", "")).strip()
+        values = {"manage_open": True}
+        if post.status == "deleted":
+            return RedirectResponse(listing, status_code=303)
+        if post.status != "published":
+            raise HTTPException(409, "This post has not been published.")
+        try:
+            if action == "rewrite":
+                notes = str(form.get("instructions", ""))
+                values["rewrite_notes"] = notes[:2000]
+                parts, _ = await run_in_threadpool(published.rewrite, db, settings, post, version, notes)
+                values.update(edit_parts=parts, rewrite_ready=True, edit_version=version)
+            elif action == "preview":
+                parts = published.form_parts(form)
+                values["edit_parts"] = parts
+                entry = await run_in_threadpool(published.preview, db, settings, post, actor, version, parts)
+                values.update(caption_preview=entry.request["caption"], prepared_step=entry.step, edit_version=version)
+            elif action == "resolve":
+                if not confirmed:
+                    raise ValueError("Confirm that you checked the post on its original platform.")
+                await run_in_threadpool(published.reconcile, db, settings, post, actor, str(form.get("entry", "")),
+                                        str(form.get("outcome", "")), x_id)
+                request.session["notice"] = "Saved the outcome you verified on the platform."
+            elif action in {"apply-caption", "record-caption", "delete", "record-delete"}:
+                caption = action.endswith("caption")
+                step = str(form.get("entry", ""))
+                await run_in_threadpool(published.apply, db, settings, post, actor, version,
+                                        "caption" if caption else "delete", entry_id=step,
+                                        native=action.startswith("record-"), confirmed=confirmed, x_id=x_id)
+                request.session["notice"] = "Published caption updated." if caption else "Published post deleted."
+            else:
+                raise HTTPException(404)
+        except ValueError as exc:
+            db.rollback()
+            if post.status == "deleted":
+                return RedirectResponse(listing, status_code=303)
+            if action in {"apply-caption", "record-caption"} and version == published.revision(db, post):
+                preview = published.saved_preview(db, post, actor, version, step)
+                if preview:
+                    values.update(edit_parts=preview.request["parts"], caption_preview=preview.request["caption"],
+                                  prepared_step=preview.step, platform_declined=preview.state == "rejected")
+            return page(request, db, "post", post, error_message=str(exc), post_values=values,
+                        status_code=409 if isinstance(exc, PostConflict) else 400)
+        if action in {"rewrite", "preview"}:
+            return page(request, db, "post", post, post_values=values)
+        return RedirectResponse(listing if post.status == "deleted" else f"/posts/{post_id}{query}#manage-publication",
+                                status_code=303)
 
     @app.post("/forms/posts/{post_id}/{action}", dependencies=mutation)
     async def form_action(post_id: str, action: str, request: Request, db: DB):

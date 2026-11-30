@@ -1,0 +1,76 @@
+{% set base = '/forms/posts/' ~ post.id ~ '/published/' %}
+{% set platform = post.platform|platform %}
+{% macro fields() -%}
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ edit_version }}">
+{%- endmacro %}
+{% macro x_id_field() -%}
+  {% if post.platform == 'x' and not post.dry_run %}<label>Current post ID from the X permalink<input name="x_id" inputmode="numeric" pattern="[0-9]{1,19}" required></label>{% endif %}
+{%- endmacro %}
+<section id="manage-publication" aria-labelledby="manage-title">
+  <h2 id="manage-title">Manage published post</h2>
+  {% if error_message and manage_open %}<div class="banner danger-bg" role="alert">{{ error_message }}</div>{% endif %}
+  {% if post.dry_run %}<p class="muted">This is a simulated post. Changes apply only in Studio.</p>
+  {% elif post.live_url %}<p><a href="{{ post.live_url }}" target="_blank" rel="noopener noreferrer">Open the original on {{ platform }}</a></p>{% endif %}
+  {% if pending_change %}
+    <h3>Check the previous {{ 'caption update' if pending_change.request.action == 'caption' else 'deletion' }}</h3>
+    {% if pending_change.request.action == 'caption' %}<div class="caption">{{ pending_change.request.caption }}</div>{% endif %}
+    {% if can_reconcile %}
+      <p>Studio is waiting for confirmation. Open the original post and select the outcome you can verify.</p>
+      <form method="post" action="{{ base }}resolve{{ post_query }}#manage-publication">{{ fields() }}
+        <input type="hidden" name="entry" value="{{ pending_change.id }}">
+        <label>Verified outcome<select name="outcome" required><option value="">Choose an outcome</option>
+          <option value="applied">The change was completed on {{ platform }}</option><option value="unchanged">The original post is unchanged</option></select></label>
+        {% if post.platform == 'x' and pending_change.request.action == 'caption' %}<label>Current X post ID if the caption changed<input name="x_id" inputmode="numeric" pattern="[0-9]{1,19}"></label>{% endif %}
+        <label class="checkbox"><input type="checkbox" name="confirmed" required>I checked this post on {{ platform }}.</label><button>Save verified outcome</button>
+      </form>
+    {% else %}<p>The request is in progress. Refresh this page to see the outcome.</p>{% endif %}
+  {% else %}
+    <details {% if manage_open %}open{% endif %}><summary>Edit caption</summary>
+      {% if not direct_caption %}<p>Prepare the caption here, then apply it in {{ platform }} if the post is eligible for editing.</p>{% endif %}
+      <form method="post" action="{{ base }}rewrite{{ post_query }}#manage-publication">{{ fields() }}
+        <label>AI rewrite instructions (optional)<textarea name="instructions" rows="2" maxlength="2000" placeholder="For example, shorten the opening">{{ rewrite_notes|default('') }}</textarea></label>
+        <button data-busy="suggest-caption">Suggest an AI rewrite</button>
+      </form>
+      {% if rewrite_ready %}<p role="status">The suggested rewrite is ready below. You can edit it before previewing.</p>{% endif %}
+      <form method="post" action="{{ base }}preview{{ post_query }}#manage-publication" data-caption-editor>{{ fields() }}
+        <h3>Edit the wording</h3>
+        <p class="muted">Select a supporting fact for each product claim. The preview includes the platform’s links, disclosures and hashtags.</p>
+        {% set rows = edit_parts + ([{'text': '', 'fact_ids': []}] if edit_parts|length < 12 else []) %}
+        {% for part in rows %}{% set index = loop.index0 %}
+          <label for="caption-paragraph-{{ index }}">{{ 'Additional paragraph (optional)' if not part.text else 'Paragraph ' ~ loop.index }}</label>
+          <textarea id="caption-paragraph-{{ index }}" name="part_text" rows="2" maxlength="5000">{{ part.text }}</textarea>
+          <details><summary>Supporting facts ({{ part.fact_ids|length }})</summary>
+            {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="citations_{{ index }}" value="{{ fact.id }}" {% if fact.id in part.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}
+          </details>
+        {% endfor %}
+        <button>Preview caption</button>
+      </form>
+      {% if prepared_step %}
+      <div data-caption-preview>
+        <h3>Caption ready to apply</h3>
+        <textarea readonly rows="6" aria-label="Caption ready to apply">{{ caption_preview }}</textarea>
+        {% if direct_caption and not platform_declined %}<form method="post" action="{{ base }}apply-caption{{ post_query }}#manage-publication">{{ fields() }}
+          <input type="hidden" name="entry" value="{{ prepared_step }}"><button class="primary">Apply caption{{ ' to simulation' if post.dry_run else ' on ' ~ platform }}</button>
+        </form>{% endif %}
+        {% if not post.dry_run %}<details {% if not direct_caption or platform_declined %}open{% endif %}><summary>Record an edit made on {{ platform }}</summary>
+          <p>Copy the preview into the original post and save it on {{ platform }}.</p>
+          <form method="post" action="{{ base }}record-caption{{ post_query }}#manage-publication">{{ fields() }}
+            <input type="hidden" name="entry" value="{{ prepared_step }}">{{ x_id_field() }}
+            <label class="checkbox"><input type="checkbox" name="confirmed" required>I saved this exact caption on the original post.</label><button>Record caption update</button>
+          </form></details>{% endif %}
+      </div>
+      {% endif %}
+    </details>
+    <details><summary>Delete published post</summary>
+      {% if direct_delete %}<form method="post" action="{{ base }}delete{{ post_query }}#manage-publication">{{ fields() }}
+        <label class="checkbox"><input type="checkbox" name="confirmed" required>{{ 'Delete this simulated post from Studio.' if post.dry_run else 'Permanently delete the original post from ' ~ platform ~ '.' }}</label>
+        <button class="danger" data-busy="delete-published">Delete {{ 'simulated post' if post.dry_run else 'post on ' ~ platform }}</button>
+      </form>{% endif %}
+      {% if not post.dry_run %}<details {% if not direct_delete %}open{% endif %}><summary>Record a deletion made on {{ platform }}</summary>
+        <form method="post" action="{{ base }}record-delete{{ post_query }}#manage-publication">{{ fields() }}
+          <label class="checkbox"><input type="checkbox" name="confirmed" required>I deleted the original post on {{ platform }} and verified its removal.</label>
+          <button>Record deletion</button>
+        </form></details>{% endif %}
+    </details>
+  {% endif %}
+</section>

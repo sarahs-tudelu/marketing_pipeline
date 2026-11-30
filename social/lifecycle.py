@@ -15,7 +15,7 @@ ALLOWED = {
     "publishing": {"published", "failed", "awaiting_manual", "held"},
     "awaiting_manual": {"published", "failed"},
     "failed": set(),
-    "published": set(),
+    "published": {"deleted"},
     "deleted": set(),
 }
 

@@ -162,18 +162,24 @@ def validate_parts(parts, facts):
 
 def render(parts, profile, facts, platform, settings):
     validate_parts(parts, facts)
-    by_id = {f.id: f for f in facts.facts}
     texts = [part["text"] for part in parts]
     # Existing saved captions keep their original rendering. New copy has its own opening and rhythm.
     lines = texts if composed(parts) else [profile.lead_in, " ".join(texts)]
+    lines.extend(caption_footer(caption_fact_ids(parts), profile, facts, platform, settings))
+    return "\n\n".join(lines)
+
+
+def caption_footer(fact_ids, profile, facts, platform, settings):
+    by_id = {f.id: f for f in facts.facts}
+    lines = []
     if profile.allow_links and (platform != "x" or settings.x_include_links):
-        links = [by_id[id].url for id in caption_fact_ids(parts) if by_id[id].url]
+        links = [by_id[id].url for id in fact_ids if id in by_id and by_id[id].url]
         lines.extend(dict.fromkeys(links))
     lines.extend(facts.required_disclaimers)
     tags = facts.hashtags.get(platform, [])[: profile.hashtag_limit]
     if tags:
         lines.append(" ".join("#" + t.lstrip("#") for t in tags))
-    return "\n\n".join(lines)
+    return lines
 
 
 def content_digest(post, assets):
