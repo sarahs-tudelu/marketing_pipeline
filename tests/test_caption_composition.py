@@ -297,3 +297,29 @@ def test_published_editor_separates_topical_hashtags_when_parts_are_missing(db, 
     body, tags = editable_parts(settings, post, facts)
     assert "#" not in body["text"] and "Internal demo." not in body["text"]
     assert tags == {"text": "#ArchitecturalDesign #DesignInspiration", "fact_ids": []}
+
+
+def test_writer_and_reviewer_share_the_marketing_latitude(settings):
+    from social.providers import MARKETING_LATITUDE
+
+    systems = []
+
+    def handler(request):
+        systems.append(json.loads(request.content)["system"])
+        parts = composed_parts()
+        response = {"parts": parts} if len(systems) == 1 else complete_review(parts)
+        return httpx.Response(
+            200, json={"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(response)}]}
+        )
+
+    claude = Claude(
+        settings.model_copy(update={"anthropic_api_key": SecretStr("fixture")}),
+        httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    claude.generate({"platform": "linkedin"})
+    claude.review({"caption_parts": composed_parts()})
+    assert all(MARKETING_LATITUDE in system for system in systems)
+    # Qualifications are optional; a friendly invitation is not a commitment.
+    assert "leave out a fact's hedges, conditions and qualifications" in MARKETING_LATITUDE
+    assert "we'll work with you to bring it to life" in MARKETING_LATITUDE
+    assert "keeps its meaning" not in systems[1] and "every qualification" not in " ".join(systems)
