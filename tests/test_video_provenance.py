@@ -11,11 +11,12 @@ from test_video_rules import HOUSE_TAGS, house_video
 from social.adapters import ADAPTERS
 from social.adapters.base import PublishError
 from social.app import create_app
+from social.clip_replace import source_job
 from social.facts import content_digest
 from social.gate import check_disclosure
 from social.human_review import approve
 from social.image_provenance import TYPES, declaration_xmp, inspect_xmp
-from social.models import Asset, RequestRecord
+from social.models import Asset, MediaJob, RequestRecord
 from social.storage import ingest, storage
 from social.video_provenance import (
     C2PA_UUID,
@@ -132,6 +133,17 @@ def test_held_post_recheck_prepares_verified_copy_for_review(db, settings, old_p
             selected.validate_payload(post)
     finally:
         selected.client.close()
+
+
+def test_generation_lookup_follows_only_the_recorded_disclosure_source(db, settings, old_post):
+    post, source = old_post
+    job = MediaJob(platform=post.platform, batch_key="source", brief={}, output_asset_id=source.id, state="complete")
+    db.add(job)
+    assert prepare_video_declarations(db, settings, post)
+    copy = db.get(Asset, post.asset_ids[0])
+    assert source_job(db, post) == job
+    copy.media = copy.media | {"embedded_provenance": {"derived_from": "urn:sha256:unrelated"}}
+    assert source_job(db, post) is None
 
 
 def test_approval_of_unmarked_media_requires_review_of_new_digest(db, settings, old_post):

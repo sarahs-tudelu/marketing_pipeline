@@ -1,0 +1,19 @@
+<section aria-labelledby="attention-posts">
+  <h2 id="attention-posts">Posts needing attention</h2>
+  {% if posts %}
+  <table>
+    <thead><tr><th>Campaign / platform</th><th>Status</th><th>Why it needs attention</th><th>Rendition created (UTC)</th></tr></thead>
+    <tbody>{% for p in posts %}
+      {% set detail = attention[p.id] %}
+      <tr>
+        <td><a href="/posts/{{ p.id }}{{ source_query('queues') }}">{{ p.campaign }}</a><small>{{ p.platform|platform }}</small></td>
+        <td><span class="status {{ p.status }}">{{ p.status|replace('_', ' ') }}</span>{% include 'availability_badge.html' %}</td>
+        <td>{{ detail.reason|truncate(360) }}{% if detail.repair %}
+          <small><a href="/admin/media-queue#job-{{ detail.repair.id }}">Media repair &middot; {{ detail.repair.state }}</a> {{ detail.repair.error|truncate(240) }}</small>
+        {% endif %}</td>
+        <td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">No posts need attention.</p>{% endif %}
+</section>

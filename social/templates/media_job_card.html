@@ -42,6 +42,9 @@
     {% endif %}
     {% if j.output_asset_id %}<a class="button" href="/admin/assets">View in asset library</a>{% endif %}
     {% set step = retry_option(j) %}
+    {% if step and step.get('recheck_saved') %}<form method="post" action="/forms/media-jobs/{{ j.id }}/resume{{ scope }}" data-confirm="Review this saved image under the updated fascia and scale rules? If it passes, the job continues to animation.{{ ' Runway animation is paid.' if j.brief.execution_mode == 'live' else '' }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button>Recheck saved scene with current rules</button>
+    </form>{% endif %}
     {% if step %}<form method="post" action="/forms/media-jobs/{{ j.id }}/resubmit{{ scope }}" data-confirm="Generate {{ step.label }} again? {{ 'A generated video clip includes a new scene image followed by animation.' if j.brief.operation == 'video' and step.kind != 'music' else 'This starts a new generation.' }}{{ ' Runway generation is paid.' if j.brief.execution_mode == 'live' else '' }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Prompt for {{ step.label }}<textarea name="prompt" rows="5" maxlength="{{ step.limit }}">{{ step.prompt }}</textarea></label>

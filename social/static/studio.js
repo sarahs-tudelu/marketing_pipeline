@@ -312,6 +312,39 @@
     update();
   });
 
+  const attentionBadge = document.querySelector("[data-attention-count]");
+  if (attentionBadge) {
+    let checking = false;
+    const refreshAttention = async () => {
+      const panel = document.getElementById("attention-panel");
+      if (checking || document.hidden || panel?.contains(document.activeElement)) return;
+      checking = true;
+      try {
+        const response = await fetch(panel ? "/admin/queues" : "/api/attention-count", {
+          credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) return;
+        let count;
+        if (panel) {
+          const page = new DOMParser().parseFromString(await response.text(), "text/html");
+          const updated = page.getElementById("attention-panel");
+          if (!updated || panel.contains(document.activeElement)) return;
+          count = Number(updated.dataset.count);
+          if (!panel.isEqualNode(updated)) panel.replaceWith(updated);
+        } else {
+          count = (await response.json()).count;
+        }
+        if (Number.isInteger(count)) {
+          attentionBadge.textContent = String(count);
+          attentionBadge.hidden = count === 0;
+        }
+      } catch { /* Keep the last successful count and queue. */ }
+      finally { checking = false; }
+    };
+    setInterval(refreshAttention, 30000);
+    window.addEventListener("focus", refreshAttention);
+  }
+
   if (document.getElementById("media-queue")) {
     let polling = false;
     const pollMedia = async () => {

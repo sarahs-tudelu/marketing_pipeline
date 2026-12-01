@@ -1,8 +1,8 @@
 """Owner-requested reference workflow for Tudelu product depictions."""
 
-from .product_rules import PANEL_SURFACE_GUIDANCE
+from .product_rules import FASCIA_GUIDANCE, SCALE_GUIDANCE
 
-VERSION = "tudelu-reference-rendering-2026-11-24-v9"
+VERSION = "tudelu-reference-rendering-2026-12-01-v10"
 
 DEFAULT_VISUAL_DIRECTION = (
     "Photorealistic architectural film, natural soft light, balanced exposure, restrained contrast and "
@@ -12,7 +12,7 @@ DEFAULT_VISUAL_DIRECTION = (
 
 # Prompt guidance is separate from the persisted rendering-policy digest: changing the writer
 # must not invalidate a paid scene or an in-flight task that uses an older saved plan.
-SELECTION_VERSION = "realistic-supports-2026-11-25-v7"
+SELECTION_VERSION = "fascia-and-scale-2026-12-01-v8"
 STRUCTURE_SELECTION = (
     "Use the matching reference as the starting point for construction details the approved shot leaves "
     "open, and adapt it where the shot's configuration or the situation reasonably calls for a supported "
@@ -67,7 +67,8 @@ RULES = [
     "Posts follow the selected design from their bases to their frame connections. The roof follows its designed "
     "outline and layers. Louvers in one "
     "run are parallel, evenly spaced and the same profile, and each end is seated in the frame.",
-    PANEL_SURFACE_GUIDANCE,
+    FASCIA_GUIDANCE,
+    SCALE_GUIDANCE,
     "Within a clip the structure is rigid and unchanged: the same number of posts, louvers, roof layers, rods "
     "and joints in every frame. Members never appear, vanish, duplicate, bend, stretch, slide or change thickness "
     "as the camera moves.",

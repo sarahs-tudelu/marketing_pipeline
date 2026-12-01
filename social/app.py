@@ -14,13 +14,14 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import caption_editing, connections, crm_access, published
+from .attention import attention_query
 from .campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
 from .clip_replace import needs_runway_music, replace_part
 from .config import PLATFORMS, REAL_MEDIA_ONLY, get_settings, profiles
@@ -458,6 +459,10 @@ def create_app(settings=None):
     def session(request: Request):
         request.session.setdefault("csrf", secrets.token_urlsafe(32))
         return {"csrf": request.session["csrf"]}
+
+    @app.get("/api/attention-count")
+    def attention_count(db: DB):
+        return {"count": db.scalar(attention_query(func.count(Post.id)))}
 
     @app.get("/api/posts")
     def list_posts(request: Request, db: DB):

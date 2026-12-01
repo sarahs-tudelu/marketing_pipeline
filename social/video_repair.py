@@ -277,6 +277,7 @@ def repair_payload(db, settings, job, runway):
     """Build only motion/keyframe/edit tasks here. Normal submissions keep their existing checkpoints."""
     from types import SimpleNamespace
 
+    from .product_rules import update_canopy_prompt
     from .real_edit import _picture
     from .reference_grounding import validate_record
     from .runway import payload_for
@@ -313,6 +314,8 @@ def repair_payload(db, settings, job, runway):
         validate_scene(db, settings, scene)
     original = source_for_repair(db, job, repair)
     brief = segment_brief(job)
+    system = plan.get("system") or shot.get("system") or job.brief["product"]
+    brief["generation_prompt"] = update_canopy_prompt(brief["generation_prompt"], system)
     if repair["route"] == "motion":
         endpoint, payload = payload_for(
             settings, brief, job.platform, [runway.reference(SimpleNamespace(**scene))]
@@ -356,7 +359,7 @@ def repair_payload(db, settings, job, runway):
     )
     endpoint, payload = payload_for(
         settings,
-        brief | {"operation": "image", "generation_prompt": prompt[:950], "video_scene": True},
+        brief | {"operation": "image", "generation_prompt": update_canopy_prompt(prompt, system), "video_scene": True},
         job.platform,
         [ref],
     )

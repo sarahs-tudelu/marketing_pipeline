@@ -18,12 +18,15 @@ from social.models import FactSheet
 from social.product_rules import (
     CANOPY_FORM_GUIDANCE,
     CANOPY_FORM_RULE,
+    FASCIA_CUE,
+    FASCIA_RULE,
     FRAMING_RULE,
     HANGER_ROD_CUE,
     HANGER_ROD_RULE,
-    PANEL_SURFACE_CUE,
-    PANEL_SURFACE_RULE,
+    LEGACY_PANEL_CUE,
     PRODUCT_CONSTRAINTS_VERSION,
+    SCALE_CUE,
+    SCALE_RULE,
     SCOPE_REASONING,
     SCOPE_RULE,
     SUPPORT_GUIDANCE,
@@ -133,7 +136,7 @@ def test_cues_survive_utf16_limit_and_retries_without_duplication(guide):
     profile = profile_for(guide, "pergolas")
     prompt = constrain_prompt("A terrace. " * 160 + "🌅" * 30, profile)
     assert len(prompt.encode("utf-16-le")) <= PROMPT_LIMIT * 2
-    assert prompt.endswith(profile.generation_cue)
+    assert prompt.count(profile.generation_cue) == 1 and prompt.endswith(SCALE_CUE)
     assert constrain_prompt(prompt, profile) == prompt
 
 
@@ -175,9 +178,9 @@ def test_writer_receives_rules_and_persists_exact_source_provenance(db, settings
     assert context["rules"]["visual_guidance"] == context_for(sheet.document["visual_guidance"])
     assert "Use real panel seams" not in json.dumps(context["rules"]["visual_guidance"])
     assert context["rules"]["product_constraints"] == current_constraints()
-    assert result["generation_prompt"].endswith(
-        profile_for(Facts.model_validate(sheet.document).visual_guidance, "Pergolas").generation_cue
-    )
+    profile = profile_for(Facts.model_validate(sheet.document).visual_guidance, "Pergolas")
+    assert profile.generation_cue in result["generation_prompt"]
+    assert result["generation_prompt"].endswith(SCALE_CUE)
     assert result["prompt_writer"]["sources"]["visual_guidance"] == sheet.document["visual_guidance"]
     assert result["prompt_writer"]["sources"]["product_constraints"] == current_constraints()
 
@@ -411,7 +414,8 @@ def test_owner_constraint_problem_stops_legacy_writer_even_with_a_named_system(d
 @pytest.mark.parametrize("version,mismatch,passes", [
     (PRODUCT_CONSTRAINTS_VERSION, "", True),
     (PRODUCT_CONSTRAINTS_VERSION, HANGER_ROD_RULE + ": diagonal rods below the roof at 2 seconds", False),
-    (PRODUCT_CONSTRAINTS_VERSION, PANEL_SURFACE_RULE + ": joint lines divide the finished canopy underside", False),
+    (PRODUCT_CONSTRAINTS_VERSION, FASCIA_RULE + ": visible break across the outer fascia band", False),
+    (PRODUCT_CONSTRAINTS_VERSION, SCALE_RULE + ": rod diameter spans half the adjacent doorway", False),
     ("", "", False),
     ("older-owner-correction", "", False),
 ])
@@ -449,14 +453,14 @@ def test_fact_editor_shows_new_version_as_default_and_preserves_guidance(setting
 def test_owner_scope_allows_customization_and_keeps_hard_limits():
     rules = {r["id"]: r["instruction"] for r in current_constraints()["rules"]}
     assert list(rules) == [SCOPE_RULE, WEATHER_RULE, FRAMING_RULE, CANOPY_FORM_RULE, SUPPORT_RULE,
-                           PANEL_SURFACE_RULE, HANGER_ROD_RULE]
+                           FASCIA_RULE, SCALE_RULE, HANGER_ROD_RULE]
     assert "hanger rods below a canopy" in rules[SCOPE_RULE]
     assert "'only when selected' describe a starting point" in rules[SCOPE_RULE]
     assert "A pergola can take an insulated solid panel or glass roof" in rules[WEATHER_RULE]
     assert "Partial overlap is not a defect" in rules[FRAMING_RULE]
     assert rules[CANOPY_FORM_RULE] == CANOPY_FORM_GUIDANCE
     assert [s["recorded_on"] for s in current_constraints()["sources"]] == [
-        "2026-11-16", "2026-11-17", "2026-11-24", "2026-11-24", "2026-11-25"
+        "2026-11-16", "2026-11-17", "2026-11-24", "2026-11-25", "2026-12-01"
     ]
 
 
@@ -476,14 +480,18 @@ def test_supports_are_judged_by_realism_not_an_exact_post_count():
 @pytest.mark.parametrize(("system", "scene", "panels"), [
     ("Canopies", "A hexagonal canopy with branching columns.", True),
     ("Pergolas", "An insulated panel roof over the terrace.", True),
-    ("Pergolas", "An open roof of spaced fixed louvers.", False),
-    ("Pergolas", "Open fixed louvers without roof panels.", False),
+    ("Pergolas", "An open roof of spaced fixed louvers.", True),
+    ("Pergolas", "Open fixed louvers without roof panels.", True),
     ("Partition Walls", "A fabric partition in the meeting room.", False),
 ])
-def test_panel_finish_reaches_generation_for_the_selected_roof(guide, system, scene, panels):
+def test_outer_fascia_and_scale_reach_canopy_generation(guide, system, scene, panels):
     for profile in (profile_for(guide, system), None):
         prompt = constrain_prompt(scene, profile, system)
-        assert (PANEL_SURFACE_CUE in prompt) is panels
+        assert (FASCIA_CUE in prompt) is panels
+        assert (SCALE_CUE in prompt) is panels
+        if panels:
+            updated = constrain_prompt(scene + " " + LEGACY_PANEL_CUE, profile, system)
+            assert updated == prompt
         assert constrain_prompt(prompt, profile, system) == prompt
 
 

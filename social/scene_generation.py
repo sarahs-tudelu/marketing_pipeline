@@ -10,12 +10,15 @@ from .db import now
 from .models import Asset
 from .product_rules import (
     FRAMING_GUIDANCE,
+    PRODUCT_CONSTRAINTS_VERSION,
     SCOPE_REASONING,
     SUPPORT_GUIDANCE,
     WEATHER_GUIDANCE,
+    canopy_family,
     context_for,
     current_constraints,
     depiction_instruction,
+    update_canopy_prompt,
 )
 from .reference_grounding import (
     asset_record,
@@ -196,6 +199,15 @@ def review_scene(settings, plan, guidance, scene):
     return SceneCheck.model_validate(parse_json(answer))
 
 
+def outdated_canopy_check(plan):
+    check = plan.get("scene_check") or {}
+    return bool(
+        check and plan.get("scene_reference") and canopy_family(plan.get("system", ""))
+        and not check.get("admin_approval")
+        and check.get("product_constraints_version", plan.get("owner_constraints_version")) != PRODUCT_CONSTRAINTS_VERSION
+    )
+
+
 def generation_inputs(db, settings, job, product_references):
     """Return the next task's brief/inputs and a persisted phase for crash-safe recovery."""
     brief = segment_brief(job)
@@ -215,6 +227,10 @@ def generation_inputs(db, settings, job, product_references):
             "scene",
         )
     validate_scene(db, settings, scene)
+    if outdated_canopy_check(plan):
+        # Keep the paid still and its original verdict. Review the same pixels under the corrected rules.
+        plan = dict(plan)
+        plan["scene_check_history"] = [*plan.get("scene_check_history", []), plan.pop("scene_check")]
     if plan.get("scene_check", {}).get("passed") is False:
         raise ValueError(
             "Scene needs changes before animation. Generate a corrected scene; the saved rejection still applies: "
@@ -225,12 +241,14 @@ def generation_inputs(db, settings, job, product_references):
         plan = plan | {
             "scene_check": checked.model_dump()
             | {"checked_at": now().isoformat(), "model": settings.openai_vision_model,
-               "selection_version": SELECTION_VERSION}
+               "selection_version": SELECTION_VERSION, "product_constraints_version": PRODUCT_CONSTRAINTS_VERSION}
         }
         save_plan(job, plan)
         db.commit()
         if not checked.passed:
             raise ValueError("Scene needs changes before animation: " + "; ".join(checked.reasons)[:700])
+    if canopy_family(plan.get("system", "")) and plan.get("owner_constraints_version") != PRODUCT_CONSTRAINTS_VERSION:
+        brief = brief | {"generation_prompt": update_canopy_prompt(brief["generation_prompt"], plan["system"])}
     return brief, [scene], "visual"
 
 

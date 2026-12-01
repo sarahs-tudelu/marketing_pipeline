@@ -147,7 +147,7 @@ def test_pre_publish_visual_hold_queues_image_correction_unless_delivery_is_unce
             post_id=post.id, step="publish", state="pending", request={}, irreversible=True, dry_run=True,
         ))
         db.commit()
-    reason = "Remove the visible joint lines across the canopy underside."
+    reason = "Close the visible splice across the outer fascia band trim."
     monkeypatch.setattr(pipeline, "evaluate", failing_check({"reasons": [reason]}))
     pipeline.publish_due(db, settings, at=at)
     pipeline.publish_due(db, settings, at=at)
@@ -160,7 +160,7 @@ def test_pre_publish_visual_hold_queues_image_correction_unless_delivery_is_unce
     redo = replacements[0]
     assert redo.state == "queued" and redo.brief["operation"] == "image"
     assert redo.brief["replaces"]["auto_attempt"] == 1
-    corrected = "The entire canopy underside is a continuous seamless surface."
+    corrected = "The outer fascia band trim is continuous with a seamless finish."
 
     def replan(settings, records, context):
         assert context["scene_retry"]["review"]["reasons"] == [reason]

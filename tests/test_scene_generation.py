@@ -725,7 +725,7 @@ def test_scene_review_receives_authored_intent_and_keeps_real_defects(db, settin
     assert "structure.realistic_supports" in {rule["id"] for rule in context["owner"]["rules"]}
     assert "every post plumb" not in instructions and "Posts stand plumb" not in instructions
     assert "canopy.design_geometry" in {rule["id"] for rule in context["owner"]["rules"]}
-    assert "canopy.seamless_panels" in {rule["id"] for rule in context["owner"]["rules"]}
+    assert {"canopy.outer_fascia", "canopy.architectural_scale"} <= {rule["id"] for rule in context["owner"]["rules"]}
     assert "Use real panel seams" not in instructions
     assert "partial overlap by people, furniture or plants is not a defect" in instructions
     assert seen[0]["text"]["format"]["schema"]["required"] == ["passed", "reasons", "request_conflict", "defect_components"]
@@ -759,3 +759,42 @@ def test_single_shot_jobs_carry_the_approved_configuration(db, settings, video_j
     db.commit()
     assert refs.request_intent(video_job)["approved_shot"] == shot
     assert refs.approved_shot(video_job) == shot
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_old_underside_hold_can_recheck_saved_pixels_before_animation(db, settings, video_job, monkeypatch, passes):
+    from social.product_rules import LEGACY_PANEL_CUE, PRODUCT_CONSTRAINTS_VERSION, SCALE_CUE
+
+    provider = Provider(db, video_job, settings)
+    for _ in range(2):
+        process_jobs(db, settings, provider)
+    plan = refs.current_plan(video_job)
+    old = {"passed": False, "reasons": ["Visible joints on the underside"], "defect_components": ["roof"]}
+    plan = plan | {"owner_constraints_version": "previous", "scene_check": old}
+    # Old plans saved the obsolete wording in both the selected plan and the job's motion prompt.
+    plan["prompt"] += " " + LEGACY_PANEL_CUE
+    video_job.brief = video_job.brief | {"generation_prompt": plan["prompt"]}
+    refs.save_plan(video_job, plan)
+    video_job.state, video_job.error = "failed", "Scene needs changes before animation"
+    db.commit()
+    assert retry_option(video_job)["recheck_saved"]
+    resume_job(video_job)
+    db.commit()
+    monkeypatch.setattr(refs, "select_reference", lambda *args: pytest.fail("Regenerated a paid still"))
+    seen = []
+    def review(settings, plan, guidance, scene):
+        seen.append(scene["asset_id"])
+        return scenes.SceneCheck(passed=passes, reasons=[] if passes else ["Rod diameter is implausible beside the doorway"])
+
+    monkeypatch.setattr(scenes, "review_scene", review)
+    process_jobs(db, settings, provider)
+    current = refs.current_plan(video_job)
+    assert seen == [plan["scene_reference"]["asset_id"]] and current["scene_check_history"] == [old]
+    assert current["scene_check"]["product_constraints_version"] == PRODUCT_CONSTRAINTS_VERSION
+    if passes:
+        assert [endpoint for endpoint, _ in provider.submitted] == ["text_to_image", "image_to_video"]
+        assert SCALE_CUE in provider.submitted[-1][1]["promptText"]
+        assert LEGACY_PANEL_CUE not in provider.submitted[-1][1]["promptText"]
+    else:
+        assert len(provider.submitted) == 1 and video_job.state == "failed"
+        assert "Rod diameter" in video_job.error and not retry_option(video_job)["recheck_saved"]

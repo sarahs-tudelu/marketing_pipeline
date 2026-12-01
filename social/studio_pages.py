@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from . import caption_editing, connections, crm_access, published, reposts
 from .analytics import report
 from .asset_edit import form_values as asset_edit_values
+from .attention import attention_details, attention_query
 from .availability import LABELS
 from .clip_replace import clip_options, needs_runway_music, source_job
 from .config import PLATFORMS, REAL_MEDIA_ONLY
@@ -60,18 +61,10 @@ MAX_IDEA_UPLOADS = 6
 MAX_IDEA_PICKS = 12
 
 
-def recent_posts(db, *, actor=None, needs_attention=False, limit=200):
+def recent_posts(db, *, actor=None, limit=200):
     query = select(Post).where(Post.status != "deleted")
     if actor is not None:
         query = query.where(Post.prompted_by == actor)
-    if needs_attention:
-        unavailable = select(PostAvailability.post_id).where(
-            PostAvailability.state.in_(["unavailable", "unknown"])
-        )
-        query = query.where(
-            Post.status.in_(["held", "awaiting_review", "awaiting_manual", "failed"])
-            | ((Post.status == "published") & Post.id.in_(unavailable))
-        )
     return db.scalars(query.order_by(Post.created_at.desc()).limit(limit)).all()
 
 
@@ -281,6 +274,8 @@ def page_context(
         control = db.get(Control, 1)
         context.update(control=control, automation_enabled=settings.automates_posts(control))
         context["active_jobs"] = in_progress_count(db)
+        if view != "queues":
+            context["attention_count"] = db.scalar(attention_query(func.count(Post.id)))
 
     allowed = (lambda a: crm_access.editor_asset(a, actor)) if editor else None
     if view == "assets":
@@ -306,10 +301,20 @@ def page_context(
             )
 
     if view in {"dashboard", "queues"}:
-        posts = recent_posts(db, actor=actor, needs_attention=view == "queues")
+        if view == "queues":
+            query = attention_query(Post)
+            if actor is not None:
+                query = query.where(Post.prompted_by == actor)
+            posts = db.scalars(query.order_by(Post.created_at.desc(), Post.id.desc())).all()
+            context["attention_count"] = len(posts)
+        else:
+            posts = recent_posts(db, actor=actor)
+        availability = availability_by_post(db, posts)
+        if view == "queues":
+            context["attention"] = attention_details(db, posts, availability)
         context.update(
             posts=posts,
-            availability_by_post=availability_by_post(db, posts),
+            availability_by_post=availability,
             alerts=db.scalars(select(Alert).order_by(Alert.created_at.desc()).limit(15)).all(),
         )
     elif view in {"create", "plan"}:

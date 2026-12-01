@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-PRODUCT_CONSTRAINTS_VERSION = "tudelu-owner-visual-2026-11-25-v5"
+PRODUCT_CONSTRAINTS_VERSION = "tudelu-owner-visual-2026-12-01-v6"
 HANGER_ROD_RULE = "canopy.hanger_rods_above"
 HANGER_ROD_CUE = (
     "Any hanger rods rise above the canopy roof from its outer fascia to higher wall anchors, "
@@ -15,15 +15,27 @@ SCOPE_RULE = "scope.product_brief"
 WEATHER_RULE = "scope.weather"
 FRAMING_RULE = "scope.people_and_framing"
 CANOPY_FORM_RULE = "canopy.design_geometry"
-PANEL_SURFACE_RULE = "canopy.seamless_panels"
-PANEL_SURFACE_CUE = "Roof panels meet flush in one smooth, seamless surface above and below."
-PANEL_SURFACE_GUIDANCE = (
-    "Wherever the selected design uses canopy panels, the finished top and underside each read as one "
-    "continuous surface. "
-    "Visible gaps, grooves, joint lines or a grid dividing adjacent panels are a product mismatch. "
-    "This applies to older drawings, references and saved prompts that show or request panel seams. "
-    "Preserve the roof perimeter, exposed supporting beams and intentional finishes. "
-    "Open pergola and sunshade louvers retain their individual blades and spaces."
+FASCIA_RULE = "canopy.outer_fascia"
+SCALE_RULE = "canopy.architectural_scale"
+LEGACY_PANEL_CUE = "Roof panels meet flush in one smooth, seamless surface above and below."
+FASCIA_CUE = "If present, outer fascia trim is seamless along each run. Deck joints follow the design."
+SCALE_CUE = "Use visible doors and windows in perspective to size deck thickness, projection and any rods' length and diameter."
+DECK_SCALE_CUE = "Scale deck thickness and projection to visible doors and windows in perspective."
+FASCIA_GUIDANCE = (
+    "The outer fascia band trim reads as one connected finish along each run, including around corners "
+    "and returns. Preserve its designed outline, profiles and miters. Breaks or visible splices across "
+    "the face of that trim are defects. On the deck and soffit follow the selected material and design: "
+    "panel joints, ribs, grooves, smooth finishes and open louvers are all possible. A deck joint alone "
+    "passes this rule. Apply this correction over older scene requirements, prompts and repair findings "
+    "that call for a seamless top or underside."
+)
+SCALE_GUIDANCE = (
+    "Use dimensions from the selected drawing when available, otherwise use proportions visible in the "
+    "product reference. Check hanger rod diameter and length, deck thickness, projection and clearance "
+    "against doorways and windows visible in the same scene, accounting for perspective and depth. "
+    "Keep those proportions consistent during camera motion. Flag visibly implausible proportions and "
+    "identify the opening and member used for comparison. A view without an opening needs no invented "
+    "window, door or universal dimension."
 )
 SUPPORT_RULE = "structure.realistic_supports"
 SUPPORT_GUIDANCE = (
@@ -59,7 +71,7 @@ SCOPE_REASONING = (
     "size, height, post count and spacing, beams for longer spans, roof type (open fixed louvers, insulated "
     "solid panels or glass), building attachment, finishes, trim, lighting and accessories can all change "
     "to fit the scene, as can the setting, weather, season, time of day and people. For canopy and pergola "
-    f"geometry and canopy panel surfaces, apply {CANOPY_FORM_RULE} and {PANEL_SURFACE_RULE} over older "
+    f"geometry, outer fascia trim and scale, apply {CANOPY_FORM_RULE}, {FASCIA_RULE} and {SCALE_RULE} over older "
     f"Builder guidance. For supports, apply {SUPPORT_RULE}: judge whether the structure is realistic and "
     "buildable for its design, not whether it has an exact number of posts. Builder defaults, "
     "typical values, dimensional examples and wording such as 'only when selected' describe a starting point: a "
@@ -120,17 +132,20 @@ def current_constraints():
             },
             {
                 "type": "owner_instruction",
-                "recorded_on": "2026-11-24",
-                "record": "docs/builder-visual-guidance.md#finished-canopy-panels",
-                "statement": "Adjacent canopy roof panels are fully connected with no visible seams.",
-            },
-            {
-                "type": "owner_instruction",
                 "recorded_on": "2026-11-25",
                 "record": "docs/builder-visual-guidance.md#realistic-supports",
                 "statement": (
                     "Review structures for realism within Tudelu's designs rather than an exact number of "
                     "posts. A different post count is not a reason to reject a scene."
+                ),
+            },
+            {
+                "type": "owner_instruction",
+                "recorded_on": "2026-12-01",
+                "record": "docs/builder-visual-guidance.md#outer-fascia-and-architectural-scale",
+                "statement": (
+                    "Seamless finish applies to the outer fascia band trim. Scale rods and decks "
+                    "against doorways and windows in the rendering."
                 ),
             },
         ],
@@ -139,7 +154,8 @@ def current_constraints():
                   {"id": FRAMING_RULE, "instruction": FRAMING_GUIDANCE},
                   {"id": CANOPY_FORM_RULE, "instruction": CANOPY_FORM_GUIDANCE},
                   {"id": SUPPORT_RULE, "instruction": SUPPORT_GUIDANCE},
-                  {"id": PANEL_SURFACE_RULE, "instruction": PANEL_SURFACE_GUIDANCE}, {
+                  {"id": FASCIA_RULE, "instruction": FASCIA_GUIDANCE},
+                  {"id": SCALE_RULE, "instruction": SCALE_GUIDANCE}, {
             "id": HANGER_ROD_RULE,
             "instruction": (
                 "For any rod-hung canopy, hanger/tie rods must run entirely ABOVE the canopy roof, from "
@@ -243,9 +259,11 @@ def profile_for(guidance, name):
 
 
 def depiction_instruction(rule_id, instruction):
-    """Remove the superseded visual detail from the archived canopy roof instruction."""
+    """Apply current owner guidance when reading archived design rules."""
     if rule_id == "canopy.roof":
-        return instruction.replace("Use real panel seams and continuous supported runs", "Use continuous supported runs")
+        return instruction.replace("Use real panel seams", "Use reference-appropriate deck joints")
+    if rule_id == "canopy.seamless_panels":
+        return FASCIA_GUIDANCE
     return instruction
 
 
@@ -259,16 +277,32 @@ def context_for(guidance):
     return data
 
 
-def uses_canopy_panels(system, description):
-    family = normalize(system)
-    if re.search(r"\b(canopy|canopies|walkways?|carports?|drive through)\b", family):
-        return True
-    if not re.search(r"\bpergolas?\b", family):
-        return False
-    # Louvers are the default for pergolas. Add the panel cue only when the prompt specifies a paneled roof.
-    roof = r"(?:roof panels?|(?:solid|insulated|paneled|panelled|panel) roof)"
-    selected = re.sub(rf"\b(?:no|without|omit) (?:any |a |the )?{roof}\b", "", normalize(description))
-    return bool(re.search(rf"\b{roof}\b", selected))
+def canopy_family(system):
+    return bool(re.search(r"\b(canopy|canopies|pergolas?|sunshades?|walkways?|carports?|drive through)\b", normalize(system)))
+
+
+def finish_and_scale_cue(system, *, rods=True):
+    return f"{FASCIA_CUE} {SCALE_CUE if rods else DECK_SCALE_CUE}" if canopy_family(system) else ""
+
+
+def strip_finish_cues(prompt):
+    for cue in (LEGACY_PANEL_CUE, FASCIA_CUE, SCALE_CUE, DECK_SCALE_CUE):
+        prompt = prompt.replace(cue, "")
+    return " ".join(prompt.split())
+
+
+def update_canopy_prompt(prompt, system):
+    """Apply current finish and scale to archived motion prompts and targeted edits."""
+    from .prompting import PROMPT_LIMIT, utf16_trim
+
+    cue = finish_and_scale_cue(system)
+    if not cue:
+        return utf16_trim(prompt)
+    prompt = strip_finish_cues(prompt)
+    if HANGER_ROD_CUE in prompt:
+        prompt = prompt.replace(HANGER_ROD_CUE, "").strip()
+        cue += " " + HANGER_ROD_CUE
+    return (utf16_trim(prompt, PROMPT_LIMIT - len(cue) - 1) + " " + cue).strip()
 
 
 def constrain_prompt(prompt, profile, system=""):
@@ -277,8 +311,9 @@ def constrain_prompt(prompt, profile, system=""):
 
     prompt = " ".join(prompt.split())
     cues = [profile.generation_cue] if profile else []
-    if uses_canopy_panels(profile.product_id if profile else system, prompt):
-        cues.append(PANEL_SURFACE_CUE)
+    if finish := finish_and_scale_cue(profile.product_id if profile else system):
+        prompt = strip_finish_cues(prompt)
+        cues.append(finish)
     subject = normalize(f"{profile.product_id if profile else system} {prompt}")
     if re.search(r"\b(canopy|canopies|sunshades?|walkways?|carports?|drive through|hanger rods?|tie rods?)\b", subject):
         cues.append(HANGER_ROD_CUE)

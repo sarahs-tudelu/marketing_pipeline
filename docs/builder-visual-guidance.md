@@ -198,14 +198,18 @@ disconnected or interpenetrating members, supports Tudelu doesn't make, and a co
 changes between frames of one clip. Planners describe supports by type and general
 placement instead of writing an exact post count into the scene requirements.
 
-### Finished canopy panels
+### Outer fascia and architectural scale
 
-On 2026-11-24 the owner clarified that adjacent canopy roof panels join flush. From
-above or below, the finished face appears continuous across the full panel run.
-Visible gaps, joint lines and grooves between panels fail visual review. This applies
-to solid canopy panels used in a pergola as well. An open-louver design keeps the
-specified spacing between its blades. The current rule `canopy.seamless_panels`
-supersedes the visible-seam instruction in the original Builder snapshot.
+On 2026-12-01 the owner clarified the November panel instruction. The outer fascia
+band trim has a connected, seamless finish along its runs. Keep its designed corners
+and returns. The deck and soffit follow the selected design, including visible
+panel joints or ribs where appropriate. Open louvers retain their spacing.
+
+Use drawing dimensions or the proportions in the selected reference to size hanger
+rod diameter and length and deck thickness, projection and clearance. Compare these
+with visible doorways and windows at the appropriate depth. Preserve that scale
+through camera movement. The rules are `canopy.outer_fascia` and
+`canopy.architectural_scale`.
 [Tudelu canopy roof examples](https://tudelu.com/canopies)
 
 ### Updating the Builder snapshot

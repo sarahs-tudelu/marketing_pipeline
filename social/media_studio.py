@@ -1739,7 +1739,9 @@ def resume_job(job):
     from .reference_grounding import current_plan
 
     plan = current_plan(job) or {}
-    if not job.task_id and plan.get("scene_reference") and plan.get("scene_check", {}).get("passed") is False:
+    from .scene_generation import approvable, outdated_canopy_check
+
+    if not job.task_id and approvable(plan) and not outdated_canopy_check(plan):
         raise ValueError("This scene was rejected. Use Generate corrected scene so its review findings are addressed.")
     if job.task_id:
         job.state, job.submitted_at = "running", now()

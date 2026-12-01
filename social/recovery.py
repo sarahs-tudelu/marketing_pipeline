@@ -106,7 +106,7 @@ def _short(value, limit=300):
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _check_details(check):
+def check_details(check):
     d = check.details or {}
     if d.get("error_type"):
         return [f"The check couldn't run: {d.get('reason') or 'unknown error'}"]
@@ -144,7 +144,7 @@ def held_reason(db, post):
         return None
     held = db.scalar(
         select(Transition)
-        .where(Transition.post_id == post.id, Transition.to_status == "held")
+        .where(Transition.post_id == post.id, Transition.to_status == "held", Transition.from_status != Transition.to_status)
         .order_by(Transition.id.desc())
     )
     reason = held.reason if held else ""
@@ -171,7 +171,7 @@ def held_reason(db, post):
             title, fix = CHECKS.get(
                 check.name, (check.name.replace("_", " ").capitalize() + " failed.", "recheck")
             )
-            details = _check_details(check)
+            details = check_details(check)
             if details and details[0].startswith("The check couldn't run"):
                 fix = "recheck"
             problems.append(
@@ -214,7 +214,7 @@ def pending_step(job):
         }
     segment = current_segment(job)
     if brief.get("active_generation") == "scene":
-        from .scene_generation import approvable
+        from .scene_generation import approvable, outdated_canopy_check
 
         target = segment or brief
         plan = target.get("reference_plan", {})
@@ -231,6 +231,7 @@ def pending_step(job):
             "limit": PROMPT_LIMIT,
             "scene_reasons": review.get("reasons", []) if review.get("passed") is False else [],
             "approvable": approvable(plan),
+            "recheck_saved": approvable(plan) and outdated_canopy_check(plan),
         }
     if segment:
         label = f"clip {segment['index'] + 1}"
@@ -366,7 +367,7 @@ def auto_retry(db, settings, job):
     if job.task_id:
         return False
     step = retry_option(job)
-    if not step or step["kind"] != "scene":
+    if not step or step["kind"] != "scene" or step.get("recheck_saved"):
         return False
     from .reference_grounding import current_plan
 
