@@ -42,6 +42,30 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `CRM_SESSION_COOKIE` | `"TUDELU_TOKEN"` | CRM session cookie name for this environment. |
 | `PROXY_AUTH_SECRET` | `(unset secret)` | Proxy must strip incoming auth headers and set X-Authenticated-User and X-Tudelu-Proxy-Secret. |
 | `META_API_VERSION` | `"v26.0"` | Verified/pinned platform API versions; review docs before updating. |
+| `ADS_ENABLED` | `false` | Paid media uses Studio storage and accounts. Enable reads, writes and weekly AI independently. |
+| `META_ADS_TOKEN` | `(unset secret)` | Dedicated Meta Marketing API access token for paid reporting, budget changes and convention flights. |
+| `LINKEDIN_ADS_CLIENT_ID` | `(unset)` | LinkedIn Advertising app credentials for member consent in Ads optimizer. |
+| `LINKEDIN_ADS_CLIENT_SECRET` | `(unset secret)` | Advertising app secret used to exchange the member authorization code and renew access. |
+| `ADS_WRITES_ENABLED` | `false` | Permit provider mutations that pass the saved budget policy and rollout checks. |
+| `ADS_AGENT_ENABLED` | `false` | Run weekly model review with Studio live AI. The worker requires selected budget proposals. |
+| `ADS_TARGET_CPA_CENTS` | `null` | Optional positive USD cents per CRM-qualified lead. |
+| `ADS_LINKEDIN_TOKEN` | `(unset secret)` | Optional pre-issued advertising bearer token. Takes precedence over member consent. |
+| `ADS_TIKTOK_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_TIKTOK_IDENTITY_ID` | `(unset)` | Identity authorized on the TikTok advertiser account for approved creative. |
+| `ADS_PINTEREST_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_X_CONSUMER_KEY` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_X_CONSUMER_SECRET` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_X_ACCESS_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_X_TOKEN_SECRET` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_PREDICTHQ_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_CRM_FEED_URL` | `(unset)` | Related configuration in the group above. |
+| `ADS_CRM_FEED_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_AGENT_MODEL` | `"claude-opus-5-5"` | Related configuration in the group above. |
+| `ADS_WEB_DOMAINS` | `"constructiondive.com,agc.org,aia.org"` | Related configuration in the group above. |
+| `ADS_OFFICIAL_SOURCES` | `"{}"` | Related configuration in the group above. |
+| `ADS_TIKTOK_VERSION` | `"v1.3"` | Related configuration in the group above. |
+| `ADS_X_VERSION` | `"12"` | Related configuration in the group above. |
+| `ADS_PINTEREST_VERSION` | `"v5"` | Related configuration in the group above. |
 | `META_APP_ID` | `(unset)` | Optional Meta App ID. Not used for publishing: Facebook videos upload as Reels with the Page token. |
 | `LINKEDIN_API_VERSION` | `"202609"` | Related configuration in the group above. |
 | `X_API_VERSION` | `"2"` | Related configuration in the group above. |
@@ -51,7 +75,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `CONVENTION_DAILY_SCAN` | `false` | Refresh official construction and interior design calendars daily in the worker. |
 | `CONVENTION_META_ACCOUNT_ID` | `(unset)` | Numeric Meta USD ad account and active awareness campaign with ad-set budgets for convention ads. |
 | `CONVENTION_META_CAMPAIGN_ID` | `(unset)` | Related configuration in the group above. |
-| `CONVENTION_META_TOKEN` | `(unset secret)` | Dedicated ads_management access token. Scheduling also requires META_PAGE_ID and authenticated Studio access. |
+| `CONVENTION_META_TOKEN` | `(unset secret)` | Legacy dedicated paid token used when META_ADS_TOKEN is empty. |
 | `INSTAGRAM_USER_ID` | `(unset)` | Related configuration in the group above. |
 | `LINKEDIN_CLIENT_ID` | `(unset)` | Three-legged LinkedIn OAuth. Organization numeric ID, not a member ID. OAuth client IDs also accept gsm:// references with SECRET_BACKEND=google. |
 | `LINKEDIN_CLIENT_SECRET` | `(unset secret)` | Related configuration in the group above. |

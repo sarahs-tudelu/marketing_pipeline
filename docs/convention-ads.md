@@ -8,7 +8,7 @@ Select an existing Meta creative cleared for paid use through the event. You can
 
 ## Configuration
 
-The schema revision is `ae1201c6ad01`. Use the project's normal migration workflow before running the updated web and worker. Local discovery and flight planning work with an empty ad configuration.
+Use the project's normal migration workflow to upgrade to head. Local discovery and flight planning work with an empty ad configuration. The Ads optimizer reads this same calendar for its 14-day seasonality review. Each matching flight carries its saved state, local delivery window and lifetime budget. [Budget allocation guide](../ad_optimizer/README.md)
 
 | Setting | Purpose |
 | --- | --- |
@@ -16,12 +16,14 @@ The schema revision is `ae1201c6ad01`. Use the project's normal migration workfl
 | `CONVENTION_META_ACCOUNT_ID` | Numeric ID of an active Meta ad account billed in USD. |
 | `CONVENTION_META_CAMPAIGN_ID` | Active awareness campaign in that account. Use ad-set budgets and disable budget sharing. |
 | `META_PAGE_ID` | Numeric ID of the business Page for the local awareness ad. |
-| `CONVENTION_META_TOKEN` | Dedicated Marketing API access token with `ads_management` access to the account and Page. Supports the existing secret backend. |
+| `META_ADS_TOKEN` | Dedicated Marketing API access token with `ads_management` access to the account and Page. Studio also accepts the earlier `CONVENTION_META_TOKEN` when this field is empty. |
 | `META_API_VERSION` | The Studio Graph API version. |
 
 Paid scheduling requires authenticated Studio admin access. Paused Meta platforms and the global publishing stop block new submissions. To stop an accepted Meta schedule, use **Pause ad set in Meta** on the flight or pause it in Ads Manager. Meta enforces its stored end time even while Studio is offline. [Meta local ads guide](https://developers.facebook.com/docs/marketing-api/guides/event-ads/v2.6/)
 
 ## Calendar updates and delivery history
+
+Construction Super Conference uses its own venue page for dates and location. Studio gives a dedicated organizer page precedence over a directory card for the same show series and flags directory-only locations for verification. [Construction Super Conference venue](https://constructionsuperconference.com/hotel/hotel-accommodations/)
 
 Successful source reads are cached for six hours. The finder respects robots rules, limits response sizes and reports failures for each source separately. A failed scan retains the previous listings for inspection. New flight submissions need a successful source check within the last 36 hours and a matching reviewed listing.
 

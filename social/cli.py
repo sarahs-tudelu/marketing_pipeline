@@ -76,11 +76,12 @@ def main():
         elif args.command == "rotate-tokens":
             from sqlalchemy import select
 
+            from .ads.models import AdAuthorization
             from .models import Account, OAuthState, RequestRecord
             from .security import Vault
 
             vault = Vault(settings)
-            for account in db.scalars(select(Account)):
+            for account in [*db.scalars(select(Account)), *db.scalars(select(AdAuthorization))]:
                 if account.credentials:
                     account.credentials = vault.encrypt(vault.decrypt(account.credentials))
             for state in db.scalars(select(OAuthState)):

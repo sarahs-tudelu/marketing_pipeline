@@ -35,6 +35,7 @@ def test_built_wheel_contains_and_loads_reference_data_away_from_checkout(tmp_pa
     project = tmp_path / "project"
     project.mkdir()
     shutil.copyfile(root / "pyproject.toml", project / "pyproject.toml")
+    shutil.copyfile(root / "ad_allocation.md", project / "ad_allocation.md")
     shutil.copytree(root / "social", project / "social", ignore=shutil.ignore_patterns("__pycache__"))
     wheels = tmp_path / "wheels"
     wheels.mkdir()
@@ -45,12 +46,15 @@ def test_built_wheel_contains_and_loads_reference_data_away_from_checkout(tmp_pa
     )
     assert built.returncode == 0, built.stdout + built.stderr
     installed = tmp_path / "site-packages"
-    with zipfile.ZipFile(next(wheels.glob("*.whl"))) as wheel:
+    artifact = next(wheels.glob("*.whl"))
+    with zipfile.ZipFile(artifact) as wheel:
         for name in ("visual-guidance.builder.yaml", "website-product-references.yaml"):
             resource = "social/resources/" + name
             assert wheel.read(resource) == (root / resource).read_bytes()
-        # Pure Python wheels install these files directly into site-packages.
-        wheel.extractall(installed)
+        prompt = next(n for n in wheel.namelist() if n.endswith("/share/tudelu-social/ad_allocation.md"))
+        assert wheel.read(prompt) == (root / "ad_allocation.md").read_bytes()
+    subprocess.run([sys.executable, "-m", "pip", "--disable-pip-version-check", "install", "--no-index",
+                    "--no-deps", "--target", str(installed), str(artifact)], check=True, capture_output=True)
     unrelated = tmp_path / "unrelated"
     unrelated.mkdir()
     checked = subprocess.run(
@@ -59,12 +63,14 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from social import reference_grounding as refs
+from social.ads.research import allocation_instructions
 from social.product_rules import VisualGuidance
 assert Path(refs.__file__).is_relative_to(Path(sys.argv[1]))
 guidance = VisualGuidance.model_validate(refs.reference_config('visual-guidance.builder.yaml'))
 catalog = refs.reference_config('website-product-references.yaml')
 assert any(p.product_id == 'canopies' for p in guidance.products)
 assert catalog['canopies']['images']
+assert allocation_instructions() == (Path(sys.argv[1]) / 'share/tudelu-social/ad_allocation.md').read_text(encoding='utf-8')
 print(json.dumps({'products': len(guidance.products), 'website_families': sorted(catalog)}))
 """, str(installed)], cwd=unrelated, capture_output=True, text=True, timeout=60,
     )

@@ -286,6 +286,10 @@ def create_app(settings=None):
 
     install_conventions(app, settings, db_session, csrf)
 
+    from .ads.web import install as install_ads
+
+    install_ads(app, settings, db_session, csrf)
+
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=400)
@@ -356,6 +360,7 @@ def create_app(settings=None):
             "compose",
             "analytics",
             "conventions",
+            "ads",
             "create",
             "media-queue",
             "published-posts",
@@ -1794,7 +1799,7 @@ def create_app(settings=None):
             name="oauth_handoff.html",
             context={
                 "authorize_url": url,
-                "platform_name": {"x": "X", "linkedin": "LinkedIn", "tiktok": "TikTok"}.get(
+                "platform_name": {"x": "X", "linkedin": "LinkedIn", "linkedin_ads": "LinkedIn Advertising", "tiktok": "TikTok"}.get(
                     platform, platform.title()
                 ),
             },
@@ -1813,7 +1818,7 @@ def create_app(settings=None):
                 raise
             request.session["notice"] = str(exc)
         return RedirectResponse(
-            "/admin/connections", status_code=303,
+            "/admin/ads" if platform == "linkedin_ads" else "/admin/connections", status_code=303,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 

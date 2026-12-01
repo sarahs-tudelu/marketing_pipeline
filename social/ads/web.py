@@ -1,0 +1,289 @@
+"""Ads workspace. Uses Studio authentication, CSRF, DB sessions and shared templates."""
+
+import json
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+
+from ..connections import ready
+from ..db import now
+from ..models import MediaCampaign, Post
+from . import allocation, creative, crm, events, experiments, flights, jobs, research
+from .data import (
+    LeadBatch,
+    LineInput,
+    PolicyInput,
+    audit,
+    import_leads,
+    locked_policy,
+    policy,
+    register,
+    set_policy,
+    tracking,
+)
+from .models import (
+    AdAudit,
+    AdAuthorization,
+    AdCreative,
+    AdDecision,
+    AdEvent,
+    AdExperiment,
+    AdLine,
+    AdPlaybook,
+    AdReport,
+)
+from .providers import AdsAPI
+
+
+def required(db, model, key):
+    row = db.get(model, key)
+    if row is None:
+        raise ValueError("This Ads workspace record could not be found.")
+    return row
+
+
+def dashboard(db, settings):
+    from .review import convention_calendar
+
+    today = now().date()
+    return {
+        "conventions": convention_calendar(db, today),
+        "linkedin_ready": ready(settings, "linkedin_ads"),
+        "linkedin_auth": db.get(AdAuthorization, "linkedin_ads"),
+        "linkedin_static": bool(settings.ads_linkedin_token.get_secret_value()),
+        "policy": policy(db),
+        "campaigns": db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all(),
+        "lines": db.scalars(select(AdLine).order_by(AdLine.platform, AdLine.location)).all(),
+        "decisions": db.scalars(select(AdDecision).order_by(AdDecision.week.desc()).limit(100)).all(),
+        "report": db.scalar(select(AdReport).order_by(AdReport.week.desc()).limit(1)),
+        "events": db.scalars(
+            select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
+        ).all(),
+        "candidates": creative.candidates(db),
+        "flights": events.event_flights(db, today),
+        "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all(),
+        "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all(),
+        "creatives": db.scalars(select(AdCreative).limit(100)).all(),
+        "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all(),
+    }
+
+
+def install(app, settings, db_session, csrf):
+    @app.get("/api/ads/lines/{key}/tracking")
+    def tracking_link(key: str, url: str, creative_id: str = "", db=Depends(db_session)):
+        return {"url": tracking(required(db, AdLine, key), url, creative_id)}
+
+    @app.get("/api/ads/creatives/{key}/packet")
+    def packet(key: str, db=Depends(db_session)):
+        row = required(db, AdCreative, key)
+        p = required(db, Post, row.post_id)
+        line = required(db, AdLine, row.line_id)
+        if row.status not in {"reviewed", "created_paused"}:
+            raise ValueError("Review this creative before preparing delivery.")
+        from ..facts import content_digest
+        from ..storage import load_assets
+
+        assets = load_assets(db, p.asset_ids)
+        if (
+            content_digest(p, assets) != row.evidence["digest"]
+            or (not p.ad_only and not creative.eligible(db, p, now()))
+            or creative.paid_checks(db, p, line, assets)
+        ):
+            raise ValueError("Review the current post and media.")
+        from .trafficking import flight as current_flight
+
+        flight = current_flight(db, p, line) if p.ad_only else None
+        return {
+            "creative": row.id,
+            "platform": p.platform,
+            "ad_only": p.ad_only,
+            "campaign_id": line.campaign_id,
+            "ad_group": line.report_id,
+            "account": line.account,
+            "post_reference": creative.post_id(db, p),
+            "caption": p.caption,
+            "facts_id": p.facts_id,
+            "assets": [
+                {
+                    "id": a.id,
+                    "filename": a.original_name,
+                    "checksum": a.checksum,
+                    "media_url": f"/posts/{p.id}/media/{a.id}",
+                }
+                for a in assets
+            ],
+            "utm": {
+                "utm_source": p.platform,
+                "utm_medium": "paid_social",
+                "utm_campaign": line.id,
+                "utm_content": row.id,
+            },
+            "flight": flight,
+            "delivery_status": "paused",
+            "review": row.evidence,
+        }
+
+    @app.post("/forms/ads/{action}", dependencies=[Depends(csrf)])
+    def form_action(action: str, request: Request, values=Depends(_form), db=Depends(db_session)):
+        try:
+            result = perform(db, settings, action, values, request)
+            request.session["notice"] = str(result or "Ads workspace updated.")
+            db.commit()
+        except (ValueError, KeyError, TypeError) as exc:
+            db.rollback()
+            from pydantic import ValidationError
+
+            if isinstance(exc, ValidationError):
+                error = ", ".join(
+                    ".".join(str(s) for s in e["loc"]) + " " + e["msg"]
+                    for e in exc.errors(include_input=False)
+                )
+            elif isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
+                error = str(exc)
+            else:
+                error = "Check the submitted fields."
+            request.session["notice"] = "Could not complete the Ads action. " + error[:400]
+        return RedirectResponse("/admin/ads", status_code=303)
+
+
+async def _form(request: Request):
+    form = await request.form()
+    values = dict(form)
+    if "stage_choice" in form:
+        values["stages"] = ",".join(form.getlist("stage_choice"))
+    return values
+
+
+def perform(db, settings, action, f, request):
+    actor = request.state.actor
+    today = now().date()
+    key = f.get("id", "")
+    with crm.client() as client:
+        if action == "policy":
+            set_policy(
+                db,
+                PolicyInput.model_validate({k: v for k, v in f.items() if k in PolicyInput.model_fields}),
+                actor,
+                today,
+            )
+        elif action == "stop":
+            state = locked_policy(db)
+            state.killed = f["stopped"] == "true"
+            audit(db, actor, "stop" if state.killed else "resume", "ads")
+        elif action == "line":
+            row = register(
+                db,
+                LineInput.model_validate(
+                    {k: v for k, v in f.items() if k in LineInput.model_fields and v != ""}
+                ),
+                actor,
+            )
+            return "Registered line " + row.id
+        elif action == "plan":
+            row = allocation.plan_week(db, today, target_cents=settings.ads_target_cpa_cents)
+            return row.data.get("issue", "Weekly proposals ready.")
+        elif action == "report":
+            research.weekly_agent(db, settings, client, today)
+        elif action == "sync":
+            if not settings.ads_enabled:
+                raise ValueError("Enable ads reporting before connecting provider accounts.")
+            errors = jobs.run_daily(db, settings, client, today)
+            return (
+                "Daily reporting complete."
+                if not errors
+                else "Check the activity log for " + ", ".join(errors)
+            )
+        elif action == "crm":
+            stages = {int(s.strip()) for s in f["stages"].split(",")}
+            count = crm.sync_session(
+                db,
+                settings,
+                request.cookies.get(settings.crm_session_cookie),
+                int(f["pipeline"]),
+                stages,
+                actor,
+                client,
+            )
+            return f"Imported {count} CRM updates."
+        elif action == "leads":
+            count = import_leads(db, LeadBatch.model_validate_json(f["data"]), actor)
+            return f"Imported {count} CRM updates."
+        elif action == "compare":
+            d = required(db, AdDecision, key)
+            locked_policy(db)
+            db.refresh(d)
+            proposed = int(f["daily_cents"])
+            if proposed < 0 or proposed > 2_000_000_000:
+                raise ValueError("Enter a daily budget in cents.")
+            d.reason = d.reason | {"human_daily_cents": proposed, "compared_by": actor}
+            audit(db, actor, "human_comparison", key, {"human": proposed, "optimizer": d.after})
+        elif action in {"approve", "reconcile", "reject", "pause"}:
+            d = required(db, AdDecision, key)
+            if action == "reject":
+                locked_policy(db)
+                db.refresh(d)
+                if d.status != "pending":
+                    raise ValueError("Only pending proposals can be declined.")
+                d.status, d.reviewer = "declined", actor
+                audit(db, actor, "declined", key)
+            elif action == "pause":
+                locked_policy(db)
+                db.refresh(d)
+                if d.status not in {"pending", "hold"} or d.week != allocation.monday(today):
+                    raise ValueError("Only the current open weekly decision can be paused.")
+                d.after, d.status = 0, "pending"
+                audit(db, actor, "pause_proposed", key)
+            else:
+                api = AdsAPI(db, settings, required(db, AdLine, d.line_id), client)
+                if action == "approve":
+                    allocation.apply_budget(db, settings, d, api, today, actor, human=True)
+                else:
+                    allocation.reconcile(db, d, api, actor)
+        elif action == "stage_flight":
+            row = flights.stage(
+                db, settings, flights.FlightInput.model_validate_json(f["data"]), actor, client
+            )
+            return "Provider confirmed paused event line " + row.id
+        elif action == "event":
+            # Official source attribution comes from a curated URL registry; a human can confirm manually.
+            spec = events.EventInput.model_validate_json(f["data"])
+            events.record_event(db, spec, actor, "manual", human=f.get("confirm") == "yes")
+        elif action == "official":
+            sources = json.loads(settings.ads_official_sources)
+            events.official_event(db, settings, client, f["url"], key, sources)
+        elif action == "event_draft":
+            p = creative.event_draft(
+                db, settings, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor
+            )
+            return "Created ad-only Studio post " + p.id
+        elif action == "promote":
+            creative.propose(db, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor)
+        elif action in {"creative_review", "deliver"}:
+            row = required(db, AdCreative, key)
+            if action == "creative_review":
+                creative.review(db, settings, row, actor)
+            else:
+                creative.deliver(
+                    db, settings, row, AdsAPI(db, settings, required(db, AdLine, row.line_id), client), actor
+                )
+        elif action == "experiment":
+            experiments.propose_experiment(
+                db, experiments.ExperimentInput.model_validate_json(f["data"]), today, actor
+            )
+        elif action in {"variants", "bind", "conclude", "playbook"}:
+            e = required(db, AdExperiment, key)
+            if action == "variants":
+                experiments.request_variants(db, settings, e)
+            elif action == "bind":
+                experiments.bind(db, e, f["control_line"], f["variant_line"], f["audience"], actor)
+            elif action == "conclude":
+                experiments.conclude(db, e, today)
+            else:
+                experiments.propose_playbook(db, e)
+        elif action == "approve_playbook":
+            experiments.approve_playbook(db, required(db, AdPlaybook, int(key)), actor)
+        elif action == "signal":
+            research.record_signal(db, f["source"][:200], f["signal"][:1500], today)
+        else:
+            raise HTTPException(404)

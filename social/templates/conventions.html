@@ -10,6 +10,7 @@
 <section>
   <a href="/admin/conventions">← All conventions</a>
   <h2>{{ selected.name }}</h2>
+  {% if directory_listing %}<p>Directory listing. Verify the city and venue with the show organizer before setting the ad radius.{% if selected.venue_confirmation_url %} <a href="{{ selected.venue_confirmation_url }}">Check the organizer’s venue page</a>{% endif %}</p>{% endif %}
   <p>{{ dates(selected) }} · {{ selected.city }}{% if selected.venue %} · {{ selected.venue }}{% endif %}</p>
   <a href="{{ selected.url }}" target="_blank" rel="noopener noreferrer">View organizer listing ↗</a>
   {% if changed %}<p role="alert">The organizer listing changed or disappeared. Review the dates and venue before using this flight.</p>{% endif %}

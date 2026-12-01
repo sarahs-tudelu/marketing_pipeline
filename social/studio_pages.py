@@ -278,7 +278,21 @@ def page_context(
             context["attention_count"] = db.scalar(attention_query(func.count(Post.id)))
 
     allowed = (lambda a: crm_access.editor_asset(a, actor)) if editor else None
-    if view == "assets":
+    if view == "ads":
+        from .ads.web import dashboard as ads_dashboard
+
+        context["ads"] = ads_dashboard(db, settings)
+        if request.query_params.get("crm_stages") == "1":
+            import httpx
+
+            from .ads import crm
+
+            try:
+                with crm.client() as client:
+                    context["crm_stages"] = crm.stage_choices(settings, request.cookies.get(settings.crm_session_cookie), client)
+            except (ValueError, httpx.HTTPError):
+                context["crm_stage_error"] = "Lead stages could not be loaded. Check the CRM admin session."
+    elif view == "assets":
         context["library"] = library_page(db, request.query_params, allowed=allowed)
         context["assets"] = context["library"]["assets"]
         context.update(

@@ -23,7 +23,7 @@ def destination(settings):
 def configured(settings):
     return bool(
         settings.auth_mode != "dev"
-        and settings.convention_meta_token.get_secret_value()
+        and settings.paid_meta_token()
         and all(
             re.fullmatch(r"[1-9][0-9]*", v)
             for v in (
@@ -43,7 +43,7 @@ def request(client, settings, method, path, **kwargs):
     r = client.request(
         method,
         f"https://graph.facebook.com/{settings.meta_api_version}/{path}",
-        headers={"Authorization": "Bearer " + settings.convention_meta_token.get_secret_value()},
+        headers={"Authorization": "Bearer " + settings.paid_meta_token()},
         **kwargs,
     )
     if r.status_code != 200:

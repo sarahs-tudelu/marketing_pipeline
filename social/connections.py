@@ -14,6 +14,11 @@ from .monitoring import alert
 from .security import Vault, digest
 
 OAUTH = {
+    "linkedin_ads": {
+        "authorize": "https://www.linkedin.com/oauth/v2/authorization",
+        "token": "https://www.linkedin.com/oauth/v2/accessToken",
+        "scope": "r_ads r_ads_reporting rw_ads",
+    },
     "linkedin": {
         "authorize": "https://www.linkedin.com/oauth/v2/authorization",
         "token": "https://www.linkedin.com/oauth/v2/accessToken",
@@ -187,7 +192,7 @@ def store_tokens(db, settings, account, payload, refreshing=False):
     if ttl is not None:
         expiry = now() + timedelta(seconds=int(ttl))
         # LinkedIn refresh lifetimes do not restart on refresh.
-        if refreshing and account.platform == "linkedin" and account.refresh_expires_at:
+        if refreshing and account.platform in {"linkedin", "linkedin_ads"} and account.refresh_expires_at:
             expiry = min(expiry, account.refresh_expires_at)
         account.refresh_expires_at = expiry
     account.auth_error = ""
@@ -232,6 +237,10 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
     if platform == "x":
         data["code_verifier"] = verifier
     payload = token_call(settings, platform, data, client)
+    if platform == "linkedin_ads":
+        from .ads.linkedin import save_authorization
+
+        return save_authorization(db, settings, payload)
     account = db.get(Account, platform)
     store_tokens(db, settings, account, payload)
     from .adapters import ADAPTERS
@@ -405,6 +414,8 @@ def refresh_account(db, settings, platform, client=None, force=False):
 
 def refresh_all(db, settings):
     for platform in OAUTH:
+        if platform == "linkedin_ads":
+            continue  # Paid credentials have their own storage and worker.
         account = db.get(Account, platform)
         expiry = account.refresh_expires_at or account.expires_at
         if expiry and expiry <= now() + timedelta(days=settings.expiry_alert_days):

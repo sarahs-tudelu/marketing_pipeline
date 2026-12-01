@@ -1,0 +1,408 @@
+"""Provider-specific USD reporting, daily budget units and readback."""
+
+import json
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
+from zoneinfo import ZoneInfo
+
+import httpx
+from oauthlib.oauth1 import Client as OAuth1
+
+from ..models import Account
+from ..security import Vault
+
+
+def cents(amount, micros=False):
+    value = Decimal(str(amount)) * (Decimal("0.0001") if micros else 100)
+    if not value.is_finite() or value < 0:
+        raise ValueError("Invalid provider amount.")
+    return int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def metric(day, spend, views, clicks, conversions):
+    return dict(
+        day=day, spend=spend, impressions=int(views), clicks=int(clicks), conversions=float(conversions)
+    )
+
+
+def li_date(day):
+    return f"(year:{day.year},month:{day.month},day:{day.day})"
+
+
+class AdsAPI:
+    def __init__(self, db, settings, line, client):
+        self.client = client
+        self.network = line.network
+        self.line = line
+        self.headers = {}
+        self.signer = None
+        if self.network == "x":
+            keys = [
+                getattr(settings, "ads_x_" + k).get_secret_value()
+                for k in ("consumer_key", "consumer_secret", "access_token", "token_secret")
+            ]
+            if not all(keys):
+                raise ValueError("Connect the X Ads app and user tokens.")
+            self.signer = OAuth1(
+                keys[0], client_secret=keys[1], resource_owner_key=keys[2], resource_owner_secret=keys[3]
+            )
+            self.base = f"https://ads-api.x.com/{settings.ads_x_version}"
+            self.path = f"/accounts/{line.account}/campaigns/{line.budget_id}"
+            return
+        if self.network == "meta":
+            self.base = "https://graph.facebook.com/" + settings.meta_api_version
+            self.path = "/" + line.budget_id
+            token = settings.paid_meta_token()
+        else:
+            token = getattr(settings, "ads_" + self.network + "_token").get_secret_value()
+            if self.network == "pinterest" and not token:
+                account = db.get(Account, "pinterest")
+                token = (
+                    Vault(settings).decrypt(account.credentials).get("access_token")
+                    if account and account.credentials
+                    else ""
+                )
+            if self.network == "linkedin":
+                if not token:
+                    from .linkedin import access_token
+
+                    token = access_token(db, settings)
+                self.base = "https://api.linkedin.com/rest"
+                self.path = f"/adAccounts/{line.account}/adCampaigns/{line.budget_id}"
+                self.headers.update(
+                    {"LinkedIn-Version": settings.linkedin_api_version, "X-Restli-Protocol-Version": "2.0.0"}
+                )
+            elif self.network == "tiktok":
+                self.base = "https://business-api.tiktok.com/open_api/" + settings.ads_tiktok_version
+                self.path = "/adgroup"
+            elif self.network == "pinterest":
+                self.base = "https://api.pinterest.com/" + settings.ads_pinterest_version
+                self.path = f"/ad_accounts/{line.account}/ad_groups"
+            else:
+                raise ValueError("Unsupported ads network.")
+        if not token:
+            raise ValueError(f"Connect the {self.network} ads account.")
+        if self.network == "tiktok":
+            self.headers["Access-Token"] = token
+        else:
+            self.headers["Authorization"] = "Bearer " + token
+
+    def request(self, method, path, *, params=None, body=None, form=None, headers=None):
+        req = self.client.build_request(
+            method,
+            self.base + path,
+            params=params,
+            json=body,
+            data=form,
+            headers=self.headers | (headers or {}),
+        )
+        if self.signer:
+            _, signed, _ = self.signer.sign(str(req.url), http_method=method)
+            req.headers.update(signed)
+        try:
+            response = self.client.send(req, follow_redirects=False)
+        except httpx.HTTPError:
+            raise ValueError(f"{self.network} ads connection failed.") from None
+        if not response.is_success:
+            raise ValueError(f"{self.network} ads returned HTTP {response.status_code}.")
+        data = response.json() if response.content else {}
+        if self.network == "tiktok":
+            if data.get("code") != 0:
+                raise ValueError("TikTok rejected the ads request.")
+            return data["data"]
+        return data
+
+    def check_currency(self):
+        line = self.line
+        if self.network == "meta":
+            row = self.request(
+                "GET", "/act_" + line.account.removeprefix("act_"), params={"fields": "currency"}
+            )
+            currency = row["currency"]
+        elif self.network == "linkedin":
+            currency = self.request("GET", f"/adAccounts/{line.account}")["currency"]
+        elif self.network == "pinterest":
+            currency = self.request("GET", f"/ad_accounts/{line.account}")["currency"]
+        elif self.network == "tiktok":
+            rows = self.request(
+                "GET", "/advertiser/info/", params={"advertiser_ids": json.dumps([line.account])}
+            )["list"]
+            currency = next(row["currency"] for row in rows if str(row["advertiser_id"]) == line.account)
+        else:
+            account = self.request("GET", f"/accounts/{line.account}")["data"]
+            self.zone = ZoneInfo(account["timezone"])
+            currency = account["currency"]
+        if currency != "USD":
+            raise ValueError("Only USD ad accounts are supported.")
+
+    def create_linkedin(self, path, payload):
+        if "inlineContent" in payload:
+            path += "?action=createInline"
+            payload = {"creative": payload}
+        req = self.client.post(self.base + path, headers=self.headers, json=payload, follow_redirects=False)
+        if req.status_code != 201 or not req.headers.get("x-restli-id"):
+            raise ValueError("LinkedIn creative creation requires provider reconciliation.")
+        return req.headers["x-restli-id"]
+
+    def report(self, start, end):
+        self.check_currency()
+        line = self.line
+        if self.network == "meta":
+            data = self.request(
+                "GET",
+                f"/{line.report_id}/insights",
+                params={
+                    "fields": "account_id,account_currency,spend,impressions,clicks,actions",
+                    "time_increment": 1,
+                    "use_unified_attribution_setting": "true",
+                    "limit": 100,
+                    "time_range": json.dumps({"since": str(start), "until": str(end)}),
+                },
+            )
+            if data.get("paging", {}).get("next"):
+                raise ValueError("Incomplete Meta reporting page.")
+            result = []
+            for r in data["data"]:
+                if r["account_currency"] != "USD" or str(r["account_id"]) != line.account.removeprefix(
+                    "act_"
+                ):
+                    raise ValueError("Meta reporting account mismatch.")
+                actions = {a["action_type"]: a["value"] for a in r.get("actions", [])}
+                result.append(
+                    metric(
+                        r["date_start"],
+                        cents(r["spend"]),
+                        r["impressions"],
+                        r["clicks"],
+                        actions.get("lead", actions.get("offsite_conversion.fb_pixel_lead", 0)),
+                    )
+                    | {
+                        "saves": int(actions.get("onsite_conversion.post_save", 0)),
+                        "shares": int(actions.get("post", 0)),
+                    }
+                )
+            return result
+        if self.network == "linkedin":
+            self.request("GET", self.path)  # An unauthorized analytics read can look like an empty report.
+            data = self.request(
+                "GET",
+                "/adAnalytics",
+                params={
+                    "q": "analytics",
+                    "pivot": "CAMPAIGN",
+                    "timeGranularity": "DAILY",
+                    "dateRange": f"(start:{li_date(start)},end:{li_date(end)})",
+                    "campaigns": f"List(urn:li:sponsoredCampaign:{line.report_id})",
+                    "fields": "dateRange,costInLocalCurrency,impressions,clicks,externalWebsiteConversions",
+                },
+            )
+            return [
+                metric(
+                    date(**r["dateRange"]["start"]),
+                    cents(r["costInLocalCurrency"]),
+                    r["impressions"],
+                    r["clicks"],
+                    r.get("externalWebsiteConversions", 0),
+                )
+                for r in data["elements"]
+            ]
+        if self.network == "pinterest":
+            ready = self.request("GET", "/resources/metrics_ready_state", params={"date": str(end)})
+            if not (ready.get("conversion_metrics_ready") and ready.get("non_conversion_metrics_ready")):
+                raise ValueError("Pinterest is still preparing this reporting date.")
+            rows = self.request(
+                "GET",
+                self.path + "/analytics",
+                params={
+                    "ad_group_ids": line.report_id,
+                    "start_date": str(start),
+                    "end_date": str(end),
+                    "granularity": "DAY",
+                    "columns": "SPEND_IN_MICRO_DOLLAR,IMPRESSION_1,CLICKTHROUGH_1,TOTAL_CONVERSIONS,REPIN_1",
+                },
+            )
+            return [
+                metric(
+                    r["DATE"],
+                    cents(r["SPEND_IN_MICRO_DOLLAR"], True),
+                    r.get("IMPRESSION_1", 0),
+                    r.get("CLICKTHROUGH_1", 0),
+                    r.get("TOTAL_CONVERSIONS", 0),
+                )
+                | {"saves": int(r.get("REPIN_1", 0))}
+                for r in rows
+            ]
+        if self.network == "tiktok":
+            result = []
+            for page in range(1, 101):
+                data = self.request(
+                    "GET",
+                    "/report/integrated/get/",
+                    params={
+                        "advertiser_id": line.account,
+                        "report_type": "BASIC",
+                        "data_level": "AUCTION_ADGROUP",
+                        "dimensions": '["adgroup_id","stat_time_day"]',
+                        "metrics": '["spend","impressions","clicks","conversion"]',
+                        "page": page,
+                        "page_size": 1000,
+                        "filtering": json.dumps(
+                            [
+                                {
+                                    "field_name": "adgroup_ids",
+                                    "filter_type": "IN",
+                                    "filter_value": json.dumps([line.report_id]),
+                                }
+                            ]
+                        ),
+                        "start_date": str(start),
+                        "end_date": str(end),
+                    },
+                )
+                for row in data["list"]:
+                    if str(row["dimensions"]["adgroup_id"]) != line.report_id:
+                        raise ValueError("Unexpected TikTok ad group.")
+                    r = row["metrics"]
+                    result.append(
+                        metric(
+                            row["dimensions"]["stat_time_day"][:10],
+                            cents(r["spend"]),
+                            r["impressions"],
+                            r["clicks"],
+                            r.get("conversion", 0),
+                        )
+                    )
+                if page >= data["page_info"]["total_page"]:
+                    return result
+            raise ValueError("TikTok reporting pagination limit reached.")
+
+        def instant(day):
+            return (
+                datetime.combine(day, time.min, self.zone)
+                .astimezone(timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
+
+        data = self.request(
+            "GET",
+            f"/stats/accounts/{line.account}",
+            params={
+                "entity": "LINE_ITEM",
+                "entity_ids": line.report_id,
+                "metric_groups": "BILLING,ENGAGEMENT,WEB_CONVERSION",
+                "granularity": "DAY",
+                "placement": "ALL_ON_TWITTER",
+                "start_time": instant(start),
+                "end_time": instant(end + timedelta(days=1)),
+            },
+        )
+        result = []
+        for row in data["data"]:
+            if row["id"] != line.report_id or len(row["id_data"]) != 1:
+                raise ValueError("Ambiguous X daily stats.")
+            m = row["id_data"][0]["metrics"]
+            count = (end - start).days + 1
+            for i in range(count):
+
+                def value(key):
+                    values = m.get(key)
+                    if isinstance(values, dict):
+                        return sum(
+                            (part[i] or 0)
+                            for k in ("post_engagement", "post_view")
+                            if (part := values.get(k))
+                        )
+                    return (values[i] or 0) if values else 0
+
+                result.append(
+                    metric(
+                        start + timedelta(days=i),
+                        cents(value("billed_charge_local_micro"), True),
+                        value("impressions"),
+                        value("clicks"),
+                        value("conversion_sign_ups"),
+                    )
+                )
+        return result
+
+    def budget(self, line, *, include_paused=False):
+        self.check_currency()
+        if self.network == "meta":
+            r = self.request("GET", self.path, params={"fields": "daily_budget,status,account_id"})
+            if str(r["account_id"]) != line.account.removeprefix("act_"):
+                raise ValueError("Meta account mismatch.")
+            return 0 if not include_paused and r["status"] == "PAUSED" else int(r["daily_budget"])
+        if self.network == "linkedin":
+            r = self.request("GET", self.path)
+            if not include_paused and r["status"] == "PAUSED":
+                return 0
+            if r["dailyBudget"]["currencyCode"] != "USD":
+                raise ValueError("Unsupported LinkedIn currency.")
+            return cents(r["dailyBudget"]["amount"])
+        if self.network == "tiktok":
+            rows = self.request(
+                "GET",
+                "/adgroup/get/",
+                params={
+                    "advertiser_id": line.account,
+                    "filtering": json.dumps({"adgroup_ids": [line.budget_id]}),
+                },
+            )["list"]
+            r = next(r for r in rows if str(r["adgroup_id"]) == line.budget_id)
+            if r["budget_mode"] != "BUDGET_MODE_DAY":
+                raise ValueError("Expected a daily TikTok budget.")
+            return 0 if not include_paused and r["operation_status"] == "DISABLE" else cents(r["budget"])
+        if self.network == "pinterest":
+            r = self.request("GET", self.path + "/" + line.budget_id)
+            if r["budget_type"] != "DAILY":
+                raise ValueError("Expected a daily Pinterest budget.")
+            return (
+                0
+                if not include_paused and r["status"] == "PAUSED"
+                else cents(r["budget_in_micro_currency"], True)
+            )
+        children = self.request(
+            "GET", f"/accounts/{line.account}/line_items", params={"campaign_ids": line.budget_id}
+        )
+        if children.get("next_cursor") or [r["id"] for r in children["data"]] != [line.report_id]:
+            raise ValueError("X spending requires one reporting line per campaign budget.")
+        r = self.request("GET", self.path)["data"]
+        return (
+            0
+            if not include_paused and r["entity_status"] == "PAUSED"
+            else cents(r["daily_budget_amount_local_micro"], True)
+        )
+
+    def set_budget(self, line, amount):
+        major = format(Decimal(amount) / 100, ".2f")
+        if self.network == "meta":
+            self.request("POST", self.path, form={"daily_budget": amount} if amount else {"status": "PAUSED"})
+        elif self.network == "linkedin":
+            fields = (
+                {"dailyBudget": {"amount": major, "currencyCode": "USD"}} if amount else {"status": "PAUSED"}
+            )
+            self.request(
+                "POST",
+                self.path,
+                headers={"X-RestLi-Method": "PARTIAL_UPDATE"},
+                body={"patch": {"$set": fields}},
+            )
+        elif self.network == "x":
+            self.request(
+                "PUT",
+                self.path,
+                params={"daily_budget_amount_local_micro": amount * 10000}
+                if amount
+                else {"entity_status": "PAUSED"},
+            )
+        elif self.network == "tiktok":
+            path, payload = (
+                ("/update/", {"adgroup_id": line.budget_id, "budget": float(major)})
+                if amount
+                else ("/status/update/", {"adgroup_ids": [line.budget_id], "operation_status": "DISABLE"})
+            )
+            self.request("POST", self.path + path, body=payload | {"advertiser_id": line.account})
+        else:
+            fields = {"budget_in_micro_currency": amount * 10000} if amount else {"status": "PAUSED"}
+            self.request("PATCH", self.path, body=[{"id": line.budget_id} | fields])

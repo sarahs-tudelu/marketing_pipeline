@@ -160,7 +160,7 @@ def test_dotenv_precedence_and_local_override(tmp_path, monkeypatch):
     assert Settings(_env_file=None).secret_backend == "none"
 
 
-@pytest.mark.parametrize("platform", ["x", "linkedin", "tiktok"])
+@pytest.mark.parametrize("platform", ["x", "linkedin", "linkedin_ads", "tiktok"])
 def test_oauth_client_ids_resolve_from_secret_manager_before_authorization(db, settings, monkeypatch, platform):
     from urllib.parse import parse_qs, urlsplit
 
@@ -183,7 +183,7 @@ def test_oauth_client_ids_resolve_from_secret_manager_before_authorization(db, s
     assert len(client.calls) == 1
 
 
-@pytest.mark.parametrize("platform", ["x", "linkedin", "tiktok"])
+@pytest.mark.parametrize("platform", ["x", "linkedin", "linkedin_ads", "tiktok"])
 def test_oauth_client_id_reference_failure_stops_startup(monkeypatch, platform):
     monkeypatch.setattr("social.cloud_secrets.google_session", lambda *args: Session("never-print", 403))
     with pytest.raises(SecretLoadError, match=platform.upper() + "_CLIENT_ID"):

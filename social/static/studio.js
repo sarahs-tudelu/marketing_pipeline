@@ -88,6 +88,7 @@
     pending.delete(form);
   }
   const labels = {
+    ads: ["Updating Ads optimizer…", "Checking the request against the current campaign settings."],
     availability: ["Checking availability…", "Reading the original post from the platform."],
     repost: ["Preparing repost…", "Rechecking the original and creating a draft for your review."],
     "save-media": ["Saving media details…", "Updating permissions and source information."],
@@ -137,7 +138,8 @@
     }
     form.querySelector(".session-error")?.remove();
     // A button can name its own progress label, such as Plan the edit again in the plan form.
-    const action = event.submitter?.dataset.busy || new URL(form.action).pathname.split("/").filter(Boolean).pop();
+    const path = new URL(form.action).pathname;
+    const action = event.submitter?.dataset.busy || (path.startsWith("/forms/ads/") ? "ads" : path.split("/").filter(Boolean).pop());
     const [label, detail] = labels[action] || ["Working…", "Please wait."];
     const buttons = relatedForms(form).flatMap((other) => [...other.querySelectorAll('button, input[type="submit"]')]);
     const states = buttons.map((button) => ({button, disabled: button.disabled}));

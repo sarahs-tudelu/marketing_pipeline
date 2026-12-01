@@ -179,6 +179,12 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         },
         "recent_captions": [p.caption for p in recent],
     }
+    from .ads.experiments import playbook
+
+    if settings.ads_enabled or post.ad_only:
+        context["style_brief"]["approved_playbook"] = playbook(db, post.platform)
+        if post.style_tags:
+            context["style_brief"]["assigned_style"] = post.style_tags
     from .visual_context import current_summary, ensure_visual_summary
 
     # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only
@@ -216,6 +222,11 @@ def generate(db, settings, post, providers=None, *, revision_request="", previou
                                           previous_caption=previous_caption)
         post.parts, post.caption = parts, caption
         post.fact_ids = caption_fact_ids(parts)
+        if settings.ads_enabled or post.ad_only:
+            from .ads.experiments import playbook, style
+
+            assigned = playbook(db, post.platform) | (post.style_tags or {})
+            post.style_tags = style(db, post, load_assets(db, post.asset_ids)) | assigned
         transition(
             db,
             post,
@@ -290,7 +301,7 @@ def publish_due(db, settings, at=None, client=None):
     at = at or now()
     candidates = db.scalars(
         select(Post)
-        .where(Post.status.in_(["scheduled", "publishing"]), Post.scheduled_at <= at)
+        .where(Post.ad_only.is_(False), Post.status.in_(["scheduled", "publishing"]), Post.scheduled_at <= at)
         .order_by(Post.scheduled_at)
     ).all()
     for candidate in candidates:
@@ -299,7 +310,7 @@ def publish_due(db, settings, at=None, client=None):
         db.execute(update(Control).where(Control.id == 1).values(revision=Control.revision + 1))
         db.refresh(candidate)
         post = candidate
-        if post.status not in {"scheduled", "publishing"}:
+        if post.ad_only or post.status not in {"scheduled", "publishing"}:
             db.rollback()
             continue
         if not post.dry_run and requires_simulation(db, post):

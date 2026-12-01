@@ -1,0 +1,160 @@
+from datetime import date, datetime
+
+from sqlalchemy import JSON, Date, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ..db import Base, now, uid
+
+
+class AdAuthorization(Base):
+    __tablename__ = "ad_authorizations"
+    platform: Mapped[str] = mapped_column(String(20), primary_key=True)
+    credentials: Mapped[str] = mapped_column(Text, default="")
+    expires_at: Mapped[datetime | None]
+    refresh_expires_at: Mapped[datetime | None]
+    auth_error: Mapped[str] = mapped_column(Text, default="")
+
+
+class AdPolicy(Base):
+    __tablename__ = "ad_policy"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    monthly_cents: Mapped[int] = mapped_column(default=0)
+    event_cents: Mapped[int] = mapped_column(default=0)
+    reserve_percent: Mapped[int] = mapped_column(default=12)
+    platform_percent: Mapped[int] = mapped_column(default=60)
+    daily_floor: Mapped[int] = mapped_column(default=100)
+    approval_cents: Mapped[int] = mapped_column(default=0)  # Weekly change.
+    lag_days: Mapped[int] = mapped_column(default=7)
+    mode: Mapped[str] = mapped_column(String(20), default="recommend")
+    killed: Mapped[bool] = mapped_column(default=False)
+    started: Mapped[date | None] = mapped_column(Date)
+    crm_through: Mapped[date | None] = mapped_column(Date)
+
+
+class AdEvent(Base):
+    __tablename__ = "ad_events"
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    name: Mapped[str] = mapped_column(String(250))
+    starts: Mapped[date]
+    ends: Mapped[date]
+    details: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="tentative")
+    verified_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class AdLine(Base):
+    __tablename__ = "ad_lines"
+    __table_args__ = (
+        UniqueConstraint("network", "account", "budget_id"),
+        UniqueConstraint("network", "account", "report_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("media_campaigns.id"))
+    platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
+    network: Mapped[str] = mapped_column(String(20))
+    account: Mapped[str] = mapped_column(String(100))
+    report_id: Mapped[str] = mapped_column(String(100))
+    budget_id: Mapped[str] = mapped_column(String(100))
+    daily_cents: Mapped[int]
+    active: Mapped[bool] = mapped_column(default=True)
+    pool: Mapped[str] = mapped_column(String(20), default="core")
+    event_id: Mapped[str | None] = mapped_column(ForeignKey("ad_events.id"))
+    location: Mapped[str] = mapped_column(String(200), default="")
+    through: Mapped[date | None] = mapped_column(Date)
+    report_started_at: Mapped[datetime | None]
+
+
+class AdDay(Base):
+    __tablename__ = "ad_days"
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    spend: Mapped[int]
+    impressions: Mapped[int]
+    clicks: Mapped[int]
+    conversions: Mapped[float]
+    saves: Mapped[int] = mapped_column(default=0)
+    shares: Mapped[int] = mapped_column(default=0)
+
+
+class AdLead(Base):
+    __tablename__ = "ad_leads"
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    line_id: Mapped[str | None] = mapped_column(ForeignKey("ad_lines.id"))
+    day: Mapped[date]  # Paid touch date for attribution and maturity.
+    qualified: Mapped[bool]
+    updated_at: Mapped[datetime]
+
+
+class AdDecision(Base):
+    __tablename__ = "ad_decisions"
+    __table_args__ = (UniqueConstraint("week", "line_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    week: Mapped[date]
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
+    before: Mapped[int]
+    after: Mapped[int]
+    reason: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    reviewer: Mapped[str] = mapped_column(String(200), default="")
+
+
+class AdAudit(Base):
+    __tablename__ = "ad_audit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    when: Mapped[datetime] = mapped_column(default=now)
+    actor: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(70))
+    subject: Mapped[str] = mapped_column(String(150))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AdExperiment(Base):
+    __tablename__ = "ad_experiments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("posts.id"))
+    starts: Mapped[date]
+    cap_cents: Mapped[int]  # Both arms together.
+    control: Mapped[dict] = mapped_column(JSON)
+    variant: Mapped[dict] = mapped_column(JSON)
+    hypothesis: Mapped[str] = mapped_column(Text)
+    arms: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(24), default="proposed")
+
+
+class AdPlaybook(Base):
+    __tablename__ = "ad_playbook"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    experiment_id: Mapped[str] = mapped_column(ForeignKey("ad_experiments.id"), unique=True)
+    platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
+    tags: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    approved_at: Mapped[datetime | None]
+    actor: Mapped[str] = mapped_column(String(200), default="")
+
+
+class AdReport(Base):
+    __tablename__ = "ad_reports"
+    week: Mapped[date] = mapped_column(primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    narrative: Mapped[str] = mapped_column(Text, default="")
+
+
+class AdSignal(Base):
+    __tablename__ = "ad_signals"
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    source: Mapped[str] = mapped_column(String(200))
+    signal: Mapped[str] = mapped_column(Text)
+    observed: Mapped[date]
+
+
+class AdCreative(Base):
+    __tablename__ = "ad_creatives"
+    __table_args__ = (UniqueConstraint("post_id", "line_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    post_id: Mapped[str] = mapped_column(ForeignKey("posts.id"))
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
+    status: Mapped[str] = mapped_column(String(30), default="pending")
+    evidence: Mapped[dict] = mapped_column(JSON)
+    remote_id: Mapped[str] = mapped_column(String(200), default="")

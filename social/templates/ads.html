@@ -1,0 +1,77 @@
+{% macro money(cents) %}${{ "{:,.2f}".format(cents/100) }}{% endmacro %}
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro button(action,title,id='',kind='') %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<input type="hidden" name="id" value="{{ id }}"><button class="{{ kind }}">{{ title }}</button></form>{% endmacro %}
+{% macro line_picker() %}<label>Advertising line<select name="line_id" required>{% for l in ads.lines %}<option value="{{ l.id }}">{{ l.platform|title }} · {{ l.report_id }} · {{ l.pool }}</option>{% endfor %}</select></label>{% endmacro %}
+{% macro jsonform(action,title,example,confirmation=false) %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<label>{{ title }}<textarea rows="4" name="data" required placeholder="{{ example }}"></textarea></label>{% if confirmation %}<label><input type="checkbox" name="confirm" value="yes">I verified the event dates and venue</label>{% endif %}<button>{{ title }}</button></form>{% endmacro %}
+<div class="metrics">
+<div><strong>{{ money(ads.policy.monthly_cents) }}</strong><span>Monthly media budget</span></div>
+<div><strong>{{ money(ads.policy.event_cents) }}</strong><span>Additional event budget</span></div>
+<div><strong>{{ ads.policy.reserve_percent }}%</strong><span>Testing reserve</span></div>
+<div><strong>{{ ads.policy.mode|title }}</strong><span>{{ 'Ads stopped' if ads.policy.killed else ('Provider writes enabled' if settings.ads_writes_enabled and settings.ads_enabled else 'Provider writes off') }}</span></div>
+</div>
+<section><div class="section-head"><h2>Weekly allocation</h2>{{ button('plan','Calculate allocation') }}</div>
+{% if ads.report %}<p>Week of {{ ads.report.week }} · Available each day {{ money(ads.report.data.daily_pool_cents) }} · Unassigned {{ money(ads.report.data.spare_daily_cents) }}</p>
+{% if ads.report.data.issue %}<p>{{ ads.report.data.issue }}</p>{% endif %}
+{% for key, flags in ads.report.data.flags.items() %}{% for flag in flags %}<p>{{ key }} · {{ flag }}</p>{% endfor %}{% endfor %}
+{% endif %}
+<table><thead><tr><th>Line / week</th><th>Daily budget</th><th>Proposed</th><th>Qualified leads</th><th>Decision</th></tr></thead><tbody>
+{% for d in ads.decisions %}{% set line=ads.lines|selectattr('id','equalto',d.line_id)|first %}<tr><td><strong>{{ line.platform|platform }}</strong> ? {{ (ads.campaigns|selectattr('id','equalto',line.campaign_id)|first).name }}<small>{{ d.week }} ? {{ line.report_id }}</small></td><td>{{ money(d.before) }}</td><td>{{ money(d.after) }}</td><td>{{ d.reason.leads }}</td><td>{{ d.status }}
+{% if ads.report and ads.report.week==d.week and ads.report.data.allocation_review and ads.report.data.allocation_review.review_mode=='agent' and d.status=='pending' %}<small>{{ 'Selected by agent' if ads.report.data.reviewed_decisions.get(d.id)==[d.before,d.after] else 'Held by agent' }}</small>{% endif %}
+{% if ads.policy.mode=='recommend' %}<form action="/forms/ads/compare" method="post">{{ token() }}<input type="hidden" name="id" value="{{ d.id }}"><label>Your daily budget, cents<input type="number" min="0" name="daily_cents" value="{{ d.reason.get('human_daily_cents', d.before) }}" required></label><button>Record comparison</button></form>{% endif %}
+{% if d.status=='pending' and ads.policy.mode!='recommend' %}{{ button('approve','Approve and apply',d.id) }}{{ button('reject','Decline',d.id) }}{% endif %}
+{% if d.status in ['hold','pending'] %}{{ button('pause','Propose pause',d.id) }}{% elif d.status in ['sending','uncertain'] %}{{ button('reconcile','Read provider budget',d.id) }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">Weekly proposals appear once spend and qualified-lead coverage are complete.</td></tr>{% endfor %}</tbody></table>
+<details open><summary>Weekly allocation review</summary>{% if ads.report and ads.report.narrative %}<p style="white-space:pre-wrap">{{ ads.report.narrative }}</p>{% endif %}
+{% if ads.report and ads.report.data.allocation_review %}{% set review=ads.report.data.allocation_review %}
+<p>Data health · {{ review.data_health.status|title }} · {{ review.review_mode|title }} review</p>
+{% for issue in review.data_health.issues %}<p>{{ issue.platform|title }} · {{ issue.issue }}</p>{% endfor %}
+{% if review.allocation_summary %}<table><thead><tr><th>Network</th><th>Share of spend</th><th>Share of qualified leads</th><th>{{ 'Agent-selected budget share' if review.review_mode=='agent' else 'Proposed budget share' }}</th></tr></thead><tbody>
+{% for n in review.allocation_summary %}<tr><td>{{ n.network|title }}</td>{% for value in [n.spend_share,n.qualified_lead_share,n.get('reviewed_budget_share',n.proposed_budget_share) if review.review_mode=='agent' else n.proposed_budget_share] %}<td>{{ '%.1f%%'|format(100*value) if value is not none else 'Unavailable' }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>{% endif %}
+{% for item in review.watchlist %}<p><strong>{{ item.entity_id }}</strong> · {{ item.reason }}</p>{% endfor %}
+{% for item in review.convention_priorities %}<p><a href="/admin/conventions?event={{ item.event_id|urlencode }}">Review {{ item.event_id }}</a> · {{ item.rationale }}</p>{% endfor %}
+<details><summary>Decisions, evidence and watchlist</summary><pre style="white-space:pre-wrap">{{ review|tojson(indent=2) }}</pre></details>{% endif %}
+{{ button('report','Run weekly analysis') }}</details></section>
+<section><div class="section-head"><h2>Upcoming conventions</h2><a href="/admin/conventions">Review calendars and venue flights</a></div>
+<p>{{ ads.conventions.from }} through {{ ads.conventions.through }} · {{ ads.conventions.sources.values()|selectattr('status','equalto','fresh')|list|length }} of {{ ads.conventions.sources|length }} calendars current</p>
+{% for e in ads.conventions.events %}<p><a href="/admin/conventions?event={{ e.id|urlencode }}">{{ e.name }}</a> · {{ e.starts }} – {{ e.ends }} · {{ e.city }}{% if e.venue %} · {{ e.venue }}{% endif %}{% if e.venue_needs_verification %} · Verify venue{% endif %}{% if e.flight %} · {{ e.flight.state|title }} · {{ money(e.flight.budget_cents) }} lifetime{% endif %} · <a href="{{ e.url }}">Source</a></p>{% else %}<p>No current organizer listings overlap this window.</p>{% endfor %}</section>
+<section><div class="section-head"><h2>Campaigns and reporting</h2>{{ button('sync','Refresh provider metrics') }}</div>
+<details><summary>LinkedIn Advertising connection</summary>
+{% if ads.linkedin_static %}<p>Using the configured advertising access token.</p>{% elif ads.linkedin_auth %}<p>Member authorization expires {{ ads.linkedin_auth.expires_at }} UTC.</p>{% endif %}
+{% if ads.linkedin_ready %}<form method="post" action="/oauth/linkedin_ads/connect">{{ token() }}<button>Authorize LinkedIn Advertising</button></form>{% elif not ads.linkedin_static %}<p>Configure the LinkedIn Ads client ID and secret, Studio HTTPS URL and encryption key to enable authorization.</p>{% endif %}</details>
+<table><thead><tr><th>Studio campaign</th><th>Platform / location</th><th>Reporting ID</th><th>Pool</th><th>Synced through</th></tr></thead><tbody>
+{% for l in ads.lines %}<tr><td>{{ (ads.campaigns|selectattr('id','equalto',l.campaign_id)|first).name }}</td><td>{{ l.platform|title }} {{ l.location }}</td><td>{{ l.report_id }}<small>UTM campaign · {{ l.id }}</small></td><td>{{ l.pool }}</td><td>{{ l.through or 'Awaiting metrics' }}</td></tr>{% else %}<tr><td colspan="5">Register an existing USD ad account line against a Studio campaign.</td></tr>{% endfor %}</tbody></table>
+<details><summary>Register an advertising line</summary><form method="post" action="/forms/ads/line">{{ token() }}
+<label>Studio campaign<select name="campaign_id" required>{% for c in ads.campaigns %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+<label>Platform<select name="platform">{% for p in platforms %}<option>{{ p }}</option>{% endfor %}</select></label>
+{% for k,n in [('account','Ad account ID'),('report_id','Reporting object ID'),('budget_id','Budget object ID'),('daily_cents','Current daily budget in USD cents')] %}<label>{{ n }}<input name="{{ k }}" required></label>{% endfor %}
+<input type="hidden" name="currency" value="USD"><label>Pool<select name="pool"><option>core</option><option>test</option><option>event</option></select></label><label>Event ID<input name="event_id"></label><label>Location<input name="location"></label><button>Register line</button></form></details>
+<details id="crm-leads" {{ "open" if crm_stages is defined or crm_stage_error }}><summary>Qualified leads from Tudelu CRM</summary><p>Coverage through {{ ads.policy.crm_through or 'first import pending' }}. Use the pipeline ID and stage IDs that Sales counts as qualified.</p>
+{% if settings.auth_mode=='crm' %}<a class="button" href="/admin/ads?crm_stages=1#crm-leads">Load my CRM lead stages</a>{% endif %}
+{% if crm_stage_error %}<p>{{ crm_stage_error }}</p>{% endif %}
+{% if crm_stages %}{% for pipeline in crm_stages %}<form method="post" action="/forms/ads/crm">{{ token() }}<input type="hidden" name="pipeline" value="{{ pipeline.id }}"><fieldset><legend>{{ pipeline.name }}</legend>{% for stage in pipeline.stages %}<label><input type="checkbox" name="stage_choice" value="{{ stage.id }}">{{ stage.name }}</label>{% endfor %}</fieldset><button>Import leads for these stages</button></form>{% endfor %}{% else %}
+<form method="post" action="/forms/ads/crm">{{ token() }}<label>CRM pipeline ID<input type="number" name="pipeline" min="1" required></label><label>Qualified stage IDs, comma separated<input name="stages" required></label><button>Import using my CRM session</button></form>{% endif %}
+{{ jsonform('leads','Import qualified-lead export','{"through":"YYYY-MM-DD","leads":[]}') }}</details></section>
+<section><div class="section-head"><h2>Creative and events</h2></div>
+{% for c in ads.candidates %}<p><a href="/posts/{{ c.post_id }}">{{ c.platform|title }} · {{ c.campaign }}</a> · {{ "%.1f"|format(c.rate*100) }}% engagement</p>{% endfor %}
+<details><summary>Prepare a promotion or event creative</summary>{% for action,label in [('promote','Propose promotion'),('event_draft','Generate event-only draft')] %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}{{ line_picker() }}<label>Studio source post ID<input name="post_id" required></label><button>{{ label }}</button></form>{% endfor %}</details>
+{% for c in ads.creatives %}<article><a href="/posts/{{ c.post_id }}">Studio creative</a> · {{ c.status }}{% if c.evidence.failed %} · {{ c.evidence.failed|join(', ') }}{% endif %}
+{% if c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id) }}{% endif %}
+{% if c.status=='reviewed' %}<a href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>{{ button('deliver','Create paused promotion',c.id) }}{% endif %}</article>{% endfor %}
+{% for e in ads.events %}<article><strong>{{ e.name }}</strong> · {{ e.starts }}–{{ e.ends }} · {{ e.status }}<small>{{ e.id }}</small></article>{% endfor %}
+{% for f in ads.flights %}<p>{{ f.name }} · {{ f.start }}–{{ f.end }} · {{ money(f.budget_cents) }} · {{ f.targeting.keys()|join(', ') }}</p>{% endfor %}
+<details><summary>Stage a confirmed event placement</summary>{{ jsonform('stage_flight','Approve paused placement','{"event_id":"?","campaign_id":"?","platform":"facebook","account":"?","parent_id":"?","venue_timezone":"America/Los_Angeles"}') }}</details>
+<details><summary>Event sources</summary>{{ jsonform('event','Save event evidence','{"id":"expo","name":"Trade expo","starts":"YYYY-MM-DD","ends":"YYYY-MM-DD","source_url":"https://…"}',true) }}
+<form method="post" action="/forms/ads/official">{{ token() }}<label>Event ID<input name="id" required></label><label>Official calendar URL<input name="url" type="url" required></label><button>Read official source</button></form></details></section>
+<section><h2>Style experiments</h2>
+{% for e in ads.experiments %}<article><strong>{{ e.hypothesis }}</strong> · {{ e.status }} · {{ money(e.cap_cents) }}<small>{{ e.id }}</small>
+{% if e.status in ['proposed','drafted'] %}{{ button('variants','Generate and check variants',e.id) }}{% endif %}
+{% if e.status=='drafted' %}<form method="post" action="/forms/ads/bind">{{ token() }}<input type="hidden" name="id" value="{{ e.id }}">{% for arm in ['control','variant'] %}<label>{{ arm|title }} reporting line ID<input name="{{ arm }}_line" required></label>{% if e.arms[arm] %}<a href="/posts/{{ e.arms[arm] }}">Review {{ arm }} draft</a>{% endif %}{% endfor %}<label>Matched audience<input name="audience" required></label><button>Record matched split</button></form>{% endif %}
+{% if e.status=='running' %}{{ button('conclude','Evaluate stop rule',e.id) }}{% endif %}{% if e.status=='winner' %}{{ button('playbook','Propose playbook change',e.id) }}{% endif %}</article>{% endfor %}
+{% for b in ads.playbook %}<p>Revision {{ b.id }} · {{ b.platform }} · {{ b.tags }} · {{ b.status }}</p>{% if b.status=='pending' %}{{ button('approve_playbook','Approve style guidance',b.id) }}{% endif %}{% endfor %}
+<details><summary>New experiment or trend signal</summary>{{ jsonform('experiment','Propose experiment','{"source_id":"…","hypothesis":"…","tag":"hook","value":"question","cap_cents":10000}') }}
+<form method="post" action="/forms/ads/signal">{{ token() }}<label>Trend source<input name="source" required></label><label>Observed signal<input name="signal" required></label><button>Save signal</button></form></details></section>
+<section><h2>Budget controls</h2><form method="post" action="/forms/ads/stop">{{ token() }}<input type="hidden" name="stopped" value="{{ 'false' if ads.policy.killed else 'true' }}"><button>{{ 'Resume ad changes' if ads.policy.killed else 'Stop ad changes' }}</button></form>
+<details><summary>Edit budget and rollout</summary><form method="post" action="/forms/ads/policy">{{ token() }}
+{% for k,n in [('monthly_cents','Monthly core and test budget, cents'),('event_cents','Separate monthly event budget, cents'),('daily_floor','Minimum daily line budget, cents'),('reserve_percent','Testing reserve, percent'),('platform_percent','Maximum platform share, percent'),('approval_cents','Weekly increase requiring approval above, cents'),('lag_days','CRM maturity lag, days')] %}<label>{{ n }}<input type="number" min="0" name="{{ k }}" value="{{ ads.policy[k] }}" required></label>{% endfor %}
+<label>Rollout<select name="mode">{% for m in ['recommend','decreases','managed'] %}<option {{ 'selected' if ads.policy.mode==m }}>{{ m }}</option>{% endfor %}</select></label><button>Save controls</button></form></details></section>
+<section><h2>Activity log</h2><table><thead><tr><th>UTC</th><th>Actor</th><th>Action</th><th>Record / result</th></tr></thead><tbody>{% for a in ads.audit %}<tr><td>{{ a.when.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.subject }}<small>{{ a.details }}</small></td></tr>{% else %}<tr><td colspan="4">Actions appear here when recorded.</td></tr>{% endfor %}</tbody></table></section>

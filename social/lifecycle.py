@@ -85,6 +85,8 @@ def lock_post(db, post):
 
 
 def transition(db, post, target, reason, actor="pipeline"):
+    if post.ad_only and target in {"scheduled", "publishing", "published"}:
+        raise ValueError("This creative is for paid ads only.")
     before = post.status
     if target not in ALLOWED[before] or (target == "awaiting_manual" and post.platform != "tiktok"):
         raise ValueError(f"Illegal lifecycle transition {before} -> {target}")

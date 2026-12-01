@@ -1,0 +1,693 @@
+import json
+from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import func, select
+
+from social.ads import allocation, creative, crm, events, experiments, research
+from social.ads.data import (
+    LeadBatch,
+    LineInput,
+    PolicyInput,
+    import_leads,
+    policy,
+    register,
+    replace_days,
+    set_policy,
+    tracking,
+)
+from social.ads.demo import seed
+from social.ads.models import AdAudit, AdDay, AdDecision, AdExperiment, AdLead, AdLine
+from social.ads.providers import AdsAPI
+from social.app import create_app
+from social.db import now
+from social.lifecycle import transition
+from social.models import Account, Control, MediaCampaign, Post
+from social.security import Vault
+
+
+@pytest.fixture
+def portfolio(db, settings):
+    today = now().date()
+    seed(db, settings, today)
+    return today
+
+
+def test_sample_and_weekly_guardrails(db, portfolio):
+    report = allocation.plan_week(db, portfolio)
+    assert report.data["ready"]
+    decisions = db.scalars(select(AdDecision)).all()
+    assert len(decisions) == 4
+    amounts = {}
+    for d in decisions:
+        assert 0.8 * d.before <= d.after <= 1.2 * d.before
+        amounts[d.line_id] = d.after
+    assert sum(amounts.values()) <= report.data["daily_pool_cents"]
+    assert max(amounts.values()) <= report.data["daily_pool_cents"] * 0.60
+    assert sum(s["leads"] for s in report.data["stats"].values()) == 17
+    assert all(r is not None for r in [policy(db).started, policy(db).crm_through])
+    assert allocation.plan_week(db, portfolio).data == report.data
+    assert db.scalar(select(func.count()).select_from(AdDecision)) == 4
+
+
+def test_duplicate_meta_account_object_and_tracking(db, portfolio):
+    line = db.scalar(select(AdLine).where(AdLine.network == "meta"))
+    with pytest.raises(ValueError, match="already registered"):
+        register(
+            db,
+            LineInput(
+                campaign_id=line.campaign_id,
+                platform="instagram",
+                account="act_" + line.account,
+                report_id=line.report_id,
+                budget_id=line.budget_id,
+                daily_cents=1,
+                currency="USD",
+            ),
+            "admin",
+        )
+    url = tracking(line, "https://tudelu.com/contact?utm_campaign=old&product=canopy#form", "creative")
+    assert parse_qs(urlsplit(url).query)["utm_campaign"] == [line.id]
+    assert "product=canopy" in url and url.endswith("#form")
+
+
+def test_restatement_and_lead_replay(db, portfolio):
+    line = db.scalar(select(AdLine))
+    day = portfolio - timedelta(days=2)
+    replace_days(
+        db, line, day, day, [{"day": day, "spend": 32, "impressions": 22, "clicks": 1, "conversions": 8}]
+    )
+    db.flush()
+    assert db.get(AdDay, (line.id, day)).spend == 32
+    replace_days(db, line, day, day, [])
+    db.flush()
+    assert db.get(AdDay, (line.id, day)).spend == 0
+    with pytest.raises(ValueError, match="ambiguous"):
+        replace_days(
+            db, line, day, day, [dict(day=portfolio, spend=1, impressions=0, clicks=0, conversions=0)]
+        )
+    lead = {
+        "id": "receipt",
+        "day": day,
+        "qualified": True,
+        "updated_at": now() - timedelta(hours=3),
+        "utm_medium": "paid_social",
+        "utm_source": line.platform,
+        "utm_campaign": line.id,
+    }
+    batch = LeadBatch(through=day, leads=[lead, lead])
+    assert import_leads(db, batch, "crm") == 1
+    assert import_leads(db, batch, "crm") == 0
+    db.flush()
+    assert db.get(AdLead, "receipt").line_id == line.id
+    updated = lead | {"utm_medium": "social", "updated_at": now()}
+    assert import_leads(db, LeadBatch(through=day, leads=[updated]), "crm") == 1
+    assert db.get(AdLead, "receipt").line_id is None
+
+
+class Ledger:
+    def __init__(self, amount):
+        self.amount = amount
+        self.writes = []
+
+    def budget(self, line):
+        return self.amount
+
+    def set_budget(self, line, amount):
+        self.amount = amount
+        self.writes.append(amount)
+
+
+def test_crm_stage_picker_does_not_choose_qualification(settings):
+    settings.auth_mode = "crm"
+    settings.crm_access_url = "https://api.tudelu.com/api/auth/social-studio/access"
+
+    def handler(request):
+        assert request.url.path == "/api/pipelines" and request.url.params["audience"] == "lead"
+        assert request.headers["Cookie"] == "TUDELU_TOKEN=sample"
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": 7,
+                    "name": "Intake",
+                    "audience": "lead",
+                    "isActive": True,
+                    "stages": [{"id": 12, "name": "Received"}, {"id": 14, "name": "Sales accepted"}],
+                }
+            ],
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        choices = crm.stage_choices(settings, "sample", client)
+    assert choices[0]["stages"] == [{"id": 12, "name": "Received"}, {"id": 14, "name": "Sales accepted"}]
+
+
+def test_closed_event_pauses_once_after_rollout(db, settings, portfolio):
+    from social.ads import limits
+    from social.ads.models import AdEvent
+
+    event = db.get(AdEvent, "sample-expo")
+    event.status = "cancelled"
+    line = register(
+        db,
+        LineInput(
+            campaign_id=db.scalar(select(MediaCampaign.id)),
+            platform="facebook",
+            account="123",
+            report_id="444",
+            budget_id="444",
+            pool="event",
+            event_id=event.id,
+            location="Las Vegas",
+            daily_cents=500,
+            currency="USD",
+        ),
+        "admin",
+    )
+    api = Ledger(500)
+    limits.enforce(db, settings, line, api, portfolio)
+    assert not api.writes
+    managed(db, settings, portfolio)
+    limits.enforce(db, settings, line, api, portfolio)
+    limits.enforce(db, settings, line, api, portfolio)
+    assert api.writes == [0] and not line.active
+
+
+def test_missing_reporting_day_is_backfilled_atomically(db, settings, portfolio, monkeypatch):
+    from social.ads import jobs
+
+    line = db.scalar(select(AdLine))
+    first = portfolio - timedelta(days=18)
+    db.delete(db.get(AdDay, (line.id, first)))
+    db.commit()
+    windows = []
+
+    class API:
+        def __init__(self, *args):
+            pass
+
+        def report(self, start, end):
+            windows.append((start, end))
+            if len(windows) == 2:
+                raise ValueError("Provider unavailable")
+            return []
+
+    monkeypatch.setattr(jobs, "AdsAPI", API)
+    with pytest.raises(ValueError):
+        jobs.sync_line(db, settings, line, None, portfolio)
+    db.rollback()
+    assert windows[0][0] == first and db.get(AdDay, (line.id, first)) is None
+
+
+def managed(db, settings, today):
+    state = policy(db)
+    state.started = today - timedelta(days=21)
+    state.mode = "managed"
+    state.approval_cents = 0
+    settings.ads_enabled = settings.ads_writes_enabled = True
+    db.commit()
+
+
+def test_recommend_rollout_stop_and_verified_write(db, settings, portfolio):
+    decision = db.scalar(select(AdDecision).where(AdDecision.after < AdDecision.before))
+    api = Ledger(decision.before)
+    with pytest.raises(ValueError, match="disabled"):
+        allocation.apply_budget(db, settings, decision, api, portfolio, "worker")
+    with pytest.raises(ValueError, match="two weeks"):
+        set_policy(db, PolicyInput(monthly_cents=400000, mode="decreases"), "admin", portfolio)
+    managed(db, settings, portfolio)
+    db.get(Control, 1).killed = True
+    db.commit()
+    with pytest.raises(ValueError, match="paused"):
+        allocation.apply_budget(db, settings, decision, api, portfolio, "worker")
+    db.get(Control, 1).killed = False
+    db.commit()
+    allocation.apply_budget(db, settings, decision, api, portfolio, "operator", True)
+    assert decision.status == "applied" and api.writes == [decision.after]
+    assert db.get(AdLine, decision.line_id).daily_cents == api.amount
+    assert db.scalar(select(AdAudit).where(AdAudit.action == "readback")).details["approved_by"] == "operator"
+    with pytest.raises(ValueError, match="closed"):
+        allocation.apply_budget(db, settings, decision, api, portfolio, "operator", True)
+
+
+def test_uncertain_delivery_never_replayed(db, settings, portfolio):
+    d = db.scalar(select(AdDecision).where(AdDecision.after < AdDecision.before))
+    managed(db, settings, portfolio)
+
+    class TimeoutAfterWrite(Ledger):
+        def set_budget(self, line, amount):
+            super().set_budget(line, amount)
+            raise TimeoutError()
+
+    api = TimeoutAfterWrite(d.before)
+    with pytest.raises(ValueError, match="readback"):
+        allocation.apply_budget(db, settings, d, api, portfolio, "worker")
+    assert d.status == "uncertain"
+    with pytest.raises(ValueError, match="closed"):
+        allocation.apply_budget(db, settings, d, api, portfolio, "worker")
+    allocation.reconcile(db, d, api, "reviewer")
+    assert d.status == "applied" and len(api.writes) == 1
+
+
+def test_data_freshness_and_increase_approval(db, settings, portfolio):
+    managed(db, settings, portfolio)
+    d = db.scalar(select(AdDecision).where(AdDecision.after > AdDecision.before))
+    assert d
+    with pytest.raises(ValueError, match="human"):
+        allocation.authorize(db, settings, d, portfolio, "worker")
+    policy(db).crm_through = portfolio - timedelta(days=3)
+    db.commit()
+    with pytest.raises(ValueError, match="coverage"):
+        allocation.authorize(db, settings, d, portfolio, "admin", human=True)
+
+
+def test_worker_respects_agent_selection_and_new_tracking_failure(db, settings, portfolio):
+    from social.ads.models import AdReport
+    from social.ads.review import ReviewInput, save_review
+
+    managed(db, settings, portfolio)
+    settings.ads_agent_enabled = True
+    settings.ai_mode = "live"
+    d = db.scalar(select(AdDecision).where(AdDecision.after < AdDecision.before))
+    line = db.get(AdLine, d.line_id)
+    report = db.get(AdReport, d.week)
+    report.data = report.data | {"review_run_id": "current"}
+    db.commit()
+    offered = {d.id: [d.before, d.after]}
+    review = ReviewInput(text="Reduce this week's daily budget.", selected_decision_ids=[d.id])
+    with pytest.raises(ValueError, match="selected"):
+        allocation.authorize(db, settings, d, portfolio, "worker")
+    with pytest.raises(ValueError, match="eligible"):
+        save_review(db, portfolio, review, {}, {d.id: [d.before, 1]}, live=True, run_id="current")
+    save_review(db, portfolio, review, {}, offered, live=True, run_id="current")
+    db.commit()
+    assert allocation.authorize(db, settings, d, portfolio, "worker") == line
+    settings.ai_mode = "fixture"
+    with pytest.raises(ValueError, match="selected"):
+        allocation.authorize(db, settings, d, portfolio, "worker")
+    settings.ai_mode = "live"
+    for offset in range(1, 9):
+        day = db.get(AdDay, (line.id, portfolio - timedelta(days=offset)))
+        day.conversions = 5 if offset > 1 else 0
+    db.commit()
+    assert line.network in allocation.tracking_flags(db, [line], portfolio)
+    with pytest.raises(ValueError, match="tracking"):
+        allocation.authorize(db, settings, d, portfolio, "worker")
+
+
+def test_target_cpa_posterior_is_reproducible_and_uses_cents():
+    from datetime import date
+
+    stats = {"one": {"spend": 25000, "leads": 10}, "two": {"spend": 25000, "leads": 2}}
+    week = date(2026, 11, 30)
+    result = allocation.posterior(stats, week, 4000)
+    assert result == allocation.posterior(stats, week, 4000)
+    one, two = result.values()
+    assert one["p_beats_target"] > 0.5 > two["p_beats_target"]
+    assert one["win_share"] > two["win_share"]
+    low, high = one["cpa_80pct_interval_cents"]
+    assert low < one["posterior_cpa_median_cents"] < high
+    assert allocation.posterior(stats, week, None)["one"]["p_beats_target"] is None
+
+
+def test_changed_target_reopens_review_without_rewriting_weekly_amounts(db, portfolio):
+    report = allocation.plan_week(db, portfolio)
+    decisions = list(db.scalars(select(AdDecision)))
+    amounts = {d.id: (d.before, d.after) for d in decisions}
+    report.data = report.data | {"reviewed_decisions": {decisions[0].id: list(amounts[decisions[0].id])}}
+    db.commit()
+    report = allocation.plan_week(db, portfolio, target_cents=12000)
+    assert report.data["target_cpa_cents"] == 12000 and report.data["reviewed_decisions"] == {}
+    assert all(0 <= d.reason["p_beats_target"] <= 1 for d in decisions)
+    assert amounts == {d.id: (d.before, d.after) for d in decisions}
+
+
+def test_daily_worker_applies_only_the_reviewed_amount_once(db, settings, portfolio, monkeypatch):
+    from social.ads import jobs
+
+    managed(db, settings, portfolio)
+    settings.ai_mode = "live"
+    settings.ads_agent_enabled = True
+    settings.anthropic_api_key = SecretStr("fixture")
+    decision = db.scalar(select(AdDecision).where(AdDecision.after < AdDecision.before))
+    providers = {line.id: Ledger(line.daily_cents) for line in db.scalars(select(AdLine))}
+    monkeypatch.setattr(jobs, "sync_line", lambda *args: None)
+    monkeypatch.setattr(jobs, "AdsAPI", lambda db, settings, line, client: providers[line.id])
+    calls = []
+
+    def reply(request):
+        assert request.url.host == "api.anthropic.com"
+        calls.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "review",
+                        "name": "write_report",
+                        "input": {
+                            "text": "Reduce the selected daily budget.",
+                            "selected_decision_ids": [decision.id],
+                        },
+                    }
+                ]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        assert jobs.run_daily(db, settings, client, portfolio) == []
+        assert jobs.run_daily(db, settings, client, portfolio) == []
+    assert len(calls) == 1 and decision.status == "applied"
+    assert providers[decision.line_id].writes == [decision.after]
+    assert sum(len(api.writes) for api in providers.values()) == 1
+
+
+def test_tudelu_crm_session_paging_and_privacy(db, settings, portfolio):
+    settings.auth_mode = "crm"
+    settings.crm_access_url = "https://api.tudelu.com/api/auth/social-studio/access"
+    line = db.scalar(select(AdLine))
+
+    def response(req):
+        assert req.url.path == "/api/leads" and req.url.params["pipelineId"] == "12"
+        assert req.headers["cookie"] == "TUDELU_TOKEN=test-cookie"
+        p = int(req.url.params["page"])
+        return httpx.Response(
+            200,
+            json={
+                "page": p,
+                "total": 2,
+                "totalPages": 2,
+                "data": [
+                    {
+                        "id": p,
+                        "pipelineId": 12,
+                        "stageId": 1 if p == 1 else 5,
+                        "company": {"name": "private"},
+                        "notes": "private",
+                        "updatedAt": (now() - timedelta(days=1)).isoformat(),
+                        "publicIntake": {
+                            "acceptedLeadId": f"opaque-{p}",
+                            "acceptedAt": str(portfolio - timedelta(days=4)) + "T12:00:00Z",
+                            "attribution": {
+                                "adStorage": "granted",
+                                "adUserData": "granted",
+                                "utm_campaign": line.id,
+                                "utm_source": line.platform,
+                                "utm_medium": "paid_social",
+                            },
+                        },
+                    }
+                ],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        assert crm.sync_session(db, settings, "test-cookie", 12, {5}, "crm:7", client) == 2
+    assert not db.get(AdLead, "tudelu-opaque-1").qualified
+    assert db.get(AdLead, "tudelu-opaque-2").qualified
+    assert "private" not in str(db.get(AdLead, "tudelu-opaque-2").__dict__)
+    assert "test-cookie" not in str([a.details for a in db.scalars(select(AdAudit))])
+
+
+def test_session_denied_never_advances_crm_watermark(db, settings):
+    settings.auth_mode = "crm"
+    settings.crm_access_url = "https://api.tudelu.com/api/auth/social-studio/access"
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(403))) as c:
+        with pytest.raises(ValueError, match="403"):
+            crm.sync_session(db, settings, "token", 2, {3}, "admin", c)
+    assert policy(db).crm_through is None
+
+
+def test_events_independence_cancellation_and_flight_pool(db, portfolio):
+    spec = events.EventInput(
+        id="two",
+        name="Another expo",
+        starts=portfolio + timedelta(days=9),
+        ends=portfolio + timedelta(days=11),
+        source_url="https://expo.example/event",
+        latitude=35,
+        longitude=-112,
+        city="Phoenix",
+        postal_codes=["85001"],
+        relevance=0.9,
+        attendance=1200,
+        audience=["Architects"],
+    )
+    row = events.record_event(db, spec, "worker", "organizer")
+    assert row.status == "tentative"
+    assert events.record_event(db, spec, "worker", "mirror").status == "tentative"
+    assert (
+        events.record_event(
+            db, spec.model_copy(update={"source_url": "https://venue.example/official"}), "worker", "venue"
+        ).status
+        == "confirmed"
+    )
+    flights = events.event_flights(db, portfolio)
+    assert len(flights) == 2
+    assert all("meta" in f["targeting"] and f["ad_only"] for f in flights)
+    assert sum(f["budget_cents"] for f in flights) <= 60000
+    assert (
+        events.record_event(db, spec.model_copy(update={"cancelled": True}), "worker", "organizer").status
+        == "cancelled"
+    )
+    assert [f["id"] for f in events.event_flights(db, portfolio)] == ["sample-expo"]
+
+
+def test_reserve_limits_and_paid_only_lifecycle(db, settings, portfolio):
+    e = db.scalar(select(AdExperiment))
+    experiments.request_variants(db, settings, e)
+    assert e.arms["control"] != e.arms["variant"]
+    for arm in ("control", "variant"):
+        p = db.get(Post, e.arms[arm])
+        assert p.ad_only and p.style_tags["experiment_id"] == e.id
+        assert p.status in ("held", "awaiting_review", "approved")
+        with pytest.raises(ValueError, match="paid ads"):
+            transition(db, p, "scheduled", "invalid")
+    with pytest.raises(ValueError, match="budget"):
+        experiments.propose_experiment(
+            db,
+            experiments.ExperimentInput(
+                source_id=e.source_id,
+                hypothesis="Different hook",
+                tag="hook",
+                value="problem",
+                cap_cents=50000,
+            ),
+            portfolio,
+            "admin",
+        )
+    with pytest.raises(ValueError, match="winning"):
+        experiments.propose_playbook(db, e)
+    assert experiments.playbook(db, e.platform) == {}
+    assert set(t["name"] for t in research.TOOLS) == {
+        "get_allocation_plan",
+        "get_convention_calendar",
+        "get_performance",
+        "get_trend_signals",
+        "get_playbook",
+        "propose_experiment",
+        "request_variants",
+        "conclude_experiment",
+        "propose_playbook_change",
+        "write_report",
+    }
+    with pytest.raises(ValueError, match="Unknown"):
+        research.dispatch(db, settings, "set_budget", {"amount": 10000}, portfolio)
+
+
+def test_linked_assets_and_real_tiktok_ids(db, post):
+    from social.models import PostAvailability
+
+    post.platform = "tiktok"
+    post.remote_id = "publish-task-id"
+    assert not creative.post_id(db, post)
+    db.add(PostAvailability(post_id=post.id, state="available", public_ids=["123456"]))
+    db.flush()
+    assert creative.post_id(db, post) == "123456"
+
+
+def test_admin_ads_csrf_and_sample_ui(db, settings, portfolio):
+    with TestClient(create_app(settings)) as c:
+        res = c.get("/admin/ads")
+        assert res.status_code == 200 and "Sample construction expo" in res.text and "$4,000.00" in res.text
+        assert c.post("/forms/ads/stop", data={"stopped": "true"}).status_code == 403
+        import re
+
+        csrf = re.search(r'name="csrf" value="([^"]+)"', res.text)[1]
+        assert "Resume ad changes" in c.post("/forms/ads/stop", data={"csrf": csrf, "stopped": "true"}).text
+
+
+@pytest.mark.parametrize("platform", ["facebook", "instagram", "linkedin", "x", "pinterest", "tiktok"])
+def test_provider_reporting_units_write_and_readback(db, settings, platform):
+    day = now().date() - timedelta(days=1)
+    campaign = MediaCampaign(name="network contract", brief={})
+    db.add(campaign)
+    db.flush()
+    line = register(
+        db,
+        LineInput(
+            campaign_id=campaign.id,
+            platform=platform,
+            account="100",
+            report_id="9",
+            budget_id="9",
+            daily_cents=2500,
+            currency="USD",
+        ),
+        "admin",
+    )
+    if line.network == "meta":
+        db.get(Account, platform).credentials = Vault(settings).encrypt({"system_token": "organic-only"})
+        settings.meta_ads_token = SecretStr("mock-meta")
+    elif line.network == "x":
+        for k in ["consumer_key", "consumer_secret", "access_token", "token_secret"]:
+            setattr(settings, "ads_x_" + k, SecretStr("sample-" + k))
+    else:
+        setattr(settings, "ads_" + line.network + "_token", SecretStr("sample"))
+    changed = []
+
+    def handler(req):
+        path = req.url.path
+        if req.method != "GET":
+            changed.append(req)
+            if line.network == "tiktok":
+                return httpx.Response(200, json={"code": 0, "data": {}})
+            return httpx.Response(200, json={})
+        amount = 3000 if changed else 2500
+        data = None
+        if line.network == "meta":
+            assert req.headers["Authorization"] == "Bearer mock-meta"
+            if "insights" in path:
+                data = {
+                    "data": [
+                        {
+                            "date_start": str(day),
+                            "account_id": "100",
+                            "account_currency": "USD",
+                            "spend": "12.34",
+                            "impressions": "45",
+                            "clicks": "2",
+                            "actions": [{"action_type": "lead", "value": "1"}],
+                        }
+                    ]
+                }
+            elif "act_" in path:
+                data = {"currency": "USD"}
+            else:
+                data = {"account_id": "100", "status": "ACTIVE", "daily_budget": str(amount)}
+        elif platform == "linkedin":
+            if "Analytics" in path:
+                data = {
+                    "elements": [
+                        {
+                            "dateRange": {"start": {"year": day.year, "month": day.month, "day": day.day}},
+                            "costInLocalCurrency": "12.34",
+                            "impressions": 45,
+                            "clicks": 2,
+                            "externalWebsiteConversions": 1,
+                        }
+                    ]
+                }
+            elif "Campaigns" in path:
+                data = {
+                    "status": "ACTIVE",
+                    "dailyBudget": {"amount": str(amount / 100), "currencyCode": "USD"},
+                }
+            else:
+                data = {"currency": "USD"}
+        elif platform == "x":
+            assert req.headers["Authorization"].startswith("OAuth ")
+            if "/stats/" in path:
+                data = {
+                    "data": [
+                        {
+                            "id": "9",
+                            "id_data": [
+                                {
+                                    "metrics": {
+                                        "billed_charge_local_micro": [12340000],
+                                        "impressions": [45],
+                                        "clicks": [2],
+                                        "conversion_sign_ups": {"post_engagement": [1]},
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                }
+            elif "/campaigns/" in path:
+                data = {
+                    "data": {"entity_status": "ACTIVE", "daily_budget_amount_local_micro": amount * 10000}
+                }
+            elif "/line_items" in path:
+                data = {"data": [{"id": "9"}]}
+            else:
+                data = {"data": {"currency": "USD", "timezone": "America/New_York"}}
+        elif platform == "tiktok":
+            if "/report/" in path:
+                data = {
+                    "list": [
+                        {
+                            "dimensions": {"adgroup_id": "9", "stat_time_day": str(day)},
+                            "metrics": {"spend": "12.34", "impressions": 45, "clicks": 2, "conversion": 1},
+                        }
+                    ],
+                    "page_info": {"total_page": 1},
+                }
+            elif "/adgroup/" in path:
+                data = {
+                    "list": [
+                        {
+                            "adgroup_id": "9",
+                            "budget_mode": "BUDGET_MODE_DAY",
+                            "budget": amount / 100,
+                            "operation_status": "ENABLE",
+                        }
+                    ]
+                }
+            else:
+                data = {"list": [{"advertiser_id": "100", "currency": "USD"}]}
+            data = {"code": 0, "data": data}
+        else:
+            if "metrics_ready" in path:
+                data = {"conversion_metrics_ready": True, "non_conversion_metrics_ready": True}
+            elif "analytics" in path:
+                data = [
+                    {
+                        "DATE": str(day),
+                        "SPEND_IN_MICRO_DOLLAR": 12340000,
+                        "IMPRESSION_1": 45,
+                        "CLICKTHROUGH_1": 2,
+                        "TOTAL_CONVERSIONS": 1,
+                    }
+                ]
+            elif "ad_groups" in path:
+                data = {
+                    "budget_type": "DAILY",
+                    "status": "ACTIVE",
+                    "budget_in_micro_currency": amount * 10000,
+                }
+            else:
+                data = {"currency": "USD"}
+        return httpx.Response(200, json=data)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        api = AdsAPI(db, settings, line, c)
+        [stat] = api.report(day, day)
+        assert (stat["spend"], stat["impressions"], stat["clicks"], stat["conversions"]) == (1234, 45, 2, 1)
+        assert api.budget(line) == 2500
+        api.set_budget(line, 3000)
+        assert api.budget(line) == 3000
+        r = changed[0]
+        if platform == "linkedin":
+            assert json.loads(r.content)["patch"]["$set"]["dailyBudget"]["amount"] == "30.00"
+        if platform == "pinterest":
+            assert json.loads(r.content)[0]["budget_in_micro_currency"] == 30000000
+        if platform == "x":
+            assert r.url.params["daily_budget_amount_local_micro"] == "30000000"

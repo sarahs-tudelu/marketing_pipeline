@@ -44,6 +44,8 @@ def sources(db, post):
 
 
 def create(db, settings, original, actor, confirmed_removed=False, client=None):
+    if original.ad_only:
+        raise ValueError("Paid creative cannot be reposted on the organic feed.")
     lock_delivery(db)
     lock_post(db, original)
     db.refresh(original, ["simulation_only"])

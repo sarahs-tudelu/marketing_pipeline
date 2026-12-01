@@ -1,0 +1,352 @@
+"""Paid post selection, shared media review, and platform-specific promotion preparation."""
+
+import re
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from ..analytics import engagement_rate, published_with_metrics
+from ..db import now
+from ..facts import Facts, active, content_digest
+from ..gate import evaluate
+from ..models import Account, Control, FactSheet, Post, PostAvailability
+from ..monitoring import alert
+from ..storage import load_assets
+from .data import audit, locked_policy
+from .models import AdCreative, AdEvent, AdLine
+
+
+def post_id(db, p):
+    available = db.get(PostAvailability, p.id)
+    if available and available.state == "unavailable":
+        return ""
+    if p.platform == "tiktok":
+        public = available.public_ids if available else []
+        return str(public[0]) if len(public) == 1 and str(public[0]).isdigit() else ""
+    return p.remote_id or ""
+
+
+def eligible(db, p, at):
+    if p.ad_only or p.dry_run or p.simulation_only or p.status != "published" or not post_id(db, p):
+        return False
+    facts = Facts.model_validate(db.get(FactSheet, p.facts_id).document)
+    selected = [f for f in facts.facts if f.id in p.fact_ids]
+    if facts.demo_only or not selected or not all(active(f, at) for f in selected):
+        return False
+    if not (
+        re.search(
+            r"https://|\b(contact|request|visit|learn more|book|explore|ask|discover)\b", p.caption, re.I
+        )
+    ):
+        return False
+    assets = load_assets(db, p.asset_ids)
+    return bool(
+        assets
+        and all(
+            a
+            and a.rights
+            and not a.removed_at
+            and not a.demo_only
+            and (not a.rights_expire_at or a.rights_expire_at > at)
+            and (
+                p.platform != "facebook"
+                or not a.media["mime"].startswith("image/")
+                or 0 < a.media.get("bytes", 0) < 8 * 1024 * 1024
+            )
+            for a in assets
+        )
+    )
+
+
+def candidates(db, at=None):
+    at = at or now()
+    query = published_with_metrics().where(
+        Post.published_at.between(at - timedelta(days=7), at - timedelta(days=3)), Post.dry_run.is_(False)
+    )
+    rows = []
+    for p, m in db.execute(query):
+        if not m or m.simulated or m.metrics.get("unavailable") or not eligible(db, p, at):
+            continue
+        rate = engagement_rate(m.metrics)
+        if rate is not None:
+            rows.append(
+                dict(post_id=p.id, platform=p.platform, campaign=p.campaign, rate=rate, metrics=m.metrics)
+            )
+    return sorted(rows, key=lambda r: (r["platform"], -r["rate"]))
+
+
+def propose(db, line, p, actor):
+    from ..models import MediaCampaign, MediaJob
+
+    if p.platform != line.platform:
+        raise ValueError("Select a post for the line's platform.")
+    jobs = set(
+        db.scalars(
+            select(MediaJob.campaign_id).where(MediaJob.post_id == p.id, MediaJob.campaign_id.is_not(None))
+        )
+    )
+    if (jobs and line.campaign_id not in jobs) or (
+        not jobs and p.campaign != db.get(MediaCampaign, line.campaign_id).name
+    ):
+        raise ValueError("The post belongs to a different Studio campaign.")
+    if (
+        not jobs
+        and len(db.scalars(select(MediaCampaign.id).where(MediaCampaign.name == p.campaign)).all()) != 1
+    ):
+        raise ValueError("This historical campaign name matches multiple Studio campaigns.")
+    if p.ad_only:
+        if line.pool not in {"test", "event"} or p.status not in {"approved", "awaiting_review"}:
+            raise ValueError("Complete the ad-only creative checks first.")
+    elif p.id not in {c["post_id"] for c in candidates(db)}:
+        raise ValueError("Select an eligible measured post.")
+    existing = db.scalar(select(AdCreative).where(AdCreative.post_id == p.id, AdCreative.line_id == line.id))
+    if existing:
+        return existing
+    row = AdCreative(
+        post_id=p.id,
+        line_id=line.id,
+        evidence={
+            "digest": content_digest(p, load_assets(db, p.asset_ids)),
+            "origin": "dark" if p.ad_only else "organic",
+            "attribution": "paid UTM or blended",
+        },
+    )
+    db.add(row)
+    db.flush()
+    audit(db, actor, "creative_proposed", row.id)
+    return row
+
+
+def review(db, settings, row, actor):
+    locked_policy(db)
+    db.refresh(row)
+    p = db.get(Post, row.post_id)
+    if row.status not in ("pending", "held", "reviewed"):
+        raise ValueError("This creative already has a delivery attempt.")
+    if not p.ad_only and not eligible(db, p, now()):
+        raise ValueError("Post rights, offer or availability changed.")
+    checks, assets = evaluate(db, settings, p, live=settings.ai_mode == "live")
+    failed = [c.name for c in checks if not c.passed]
+    failed.extend(paid_checks(db, p, db.get(AdLine, row.line_id), assets))
+    if content_digest(p, assets) != row.evidence["digest"]:
+        failed.append("content_changed")
+    row.status = "held" if failed else "reviewed"
+    row.evidence = row.evidence | {"reviewed_by": actor, "failed": failed, "review_mode": settings.ai_mode}
+    audit(db, actor, "creative_review", row.id, {"failed": failed})
+    db.commit()
+    return row
+
+
+def paid_checks(db, p, line, assets):
+    failed = []
+    for asset in assets:
+        if (
+            asset.removed_at
+            or asset.rights == "not_public"
+            or (asset.rights_expire_at and asset.rights_expire_at <= now())
+        ):
+            failed.append("paid_media_rights")
+        if asset.tags.get("commercial_music_restricted") or (
+            asset.tags.get("music") and not asset.tags.get("business_audio_license")
+        ):
+            failed.append("business_audio_license")
+    if line.event_id:
+        event = db.get(AdEvent, line.event_id)
+        if not p.ad_only or not event or event.status != "confirmed" or event.ends < now().date():
+            failed.append("event_eligibility")
+        else:
+            if event.name.casefold() in p.caption.casefold() or re.search(
+                r"\b(official (partner|sponsor)|sponsored by|in partnership with)\b", p.caption, re.I
+            ):
+                failed.append("event_affiliation")
+            booth = re.search(r"\bbooth\s*(?:no\.?\s*)?#?([\w-]+)", p.caption, re.I)
+            if booth:
+                facts = Facts.model_validate(db.get(FactSheet, p.facts_id).document)
+                supported = any(
+                    f.id in p.fact_ids and active(f, now()) and booth.group().casefold() in f.text.casefold()
+                    for f in facts.facts
+                )
+                if not event.details.get("exhibiting") or not supported:
+                    failed.append("unverified_booth")
+    return sorted(set(failed))
+
+
+def existing_payload(db, api, p, line):
+    ext = post_id(db, p)
+    if not ext:
+        raise ValueError("The post has no confirmed public platform ID.")
+    if p.platform == "facebook":
+        return {"object_story_id": ext}
+    if p.platform == "instagram":
+        eligibility = api.request("GET", "/" + ext, params={"fields": "boost_eligibility_info"})
+        if eligibility.get("boost_eligibility_info", {}).get("eligible_for_boost") is not True:
+            raise ValueError("Instagram has not confirmed boost eligibility.")
+        return {
+            "source_instagram_media_id": ext,
+            "instagram_user_id": db.get(Account, "instagram").external_id,
+            "object_id": db.get(Account, "facebook").external_id,
+        }
+    if p.platform == "linkedin":
+        if not ext.startswith(("urn:li:ugcPost:", "urn:li:share:")):
+            raise ValueError("Expected the published LinkedIn post URN.")
+        return {"content": {"reference": ext}}
+    if p.platform == "x":
+        return {"tweet_ids": ext, "line_item_id": line.report_id}
+    if p.platform == "pinterest":
+        return {"pin_id": ext, "ad_group_id": line.report_id}
+    return {"tiktok_item_id": ext, "identity_type": "TT_USER"}
+
+
+def deliver(db, settings, row, api, actor):
+    """Create a paused ad inside the registered provider campaign."""
+    from . import trafficking
+
+    state = locked_policy(db)
+    db.refresh(row)
+    line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
+    if (
+        not settings.ads_enabled
+        or not settings.ads_writes_enabled
+        or settings.ai_mode != "live"
+        or state.mode != "managed"
+        or state.killed
+        or not state.started
+        or now().date() < state.started + timedelta(days=14)
+        or db.get(Control, 1).killed
+        or db.get(Account, line.platform).paused
+        or (not line.active and line.pool != "event")
+        or not (state.event_cents if line.pool == "event" else state.monthly_cents)
+    ):
+        raise ValueError("Creative delivery needs approved live ad access and budget.")
+    if p.ad_only:
+        trafficking.flight(db, p, line)
+    if row.status != "reviewed" or row.evidence.get("review_mode") != "live":
+        raise ValueError("Approve the live ad checks first.")
+    if (not p.ad_only and not eligible(db, p, now())) or content_digest(
+        p, load_assets(db, p.asset_ids)
+    ) != row.evidence["digest"]:
+        raise ValueError("The approved post or its eligibility changed.")
+    if p.ad_only:
+        if p.simulation_only or any(a.demo_only or a.removed_at for a in load_assets(db, p.asset_ids)):
+            raise ValueError("This creative contains simulation or removed media.")
+        checks, _ = evaluate(db, settings, p, live=True)
+        if any(not check.passed for check in checks):
+            raise ValueError("Current live ad checks require correction.")
+    if paid_checks(db, p, line, load_assets(db, p.asset_ids)):
+        raise ValueError("Current paid-media rights or event details require review.")
+    if p.platform == "tiktok" and not settings.ads_tiktok_identity_id:
+        raise ValueError("Select an authorized TikTok ads identity.")
+    if p.platform == "x":
+        trafficking.verify_x_parent(api, line)
+    payload = None if p.ad_only else existing_payload(db, api, p, line)
+    if api.budget(line, include_paused=line.pool == "event") != line.daily_cents:
+        raise ValueError("Reconcile the destination budget first.")
+    row.status = "sending"
+    audit(db, actor, "creative_claim", row.id)
+    db.commit()
+    try:
+        state = locked_policy(db)
+        if state.killed or db.get(Control, 1).killed or state.mode != "managed":
+            raise ValueError("Ad delivery paused.")
+        if p.ad_only:
+            trafficking.flight(db, p, line)
+            payload = trafficking.dark_payload(db, settings, api, row, line, p)
+        remote = trafficking.create_paused(db, settings, row, api, p, line, payload)
+        row.remote_id = remote
+        db.commit()  # An interrupted readback can be retried by provider ID.
+        verified, delivery_state = trafficking.read_creative(api, line, remote)
+        row.evidence = row.evidence | {"delivery_state": delivery_state}
+        row.status = "created_paused" if verified else "uncertain"
+        audit(db, actor, "creative_readback", row.id, {"remote": remote, "verified": verified})
+        alert(
+            db,
+            "ad_comments",
+            f"Monitor promoted post {p.id} for comments and questions.",
+            "ad-comments:" + row.id,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        row.status = "uncertain"
+        audit(db, actor, "creative_unverified", row.id)
+        db.commit()
+        raise ValueError("Check the provider for this creative before another delivery attempt.") from None
+
+
+def event_draft(db, settings, line, source, actor):
+    from ..gate import run_gate
+    from ..pipeline import draft, generate
+    from .events import event_flights
+
+    event = db.get(AdEvent, line.event_id) if line.event_id else None
+    flight = next((f for f in event_flights(db, now().date()) if f["id"] == line.event_id), None)
+    if not flight or not flight["budget_cents"] or line.network not in flight["targeting"]:
+        raise ValueError("A confirmed, funded event flight with verified targeting is required.")
+    from ..models import MediaCampaign
+
+    p = draft(
+        db,
+        line.platform,
+        db.get(MediaCampaign, line.campaign_id).name,
+        source.asset_ids,
+        source.facts_id,
+        source.product,
+        commit=False,
+    )
+    p.ad_only = True
+    p.style_tags = {"origin": "event", "event_id": event.id}
+    db.commit()
+    generate(
+        db,
+        settings,
+        p,
+        revision_request="Use location-aware wording for "
+        + (event.details["city"] or line.location)
+        + ". No event names, logos, affiliation claims or booth details without an approved fact.",
+    )
+    if p.status == "generated":
+        run_gate(db, settings, p, live=settings.ai_mode == "live")
+    audit(db, actor, "event_draft", p.id, {"event": event.id, "flight": flight})
+    return p
+
+
+def observe_delivery(db, row, api):
+    from ..models import Engagement
+    from .trafficking import read_creative
+
+    line = db.get(AdLine, row.line_id)
+    paused, provider_state = read_creative(api, line, row.remote_id)
+    state = str(provider_state).upper()
+    if any(word in state for word in ("REJECT", "DISAPPROV", "DENIED")):
+        alert(
+            db,
+            "ad_rejected",
+            f"{line.platform} rejected creative {row.id}. Review post {row.post_id}.",
+            "ad-rejected:" + row.id + ":" + state,
+        )
+    if row.status in {"sending", "uncertain"} and paused:
+        row.status = "created_paused"
+        audit(db, "worker", "creative_reconciled", row.id, {"remote": row.remote_id})
+    latest = db.scalar(
+        select(Engagement)
+        .where(Engagement.post_id == row.post_id, Engagement.simulated.is_(False))
+        .order_by(Engagement.fetched_at.desc())
+        .limit(1)
+    )
+    metrics = (latest.metrics or {}) if latest else {}
+    comments = max(
+        [
+            int(metrics.get(k) or 0)
+            for k in ("comments", "comments_count", "comment_count", "commentCount")
+            if isinstance(metrics.get(k, 0), (int, float))
+        ]
+        or [0]
+    )
+    if comments > row.evidence.get("comments", 0):
+        alert(
+            db,
+            "ad_comments",
+            f"Review new comments on {line.platform} post {row.post_id}.",
+            f"ad-comments:{row.id}:{comments}",
+        )
+    row.evidence = row.evidence | {"delivery_state": state, "comments": comments}

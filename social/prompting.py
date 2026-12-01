@@ -445,6 +445,10 @@ def _checked_system(name, context):
 def write_prompt(db, settings, job):
     """Return brief fields for the composed Runway prompt(s) and their provenance."""
     context, provenance = gather_sources(db, settings, job)
+    if settings.ads_enabled:
+        from .ads.experiments import playbook
+
+        context["approved_platform_style"] = playbook(db, job.platform)
     guidance = (VisualGuidance.model_validate(context["rules"]["visual_guidance"])
                 if context["rules"].get("visual_guidance") else None)
     storyboard = storyboard_segments(job.brief)

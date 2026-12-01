@@ -1,0 +1,80 @@
+# Tudelu Ads optimizer
+
+Open **Ads optimizer** in the Studio sidebar. The application code lives in `social/ads` so the web app and worker can use Studio's database sessions, campaign records, asset bytes, facts versions, review checks, credentials, usage reporting and alerts.
+
+## Local sample
+
+From the marketing pipeline workspace, run this PowerShell command.
+
+```powershell
+.\.venv\Scripts\python.exe -m social.ads.demo
+```
+
+Open [the local Ads workspace](http://127.0.0.1:8765/admin/ads). The preview starts a temporary SQLite database with four advertising lines attached to one Studio campaign, 42 days of spend, 17 qualified leads, a convention and a style experiment. Its sample budget is **$4,000 per month**, including **$480 for testing**, plus a separate **$600 monthly events budget**. The preview binds to localhost, uses fixture providers and closes with Ctrl+C. Use `--check` to seed and render it once, or `--port` to choose another local port.
+
+In an existing development Studio database, upgrade to Alembic head through the usual local migration command. Revision `ab4201f013a9` joins the convention and optimizer histories. An existing workspace starts with zero authorized budget. New ad lines reference a real Studio campaign and a USD advertiser account. Enter the current provider daily budget in cents. On X, enter the line item for reporting and its dedicated campaign for budgeting.
+
+## Tudelu CRM
+
+Sign in to Studio through Tudelu's Google-backed CRM as an administrator. Open **Campaigns and reporting → Qualified leads from Tudelu CRM**. Choose **Load my CRM lead stages** and select the stages Sales considers qualified, including downstream stages that should still count. The import reads the admin `GET /api/leads` endpoint through the configured Studio CRM origin and paginates the full selected pipeline. Each import replaces the prior Tudelu snapshot with the selected qualification scope. The personal session cookie is used only during that request.
+
+The join uses the CRM's opaque intake receipt, original touch date and consented UTM attribution. A lead counts once when its current CRM stage qualifies and its `utm_medium=paid_social`, platform and line ID match. Leads with a shared organic link stay unattributed unless the paid touch is distinguishable. Studio stores the receipt identity, date, qualification and matching line. Contact names, email addresses, notes and Google credentials stay out of the optimizer database.
+
+Each line displays its UTM campaign ID. `GET /api/ads/lines/{line_id}/tracking?url=…&creative_id=…` returns the tagged HTTPS destination. Paid creative packets include the matching UTM fields.
+
+For unattended CRM coverage, configure a read-only service export with `ADS_CRM_FEED_URL` and `ADS_CRM_FEED_TOKEN`. The worker consumes the following JSON shape, which the admin page also accepts. Use the same stable receipt ID across revisions and sources. `through` certifies that the export covers the stated reporting day. An empty lead list is a complete zero-lead observation only when the source confirms coverage.
+
+```json
+{
+  "through": "2026-11-20",
+  "leads": [{
+    "id": "tudelu-example-receipt",
+    "day": "2026-11-12",
+    "qualified": true,
+    "updated_at": "2026-11-19T18:00:00Z",
+    "utm_medium": "paid_social",
+    "utm_source": "linkedin",
+    "utm_campaign": "replace-with-the-Studio-ad-line-id",
+    "utm_content": "replace-with-the-creative-id"
+  }]
+}
+```
+
+## Accounts and allocation
+
+| Platform | Advertising authorization |
+| --- | --- |
+| Facebook and Instagram | `META_ADS_TOKEN` for the assigned ad account. The convention scheduler uses the same paid credential. The legacy `CONVENTION_META_TOKEN` is the fallback. |
+| LinkedIn | `LINKEDIN_ADS_CLIENT_ID` and `LINKEDIN_ADS_CLIENT_SECRET` identify the Advertising app. A pre-issued `ADS_LINKEDIN_TOKEN`, when supplied, takes priority. |
+| X | Ads-approved OAuth 1.0a consumer key, consumer secret, user access token and token secret |
+| TikTok | An advertiser-authorized Business API token and the advertiser's creative identity ID |
+| Pinterest | A Studio account token with ads scopes, or the dedicated `ADS_PINTEREST_TOKEN` |
+
+These settings use the existing Studio secret-resolution path. Weekly research uses the shared Anthropic key. An optional PredictHQ token enables event discovery.
+
+For LinkedIn, register the callback `APP_BASE_URL/oauth/linkedin_ads/callback` on the Advertising app. Open **Ads optimizer → LinkedIn Advertising connection → Authorize LinkedIn Advertising** as a member with access to the advertiser. Studio requests `r_ads`, `r_ads_reporting` and `rw_ads`, encrypts the member grant and uses a refresh token when LinkedIn issues one. The screen shows the expiry date for reauthorization. [LinkedIn Advertising API access](https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access)
+
+**Weekly allocation review.** The live agent reads the repository's [allocation instructions](../ad_allocation.md), the saved policy, mature campaign results and the next 14 days of fresh organizer listings from **Convention ads**. Enable `CONVENTION_DAILY_SCAN=true` for automatic refreshes or use **Scan official calendars**. The review includes city, venue, dates, source and any reviewed flight's state and lifetime budget. The Conventions screen controls that separate placement.
+
+In **Budget controls**, set the monthly ceiling and weekly approval threshold in USD cents. For an absolute cost-per-qualified-lead goal, set `ADS_TARGET_CPA_CENTS` to the positive number of cents Sales accepts. Leaving it empty uses relative efficiency. **Run weekly analysis** shows the health check, selected proposals, premises, watchlist and evidence. With live agent review enabled, the worker can apply only the exact amounts selected for the current week and permitted by the rollout. When live review is unavailable, its automated selections are empty.
+
+**Read and recommend.** With `ADS_ENABLED=true`, the worker runs at 07:15 UTC. It fills the historical reporting window and restates the last seven completed days. Weekly allocation samples CRM-qualified leads per $100 of spend over 28 mature days. The sample uses a seven-day maturity lag, a $250 minimum measured spend, a 20% change limit, a 60% network share ceiling and a 12% testing reserve. Facebook and Instagram share one network ceiling. The Ads page shows the weekly decision, its evidence, human comparisons and the activity log.
+
+**Apply a decision.** Provider writes require `ADS_WRITES_ENABLED=true`, a funded policy, an eligible rollout and the Studio and Ads controls to permit changes. The recommendation period lasts at least 14 days. The decreases phase permits reductions and pauses. Managed mode also permits increases, with named approval for changes above the weekly threshold. Approved writes recheck the current portfolio and provider budget, then read back the result. Review an uncertain write with **Read provider budget**. Keep native advertiser spending limits for delivery that happens between reporting pulls. **Stop ad changes** freezes new optimizer writes. Active external campaigns retain their provider delivery settings.
+
+## Events, creative and experiments
+
+- PredictHQ supplies tentative construction conventions. Configure terms-reviewed official URLs under `ADS_OFFICIAL_SOURCES` as a JSON object. A value such as `{"authority":"venue-owner","event_id":"phq-example"}` associates a page with a specific event. Give mirrors from one owner the same authority. The worker checks robots policy, caches observations, uses the shared text provider for extraction and attempts US address geocoding where needed. Matching independent evidence or explicit human verification confirms an event. Cancelled events lose their proposed flight.
+- A confirmed flight covers the three days preceding the convention through its last day. Attendance, relevance, competing events and historical attributed leads determine its share of the separate event pool. Stage a paused placement using a shared Studio campaign ID, an advertiser, its parent ID and venue time zone. Meta uses one venue radius. TikTok needs a verified advertiser location ID for each zip code. LinkedIn needs city, industry and title IDs. X uses a funding instrument as the parent and verified location IDs. Pinterest also requires verified geo IDs. The activity log records provider IDs and budget readback.
+- Organic promotion candidates are measured live posts aged three to seven days. Open the original, check the campaign, rights, destination, facts and eligibility, then review the proposed creative. TikTok uses the final public video ID. X promotions stage in a paused line item. Provider staging creates paused ads. Activation and native account limits remain advertiser decisions.
+- Event and experiment creatives go through Studio's normal caption and review pipeline and carry the paid-only flag. The organic scheduler, publisher, retry and repost paths enforce that flag. The delivery packet contains the reviewed assets and checksums. Where a platform requires previously uploaded media, the asset's `ads_media` tag maps the network and advertiser ID to `{"id":"provider-media-id","checksum":"Studio-asset-checksum"}`. Meta and Pinterest can upload a reviewed still directly. The dark-creative path supports one image or video per creative.
+- The weekly research agent can read results, collect trend signals, propose experiments, request variants, evaluate a split, propose a playbook change and write a report. Enable it with `ADS_AGENT_ENABLED=true` and Studio's live AI mode. Web research has a domain allowlist and a three-search limit per run. Experiments change one style tag, reserve equal budgets, and bind two dedicated lines to the same audience. Qualified leads determine the result when mature volume permits. CTR is labeled as an early indicator. A winning change enters caption and visual generation only after human approval. Suggested retests appear after 90 days.
+
+## Local verification
+
+```powershell
+.\.venv\Scripts\python.exe -m social.ads.demo --check
+.\.venv\Scripts\python.exe -m pytest tests/test_ads_optimizer.py tests/test_ads_delivery.py tests/test_database_health.py
+```
+
+Tests use temporary databases and mocked provider responses. They exercise the six Studio platforms, the CRM session and attribution contract, weekly pacing and approvals, provider readback, event targeting, paid-only isolation, matched experiments and the research tool boundary. Live account permissions, the selected CRM qualification mapping and native advertiser minimums require account-specific verification.

@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PLATFORMS = ("linkedin", "instagram", "facebook", "x", "tiktok", "pinterest")
 # Real photos and videos imported from Google Drive only; never generated media.
 REAL_MEDIA_ONLY = frozenset({"pinterest"})
-OAUTH_CLIENT_ID_FIELDS = frozenset({"linkedin_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id"})
+OAUTH_CLIENT_ID_FIELDS = frozenset({"linkedin_client_id", "linkedin_ads_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id"})
 
 
 def validate_crm_access(endpoint: str, cookie_name: str):
@@ -60,6 +60,30 @@ class Settings(BaseSettings):
     admin_password: SecretStr = SecretStr("")
     proxy_auth_secret: SecretStr = SecretStr("")
     meta_api_version: str = "v26.0"
+    ads_enabled: bool = False
+    meta_ads_token: SecretStr = SecretStr("")
+    linkedin_ads_client_id: str = ""
+    linkedin_ads_client_secret: SecretStr = SecretStr("")
+    ads_writes_enabled: bool = False
+    ads_agent_enabled: bool = False
+    ads_target_cpa_cents: int | None = Field(default=None, gt=0)
+    ads_linkedin_token: SecretStr = SecretStr("")
+    ads_tiktok_token: SecretStr = SecretStr("")
+    ads_tiktok_identity_id: str = ""
+    ads_pinterest_token: SecretStr = SecretStr("")
+    ads_x_consumer_key: SecretStr = SecretStr("")
+    ads_x_consumer_secret: SecretStr = SecretStr("")
+    ads_x_access_token: SecretStr = SecretStr("")
+    ads_x_token_secret: SecretStr = SecretStr("")
+    ads_predicthq_token: SecretStr = SecretStr("")
+    ads_crm_feed_url: str = ""
+    ads_crm_feed_token: SecretStr = SecretStr("")
+    ads_agent_model: str = "claude-opus-5-5"
+    ads_web_domains: str = "constructiondive.com,agc.org,aia.org"
+    ads_official_sources: str = "{}"  # Terms-reviewed official URL to source owner.
+    ads_tiktok_version: str = "v1.3"
+    ads_x_version: str = "12"
+    ads_pinterest_version: str = "v5"
     meta_app_id: str = ""
     linkedin_api_version: str = "202609"
     x_api_version: Literal["2"] = "2"
@@ -211,6 +235,9 @@ class Settings(BaseSettings):
         if account is not None and account.live_enabled is not None:
             return account.live_enabled
         return platform in self.live_platforms.split(",")
+
+    def paid_meta_token(self):
+        return self.meta_ads_token.get_secret_value() or self.convention_meta_token.get_secret_value()
 
     def automates_posts(self, control=None) -> bool:
         if control is not None and control.automation_enabled is not None:

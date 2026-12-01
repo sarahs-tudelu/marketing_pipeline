@@ -1,0 +1,185 @@
+"""Open an isolated Ads workspace using generated campaign and CRM data."""
+
+import argparse
+import io
+import tempfile
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+from cryptography.fernet import Fernet
+from PIL import Image
+
+from ..config import Settings
+from ..db import Base, make_engine, now, sessions
+from ..facts import load_facts
+from ..models import MediaCampaign
+from ..pipeline import bootstrap, draft, generate
+from ..storage import ingest
+from .allocation import plan_week
+from .data import LeadBatch, LineInput, PolicyInput, import_leads, register, replace_days, set_policy
+from .events import EventInput, record_event
+from .experiments import ExperimentInput, propose_experiment
+
+
+def seed(db, settings, today):
+    bootstrap(db)
+    set_policy(db, PolicyInput(monthly_cents=400000, event_cents=60000, approval_cents=5000), "sample", today)
+    from ..media_studio import CreativeBrief
+
+    sheet = load_facts(db, settings.facts_path)
+    name = "Sample · contractor demos"
+    brief = CreativeBrief(
+        campaign=name,
+        prompt="Sample contractor outreach.",
+        platforms=["linkedin", "facebook", "x", "tiktok"],
+        facts_id=sheet.id,
+        rights="not_public",
+        operation="video",
+    )
+    c = MediaCampaign(name=name, brief=brief.model_dump(mode="json"))
+    db.add(c)
+    db.flush()
+    leads = []
+    for i, (platform, daily, count) in enumerate(
+        [("linkedin", 3500, 12), ("facebook", 3000, 4), ("x", 2500, 1), ("tiktok", 1800, 0)]
+    ):
+        line = register(
+            db,
+            LineInput(
+                campaign_id=c.id,
+                platform=platform,
+                account="sample",
+                report_id=str(100 + i),
+                budget_id=str(100 + i),
+                daily_cents=daily,
+                currency="USD",
+            ),
+            "sample",
+        )
+        first = today - timedelta(days=42)
+        replace_days(
+            db,
+            line,
+            first,
+            today - timedelta(days=1),
+            [
+                {
+                    "day": first + timedelta(days=j),
+                    "spend": daily,
+                    "impressions": 1000 + i * 50,
+                    "clicks": 30 - i * 5,
+                    "conversions": 1 if j % 3 == 0 else 0,
+                }
+                for j in range(42)
+            ],
+        )
+        for j in range(count):
+            day = today - timedelta(days=9 + j)
+            leads.append(
+                dict(
+                    id=f"sample-{platform}-{j}",
+                    day=day,
+                    qualified=True,
+                    updated_at=datetime.combine(day + timedelta(days=3), time.min),
+                    utm_medium="paid_social",
+                    utm_source=platform,
+                    utm_campaign=line.id,
+                )
+            )
+    import_leads(db, LeadBatch(through=today - timedelta(days=1), leads=leads), "sample")
+    event = EventInput(
+        id="sample-expo",
+        name="Sample construction expo",
+        starts=today + timedelta(days=9),
+        ends=today + timedelta(days=11),
+        venue="Sample exhibition hall",
+        city="Las Vegas",
+        latitude=36.13,
+        longitude=-115.15,
+        postal_codes=["89109"],
+        attendance=8000,
+        relevance=0.85,
+        audience=["General contractors"],
+        source_url="https://example.org/sample-expo",
+    )
+    record_event(db, event, "sample", "sample-organizer", human=True)
+    img = io.BytesIO()
+    Image.new("RGB", (720, 720), (34, 81, 72)).save(img, format="JPEG")
+    a = ingest(
+        db, settings, img.getvalue(), "sample-project.jpg", rights="Owned by company", tags={"sample": True}
+    )
+    p = draft(db, "linkedin", c.name, [a.id], sheet.id, commit=False)
+    db.commit()
+    generate(db, settings, p)
+    propose_experiment(
+        db,
+        ExperimentInput(
+            source_id=p.id,
+            hypothesis="A question attracts more project inquiries.",
+            tag="tone",
+            value="technical",
+            cap_cents=10000,
+        ),
+        today,
+        "sample",
+    )
+    report = plan_week(db, today)
+    report.narrative = "Sample CRM-qualified leads and paid results. Suggested budgets use 28 mature days."
+    db.commit()
+    return report
+
+
+def build(folder):
+    # Supply all settings explicitly to keep the preview independent of the environment and secret backend.
+    defaults = {k: v.get_default(call_default_factory=True) for k, v in Settings.model_fields.items()}
+    defaults.update(
+        database_url="sqlite:///" + str(folder / "sample.sqlite"),
+        media_dir=folder / "media",
+        watch_dir=folder / "inbox",
+        session_secret=Fernet.generate_key().decode(),
+        ads_enabled=False,
+    )
+    settings = Settings(_env_file=None, **defaults)
+    engine = make_engine(settings.database_dsn)
+    try:
+        Base.metadata.create_all(engine)
+        with sessions(engine)() as db:
+            seed(db, settings, now().date())
+            from .research import weekly_agent
+
+            weekly_agent(db, settings, None, now().date())
+    finally:
+        engine.dispose()
+    return settings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--check", action="store_true", help="Run the sample and render its Ads page, then exit."
+    )
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="tudelu-ads-") as tmp:
+        from ..app import create_app
+
+        app = create_app(build(Path(tmp)))
+        if args.check:
+            from fastapi.testclient import TestClient
+
+            with TestClient(app) as client:
+                r = client.get("/admin/ads")
+                r.raise_for_status()
+                assert "Sample construction expo" in r.text and "$4,000.00" in r.text
+                print(
+                    "Sample Ads workspace rendered with campaigns, qualified leads, allocation and event flights."
+                )
+        else:
+            import uvicorn
+
+            print(f"Sample Ads workspace: http://127.0.0.1:{args.port}/admin/ads", flush=True)
+            uvicorn.run(app, host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()

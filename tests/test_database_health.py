@@ -24,14 +24,15 @@ def test_health_detects_unapplied_availability_migration_and_recovers(settings):
                 assert "migration required" in response.json()["detail"]
                 assert schema_gaps(engine) == {
                     # Usage tables came later, with f9c2a1e7d340.
-                    "missing_tables": ["availability_checks", "convention_flights", "convention_sources",
-                                       "post_availability", "post_reposts",
+                    "missing_tables": ["ad_audit", "ad_authorizations", "ad_creatives", "ad_days", "ad_decisions", "ad_events",
+                                       "ad_experiments", "ad_leads", "ad_lines", "ad_playbook", "ad_policy",
+                                       "ad_reports", "ad_signals", "availability_checks", "convention_flights", "convention_sources", "post_availability", "post_reposts",
                                        "provider_costs", "provider_syncs", "usage_records"],
                     # Added after the availability tables, by ace71117c001 (prompt account) and
                     # b4e8d2f61a93 (deleted library files kept for posts).
                     "missing_columns": {"assets": ["removed_at", "removed_by"],
                                         "media_jobs": ["dismissed_at"],
-                                        "posts": ["prompted_by", "prompted_by_label", "simulation_only"]},
+                                        "posts": ["ad_only", "prompted_by", "prompted_by_label", "simulation_only", "style_tags"]},
                 }
                 with engine.connect() as connection:
                     assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "c6f3a7b95247"

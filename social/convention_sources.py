@@ -46,6 +46,13 @@ SOURCES = (
     Source("hd", "HD Expo", "https://hdexpo.hospitalitydesign.com/", "banner", DESIGN),
     Source("icff", "ICFF", "https://icff.com/", "banner", DESIGN),
     Source(
+        "csc",
+        "Construction Super Conference",
+        "https://constructionsuperconference.com/hotel/hotel-accommodations/",
+        "conference_venue",
+        CONSTRUCTION,
+    ),
+    Source(
         "ihfra",
         "International Home Furnishings Representatives Association",
         "https://ihfra.org/markets/",
@@ -266,6 +273,17 @@ def directory(source, html):
         yield Listing(name, sector, start, end, city)
 
 
+def conference_venue(source, html):
+    # The conference's hotel page pairs the show dates with its official venue, city and state.
+    for when, place in zip(html.words, html.words[1:]):
+        match = re.fullmatch(DATE_RANGE, when, re.I)
+        parts = [part.strip() for part in place.rsplit(",", 2)]
+        if match and len(parts) == 3 and all(parts) and re.fullmatch(r"[A-Z]{2}", parts[2]):
+            venue, city, state = parts
+            yield Listing(source.label, source.sector, *dates(match), f"{city}, {state}", venue)
+            return
+
+
 def markets(source, html):
     cities = {
         "High Point Market": "High Point, NC",
@@ -302,6 +320,7 @@ def parse(source, text):
         "structured": structured,
         "banner": banner,
         "directory": directory,
+        "conference_venue": conference_venue,
         "markets": markets,
     }[source.parser]
     records = [e.record(source) for e in read(source, html) if e.starts <= e.ends]

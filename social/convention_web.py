@@ -83,6 +83,10 @@ def context(db, settings, params):
         upcoming=upcoming,
         sector=sector,
         selected=selected,
+        directory_listing=bool(
+            selected
+            and any(s.key == selected["source"] and s.parser == "directory" for s in calendars.SOURCES)
+        ),
         flight=flight,
         flights=flights,
         changed=changed,
@@ -109,8 +113,7 @@ def install(app, settings, db_session, csrf):
         try:
             with httpx.Client(timeout=12, trust_env=False) as client:
                 if action == "scan":
-                    count, failed = conventions.refresh(db, client)
-                    delivery.check_schedules(db, settings, client)
+                    count, failed = conventions.refresh_schedules(db, settings, client)
                     notice = (
                         f"Refreshed {count} calendars."
                         if count or failed

@@ -76,6 +76,8 @@ def schedule(db, settings, post, earliest=None):
     # Acquires a database write lock, serializing reservations in SQLite/PostgreSQL.
     db.execute(update(Control).where(Control.id == 1).values(revision=Control.revision + 1))
     db.refresh(post)
+    if post.ad_only:
+        raise ValueError("Paid creative is scheduled through its advertising flight.")
     control, account = db.get(Control, 1), db.get(Account, post.platform)
     if control.killed or account.paused:
         raise ValueError("Publishing is paused")

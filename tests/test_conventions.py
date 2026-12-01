@@ -39,8 +39,11 @@ def html_for(source):
         return "<b>Mandalay Bay, Las&nbsp;Vegas</b> • May 4-5 2031"
     if source.key == "icff":
         return "<p>Nov. 14-16, 2031 • Javits Center, NYC</p>"
+    if source.key == "csc":
+        return "<p>December 1-3, 2031</p><p>Hyatt Regency, Huntington Beach, Huntington Beach, CA</p>"
     return """<div data-card-title="HD Expo" data-card-date="May 04 - 05, 2031" data-card-location="Las Vegas, NV"></div>
               <div data-card-title="Construction Expo" data-card-date="May 31, 2031 - Jun 03, 2031" data-card-location="Austin, TX"></div>
+              <div data-card-title="Construction Super Conference" data-card-date="Dec 01 - 03, 2031" data-card-location="Bonita Springs, FL"></div>
               <div data-card-title="Awards" data-card-date="May 07 - 07, 2031" data-card-location="Chicago"></div>"""
 
 
@@ -61,11 +64,16 @@ def test_scan_parsers_cache_and_failure_isolation(db, monkeypatch):
         return httpx.Response(200, text=html_for(source))
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
-        assert conventions.refresh(db, client) == (7, ["ICFF"])
+        assert conventions.refresh(db, client) == (8, ["ICFF"])
         count = len(calls)
         assert conventions.refresh(db, client) == (0, []) and len(calls) == count
     events, rows = conventions.listings(db)
-    assert len(events) == 8
+    assert len(events) == 9
+    assert events["construction-super-conference-2031"]["city"] == "Huntington Beach, CA"
+    rows["csc"].listings = []
+    db.flush()
+    fallback = conventions.listings(db)[0]["construction-super-conference-2031"]
+    assert not fallback["city"] and "constructionsuperconference.com" in fallback["venue_confirmation_url"]
     assert events["high-point-market-fall-2031"]["starts"] == "2031-10-23"
     assert events["agc-conference-2031"]["city"] == "Atlanta, GA"
     assert events["hd-expo-2031"]["source"] == "hd"
@@ -73,6 +81,18 @@ def test_scan_parsers_cache_and_failure_isolation(db, monkeypatch):
     assert events["nahb-builders-show-2031"]["venue"] == "Las Vegas Convention Center"
     assert "robots" in rows["icff"].error
     assert not any(u.host == "icff.com" and u.path == "/" for u in calls)
+    # Both the agent and the Ads workspace read the same organizer cache and 14-day window.
+    from social.ads.review import convention_calendar
+
+    review_day = datetime(2031, 5, 30).date()
+    calendar = convention_calendar(db, review_day)
+    assert [e["id"] for e in calendar["events"]] == ["construction-expo-2031", "agc-conference-2031"]
+    assert [e["venue_needs_verification"] for e in calendar["events"]] == [True, False]
+    assert calendar["sources"]["icff"]["status"] == "error"
+    rows["agc"].checked_at = now() - timedelta(hours=37)
+    rows["emerald"].listings = [e | {"withdrawn": True} for e in rows["emerald"].listings]
+    db.flush()
+    assert convention_calendar(db, review_day)["events"] == []
 
 
 @pytest.fixture

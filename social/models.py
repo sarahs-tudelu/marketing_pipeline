@@ -15,6 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from .ads import models as _ad_models  # noqa: F401 - register the shared ad tables
 from .db import Base, now, uid
 
 
@@ -128,6 +129,8 @@ class Account(Base):
 
 class Post(Base):
     __tablename__ = "posts"
+    ad_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    style_tags: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     prompted_by: Mapped[str | None] = mapped_column(String(200), index=True)
     prompted_by_label: Mapped[str | None] = mapped_column(String(320))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

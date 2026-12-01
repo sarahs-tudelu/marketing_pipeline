@@ -16,6 +16,8 @@ For production media, [enable private DigitalOcean Spaces storage](docs/digitalo
 
 **Convention ads** in the Studio sidebar discovers construction and interior design shows from official calendars. Select a show to review its venue, choose a Meta ad creative, and schedule a Facebook and Instagram radius campaign with a lifetime budget. [Convention ads setup and operation](docs/convention-ads.md)
 
+**Ads optimizer** at `/admin/ads` reviews weekly budget changes against CRM-qualified leads, the saved monthly cap and upcoming construction and design conventions. The review shows each proposed daily amount, the evidence behind it and any required approval. [Ads optimizer setup](ad_optimizer/README.md)
+
 Use Python 3.12 or newer; the Docker image uses Python 3.12. This minimum accommodates the current PyAV and NumPy wheels. The supplied dependency lock reflects the verified development environment. On Windows:
 
 ```powershell

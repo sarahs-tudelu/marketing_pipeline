@@ -70,10 +70,20 @@ def refresh(db, client):
 def listings(db):
     rows = {r.id: r for r in db.scalars(select(ConventionSource))}
     events = {}
+    organizer_pages = {
+        s.label.casefold(): s.url
+        for s in calendars.SOURCES
+        if s.parser in {"banner", "structured", "conference_venue"}
+    }
     for source in calendars.SOURCES:  # The organizer's own show page precedes directory entries.
         row = rows.get(source.key)
         if row:
             for event in row.listings:
+                if source.parser == "directory" and (
+                    organizer := organizer_pages.get(event["name"].casefold())
+                ):
+                    # Keep directory-only dates discoverable without targeting last year's exhibition city.
+                    event = event | {"city": "", "venue": "", "venue_confirmation_url": organizer}
                 events.setdefault(event["id"], event)
     return events, rows
 
@@ -195,9 +205,14 @@ def save(db, key, digest, revision, spec, actor):
         db.commit()
 
 
-def scan_job(factory, settings):
+def refresh_schedules(db, settings, client):
     from .convention_delivery import check_schedules
 
+    result = refresh(db, client)
+    check_schedules(db, settings, client)
+    return result
+
+
+def scan_job(factory, settings):
     with factory() as db, httpx.Client(timeout=12, trust_env=False) as client:
-        refresh(db, client)
-        check_schedules(db, settings, client)
+        refresh_schedules(db, settings, client)

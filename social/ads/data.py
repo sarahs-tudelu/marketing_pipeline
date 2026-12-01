@@ -1,0 +1,186 @@
+"""Shared campaign registration, reporting dates and first-party paid attribution."""
+
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+
+from ..config import PLATFORMS
+from ..db import now
+from ..models import Control, MediaCampaign
+from .models import AdAudit, AdDay, AdEvent, AdLead, AdLine, AdPolicy
+
+Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")]
+Money = Annotated[int, Field(ge=0, le=2_000_000_000)]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class PolicyInput(Input):
+    monthly_cents: Money
+    event_cents: Money = 0
+    reserve_percent: int = Field(12, ge=10, le=15)
+    platform_percent: int = Field(60, ge=1, le=100)
+    daily_floor: Money = 100
+    approval_cents: Money = 0
+    lag_days: int = Field(7, ge=1, le=28)
+    mode: Literal["recommend", "decreases", "managed"] = "recommend"
+
+
+class LineInput(Input):
+    campaign_id: str
+    platform: str
+    account: Identifier
+    report_id: Identifier
+    budget_id: Identifier
+    daily_cents: Money
+    currency: Literal["USD"]
+    pool: Literal["core", "event", "test"] = "core"
+    event_id: str | None = None
+    location: str = Field("", max_length=200)
+
+
+class DayInput(Input):
+    day: date
+    spend: Money
+    impressions: int = Field(ge=0)
+    clicks: int = Field(ge=0)
+    conversions: float = Field(ge=0)
+    saves: int = Field(0, ge=0)
+    shares: int = Field(0, ge=0)
+
+
+class LeadInput(Input):
+    id: Identifier
+    day: date
+    qualified: bool
+    updated_at: datetime
+    utm_source: str = ""
+    utm_medium: str = ""
+    utm_campaign: str = ""
+    utm_content: str = ""
+
+
+class LeadBatch(Input):
+    through: date
+    leads: list[LeadInput] = Field(max_length=100000)
+
+
+def locked_policy(db):
+    # Share an existing singleton lock with Studio's global stop. SQLite ignores FOR UPDATE.
+    db.execute(update(Control).where(Control.id == 1).values(revision=Control.revision))
+    db.get(Control, 1, populate_existing=True)
+    return policy(db, refresh=True)
+
+
+def policy(db, refresh=False):
+    row = db.get(AdPolicy, 1, populate_existing=refresh)
+    if row is None:
+        row = AdPolicy(id=1)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def audit(db, actor, action, subject, details=None):
+    db.add(AdAudit(actor=actor, action=action, subject=subject, details=details or {}))
+
+
+def set_policy(db, values, actor, today):
+    row = locked_policy(db)
+    if values.mode != "recommend" and (not row.started or today < row.started + timedelta(days=14)):
+        raise ValueError("Collect at least two weeks of recommendations before advancing rollout.")
+    for key, value in values.model_dump().items():
+        setattr(row, key, value)
+    audit(db, actor, "policy", "ads", values.model_dump())
+
+
+def register(db, spec, actor):
+    locked_policy(db)
+    if spec.platform not in PLATFORMS or not db.get(MediaCampaign, spec.campaign_id):
+        raise ValueError("Select a Studio campaign and platform.")
+    if (spec.pool == "event") != bool(spec.event_id):
+        raise ValueError("An event line requires its event.")
+    if spec.event_id and (not db.get(AdEvent, spec.event_id) or not spec.location):
+        raise ValueError("Select an event and its location.")
+    network = "meta" if spec.platform in ("facebook", "instagram") else spec.platform
+    if network == "meta":
+        spec = spec.model_copy(update={"account": spec.account.removeprefix("act_")})
+    if network != "x" and spec.report_id != spec.budget_id:
+        raise ValueError("Budget and reporting IDs must identify the same line.")
+    if db.scalar(
+        select(AdLine.id).where(
+            AdLine.network == network,
+            AdLine.account == spec.account,
+            (AdLine.budget_id == spec.budget_id) | (AdLine.report_id == spec.report_id),
+        )
+    ):
+        raise ValueError("This provider budget or reporting object is already registered.")
+    row = AdLine(network=network, **spec.model_dump(exclude={"currency"}))
+    db.add(row)
+    db.flush()
+    audit(db, actor, "register", row.id)
+    return row
+
+
+def replace_days(db, line, start, end, rows):
+    """Replace a complete provider window, including explicit zero-activity dates."""
+    values = [DayInput.model_validate(row) for row in rows]
+    dates = {row.day for row in values}
+    if len(dates) != len(values) or any(not start <= day <= end for day in dates):
+        raise ValueError("Incomplete or ambiguous provider reporting window.")
+    by_day = {row.day: row for row in values}
+    for i in range((end - start).days + 1):
+        day = start + timedelta(days=i)
+        value = by_day.get(day) or DayInput(day=day, spend=0, impressions=0, clicks=0, conversions=0)
+        db.merge(AdDay(line_id=line.id, **value.model_dump()))
+    line.through = max(line.through or end, end)
+
+
+def tracking(line, url, creative=""):
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("The destination must be an HTTPS URL.")
+    params = [(k, v) for k, v in parse_qsl(parts.query) if not k.lower().startswith("utm_")]
+    params.extend(
+        dict(
+            utm_medium="paid_social", utm_source=line.platform, utm_campaign=line.id, utm_content=creative
+        ).items()
+    )
+    return urlunsplit(parts._replace(query=urlencode(params)))
+
+
+def utc(value):
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
+def import_leads(db, batch, actor, *, reclassify=False):
+    state = locked_policy(db)
+    if batch.through > now().date():
+        raise ValueError("CRM coverage cannot be in the future.")
+    count = 0
+    for item in batch.leads:
+        stamp = utc(item.updated_at)
+        if item.day > stamp.date() or stamp > now() + timedelta(minutes=5):
+            raise ValueError("Invalid CRM touch or update date.")
+        current = db.get(AdLead, item.id)
+        line = db.get(AdLine, item.utm_campaign) if item.utm_medium == "paid_social" else None
+        line_id = line.id if line and item.utm_source == line.platform else None
+        if current and current.updated_at > stamp:
+            continue
+        if current and current.updated_at == stamp:
+            if (current.day, current.qualified, current.line_id) == (item.day, item.qualified, line_id):
+                continue
+            if not reclassify:
+                raise ValueError("Conflicting CRM records share a revision.")
+        db.merge(
+            AdLead(id=item.id, line_id=line_id, day=item.day, qualified=item.qualified, updated_at=stamp)
+        )
+        count += 1
+    state.crm_through = max(state.crm_through or batch.through, batch.through)
+    audit(db, actor, "crm_import", "ads", {"updated": count, "through": str(batch.through)})
+    return count

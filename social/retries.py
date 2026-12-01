@@ -50,6 +50,8 @@ def block_reason(db, settings, post):
 
 
 def retry_post(db, settings, post, actor):
+    if post.ad_only:
+        raise ValueError("Retry paid creative in the Ads workspace.")
     lock_delivery(db)
     lock_post(db, post)
     db.refresh(post, ["simulation_only"])

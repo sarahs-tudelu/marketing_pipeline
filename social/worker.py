@@ -36,7 +36,7 @@ def advance_queue(db, settings):
     )))
     requested.update(retries)
     requested.update(db.scalars(select(PostRepost.repost_post_id).join(Post, Post.id == PostRepost.repost_post_id).where(Post.status.in_(active))))
-    query = select(Post).where(Post.status.in_(active))
+    query = select(Post).where(Post.status.in_(active), Post.ad_only.is_(False))
     if not can_automate(db, settings):
         query = query.where(Post.id.in_(requested))
     posts = db.scalars(query.order_by(case((Post.id.in_(requested), 0), else_=1), Post.created_at).limit(10)).all()
@@ -111,6 +111,7 @@ def make_scheduler(factory, settings):
         "default": ThreadPoolExecutor(max_workers=2),
         "media": ThreadPoolExecutor(max_workers=1),
     })
+    from .ads.jobs import tick as ads_tick
     from .availability import tick as availability_tick
     from .drive_import import tick as drive_tick
     from .media_search import describe_library
@@ -132,6 +133,9 @@ def make_scheduler(factory, settings):
 
         scheduler.add_job(scan_job, "interval", hours=24, args=[factory, settings], next_run_time=now(),
                           max_instances=1, coalesce=True, misfire_grace_time=3600)
+    if settings.ads_enabled:
+        scheduler.add_job(ads_tick, "cron", hour=7, minute=15, args=[factory, settings],
+                          max_instances=1, coalesce=True, misfire_grace_time=86400)
     return scheduler
 
 
