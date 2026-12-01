@@ -10,9 +10,11 @@ from pydantic import SecretStr
 from social import convention_delivery as delivery
 from social import convention_sources as sources
 from social import conventions
+from social.ads.models import AdCreative, AdLine
 from social.app import create_app
 from social.db import now
-from social.models import Control, ConventionFlight, ConventionSource
+from social.facts import content_digest
+from social.models import Control, ConventionFlight, ConventionSource, MediaCampaign
 
 
 def html_for(source):
@@ -105,8 +107,21 @@ def event(db):
 
 
 @pytest.fixture
-def spec():
+def spec(db, post, assets):
+    post.platform, post.status, post.ad_only = "facebook", "approved", True
+    campaign = MediaCampaign(name=post.campaign, brief={})
+    db.add(campaign)
+    db.flush()
+    line = AdLine(campaign_id=campaign.id, account="111", platform="facebook", network="meta",
+                  report_id="444", budget_id="444", daily_cents=500)
+    db.add(line)
+    db.flush()
+    row = AdCreative(post_id=post.id, line_id=line.id, remote_id="234", status="created_paused",
+                     evidence={"review_mode": "live", "meta_creative_id": "333", "digest": content_digest(post, assets)})
+    db.add(row)
+    db.commit()
     return conventions.FlightInput(
+        studio_creative_id=row.id, studio_post_id=post.id,
         venue="Las Vegas Convention Center",
         latitude=36.1324,
         longitude=-115.1523,
@@ -161,7 +176,8 @@ def test_cancelled_or_online_structured_show_is_not_a_target():
 def test_studio_form_to_review(db, event, settings, spec):
     with TestClient(create_app(settings)) as client:
         csrf = client.get("/api/session").json()["csrf"]
-        assert "Convention ads" in client.get("/").text
+        assert "Ads Optimizer" in client.get("/").text
+        assert "Convention ads" in client.get("/admin/ads?tab=events").text
         assert (
             "NAHB Builders"
             not in client.get("/admin/conventions?sector=Interior+design").text.split("Organizer calendars")[
@@ -171,12 +187,19 @@ def test_studio_form_to_review(db, event, settings, spec):
         selected = client.get("/admin/conventions", params={"event": event["id"]})
         assert selected.status_code == 200 and 'value="36.1324"' in selected.text
         values = spec.model_dump(mode="json") | {
+            "studio_source": "creative:" + spec.studio_creative_id,
             "event_id": event["id"],
             "digest": sources.fingerprint(event),
             "revision": "0",
         }
         assert client.post("/forms/conventions/plan", data=values).status_code == 403
-        page = client.post("/forms/conventions/plan", data=values | {"csrf": csrf})
+        rejected = client.post("/forms/conventions/plan", data=values | {"csrf": csrf, "studio_source": "creative:unknown"})
+        assert "Choose a reviewed Studio ad" in rejected.text
+        page = client.post("/forms/conventions/plan", data=values | {"csrf": csrf, "creative_id": "999999"})
+        assert db.get(ConventionFlight, event["id"]).plan["creative_id"] == "333"
+        planned = client.post("/forms/conventions/plan", data=values | {"csrf": csrf, "revision": 1,
+                              "studio_source": "post:" + spec.studio_post_id})
+        assert "Awaiting paid creative" in planned.text
         assert "Reviewed flight" in page.text and "$125.55" in page.text
         assert "Schedule up to" not in page.text
         assert (
@@ -301,6 +324,7 @@ def test_admin_schedules_reviewed_creative_from_studio(db, event, spec, ads, mon
                 "digest": sources.fingerprint(event),
                 "revision": 0,
                 "end_clock": "17:00",
+                "studio_source": "creative:" + spec.studio_creative_id,
             },
         )
         assert "Schedule up to $125.55 in Meta" in review.text and "17:00" in review.text

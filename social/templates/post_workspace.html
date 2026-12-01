@@ -8,12 +8,18 @@
 </div>
 {% endif %}
 {% include 'post_progress.html' %}
+{% if post.ad_only %}
+<div class="banner"><strong>Ad creative</strong>{% if not editor %}<a href="/admin/ads?tab=creative">Open paid review</a>{% endif %}
+{% if post.style_tags and post.style_tags.get('source_post_id') and not editor %}<a href="/posts/{{ post.style_tags.source_post_id }}">View source post</a>{% endif %}</div>
+{% elif not editor %}
+<form method="post" action="/forms/posts/{{ post.id }}/create-ad"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Create ad from post</button></form>
+{% endif %}
 {% include 'post_availability.html' %}
 {% if post.simulation_only and post.status not in ['published','awaiting_manual'] %}<p class="muted">Not public · Simulated delivery only</p>{% endif %}
 <div class="section-head"><div><h2>{{ post.campaign }}</h2><p>Prompted by {{ post.prompted_by_label or "Unrecorded" }}</p><p class="muted">{{ post.platform|title }} · {{ 'Human review required' if post.human_review_required else 'Automated campaign' }}{% if post.scheduled_at %} · Scheduled {{ post.scheduled_at }} UTC{% endif %}</p></div><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></div>
 {% if post.status == 'awaiting_review' %}<div class="banner review-banner"><b>Ready for your review</b><span>This post will wait here until you approve its media and caption.</span></div>{% endif %}
 <div class="review-workspace">
-  <section class="review-media"><h2>{{ 'Published media' if post.status == 'published' else 'Media to be posted' }}</h2>
+  <section class="review-media"><h2>{{ 'Published media' if post.status == 'published' else 'Ad media' if post.ad_only else 'Media to be posted' }}</h2>
     {% for a in posting_assets %}{% set asset_url = media_base_url ~ '/' ~ (a.storage_key|urlencode) %}
     <figure>
       {% if a.media.mime.startswith('video/') %}<video src="{{ asset_url }}" controls preload="metadata" playsinline aria-label="Review {{ a.original_name }}"></video>
@@ -28,14 +34,14 @@
     {% else %}{% set plan = a.tags.get('reference_plan') %}{% set reference_label = 'Product reference' %}{% include 'reference_plan.html' %}{% endif %}
     {% else %}<p>Media is not available yet.</p>{% endfor %}
   </section>
-  <section class="review-caption"><h2>{{ 'Published caption' if post.status == 'published' else 'Caption to be posted' }}</h2><div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>
+  <section class="review-caption"><h2>{{ 'Published caption' if post.status == 'published' else 'Ad caption' if post.ad_only else 'Caption to be posted' }}</h2><div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>
     {% if post.live_url %}<p><a href="{{ post.live_url }}" target="_blank" rel="noopener noreferrer">View published post</a></p>{% endif %}
     {% if post.error %}<p class="error">{{ post.error }}</p>{% endif %}
-    {% if post.status == 'awaiting_review' %}<p class="muted">Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.</p>
-    <form method="post" action="/forms/posts/{{ post.id }}/approve{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="reviewed_digest" value="{{ reviewed_digest }}"><button class="primary">Approve &amp; schedule</button></form>{% endif %}
+    {% if post.status == 'awaiting_review' %}<p class="muted">{% if post.ad_only %}Approve the caption and media for paid review in Ads Optimizer.{% else %}Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.{% endif %}</p>
+    <form method="post" action="/forms/posts/{{ post.id }}/approve{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="reviewed_digest" value="{{ reviewed_digest }}"><button class="primary">{{ 'Approve ad creative' if post.ad_only else 'Approve & schedule' }}</button></form>{% endif %}
     <div class="actions">
     {% for action,label,statuses in [('generate','Generate caption',['draft']),('check','Run automated checks',['generated','held']),('schedule','Schedule post',['approved']),('stop','Stop scheduled post',['approved','scheduled']),('tiktok_status','Check TikTok completion',['awaiting_manual'])] %}
-    {% if post.status in statuses and not (action == 'check' and not post.caption) %}<form method="post" action="/forms/posts/{{ post.id }}/{{ action }}{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ 'danger' if action == 'stop' else '' }}">{{ label }}</button></form>{% endif %}{% endfor %}
+    {% if post.status in statuses and not (post.ad_only and action in ["schedule", "stop"]) and not (action == 'check' and not post.caption) %}<form method="post" action="/forms/posts/{{ post.id }}/{{ action }}{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ 'danger' if action == 'stop' else '' }}">{{ label }}</button></form>{% endif %}{% endfor %}
     </div>
     {% if post.status in ['draft','generated','held','awaiting_review','approved','scheduled'] and not (clip_fix and clip_fix.pending) %}<div class="actions">
       <form method="post" action="/forms/posts/{{ post.id }}/restart{{ post_query }}" data-confirm="Delete this draft and start again from its idea? The media will stay in the library."><input type="hidden" name="csrf" value="{{ csrf }}"><button>Delete &amp; try again</button></form>

@@ -6,7 +6,7 @@
     <tbody>{% for p in posts %}
       {% set detail = attention[p.id] %}
       <tr>
-        <td><a href="/posts/{{ p.id }}{{ source_query('queues') }}">{{ p.campaign }}</a><small>{{ p.platform|platform }}</small></td>
+        <td><a href="/posts/{{ p.id }}{{ source_query('queues') }}">{{ p.campaign }}</a><small>{{ p.platform|platform }}{{ ' · Ad creative' if p.ad_only }}</small></td>
         <td><span class="status {{ p.status }}">{{ p.status|replace('_', ' ') }}</span>{% include 'availability_badge.html' %}</td>
         <td>{{ detail.reason|truncate(360) }}{% if detail.repair %}
           <small><a href="/admin/media-queue#job-{{ detail.repair.id }}">Media repair &middot; {{ detail.repair.state }}</a> {{ detail.repair.error|truncate(240) }}</small>

@@ -14,7 +14,7 @@ from social.app import create_app
 from social.db import now
 from social.facts import save_facts
 from social.media_studio import CreativeBrief, replenish_campaigns
-from social.models import MediaCampaign, MediaJob
+from social.models import MediaCampaign, MediaJob, Post
 
 
 @pytest.fixture(name="campaign")
@@ -137,3 +137,36 @@ def test_edit_prefills_selections_and_saves_paused_campaign_in_browser(db, setti
     assert not campaign.enabled and campaign.sequence == 0 and campaign.next_run_at == due
     assert campaign.brief["reference_ids"] == [assets[0].id] and campaign.brief["owner"] == "Studio"
     assert db.scalar(select(MediaJob)) is None
+
+
+def test_recurring_ad_campaign_generates_without_an_organic_connection(db, settings, campaign, assets):
+    from social.media_queue import batch_wait_reason
+    from social.media_studio import _complete_job
+    from social.worker import advance_queue
+
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/admin/media-studio?destination=ad")
+        assert 'value="on" selected>Ad creative only' in page.text and 'value="recurring" selected' in page.text
+        csrf = client.get("/api/session").json()["csrf"]
+        data = {"csrf": csrf, "mode": "recurring", "campaign": "Design show ads",
+                "prompt": "Architectural details at the design show", "operation": "image",
+                "platforms": "instagram", "facts_id": campaign.brief["facts_id"], "rights": "public", "ad_only": "on"}
+        response = client.post("/forms/media-studio", data=data)
+        assert response.status_code == 200
+        saved = db.scalar(select(MediaCampaign).where(MediaCampaign.name == data["campaign"]))
+        assert saved.brief["ad_only"] and saved.brief["create_posts"]
+        client.post(f"/forms/media-campaigns/{saved.id}", data={"csrf": csrf, "enabled": "true"})
+        assert 'value="on" selected>Ad creative only' in client.get(f"/admin/media-campaigns/{saved.id}/edit").text
+    settings.ai_mode = "live"
+    settings.runway_api_key = SecretStr("fixture")
+    replenish_campaigns(db, settings)
+    job = db.scalar(select(MediaJob).where(MediaJob.campaign_id == saved.id))
+    assert job and job.brief["ad_only"]
+    settings.ai_mode = "fixture"
+    # Supply a finished rendition in place of a paid media-provider request.
+    _complete_job(db, job, assets[0])
+    advance_queue(db, settings)
+    db.refresh(job)
+    post = db.get(Post, job.post_id)
+    assert post.ad_only and post.human_review_required and not post.scheduled_at
+    assert post.status == "awaiting_review" and not batch_wait_reason(db, saved.id)

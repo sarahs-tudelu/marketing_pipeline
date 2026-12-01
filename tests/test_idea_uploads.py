@@ -106,6 +106,30 @@ def test_photo_is_saved_and_posted_as_it_is(db, settings, facts, offline):  # no
     assert storage(settings).read(upload.storage_key) == jpeg()
 
 
+def test_ad_destination_survives_idea_plan_and_content_approval(db, settings, facts, offline):  # noqa: F811
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/admin/create?destination=ad")
+        assert 'value="on" selected>Ad creative only' in page.text
+        planned = plan(client, facts, [("files", ("terrace.jpg", jpeg(), "image/jpeg"))], ad_only="on")
+        assert 'name="ad_only" value="on"' in planned.text
+        upload = db.scalar(select(Asset).where(Asset.original_name == "terrace.jpg"))
+        response = create(client, facts, [upload.id], ad_only="on")
+        assert response.status_code == 200
+        finish(db, settings)
+        post = db.get(Post, db.scalar(select(MediaJob.post_id)))
+        assert post.ad_only and post.style_tags["studio_ad"] and post.status == "awaiting_review"
+        csrf = client.get("/api/session").json()["csrf"]
+        ready = client.post(f"/forms/posts/{post.id}/approve", data={"csrf": csrf, "reviewed_digest": post.approved_digest})
+        assert ready.status_code == 200
+        db.refresh(post)
+        advance_queue(db, settings)
+        assert post.status == "approved" and post.scheduled_at is None
+        assert post.id in client.get("/admin/ads?tab=creative").text
+        assert post.id in client.get("/admin/posts?destination=ad").text
+        assert post.id not in client.get("/admin/posts?destination=social").text
+        assert post.id not in client.get("/admin/published-posts").text
+
+
 def test_video_with_own_soundtrack_and_logo(db, settings, facts, logo, offline):  # noqa: F811
     video = seed_media(duration=6)[1]
     with TestClient(create_app(settings)) as client:

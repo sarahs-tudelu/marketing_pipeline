@@ -1,0 +1,9 @@
+{% include 'operation_alerts.html' %}
+<section id="ads-activity" aria-labelledby="ads-activity-title"><h2 id="ads-activity-title">Activity log</h2>
+  <details class="inline-help"><summary>What gets recorded?</summary><p>Every change, approval, provider write and readback, most recent first.</p></details>
+  <div class="ads-table"><table><thead><tr><th>UTC</th><th>By</th><th>Action</th><th>Details</th></tr></thead><tbody>
+  {% for a in ads.audit %}<tr><td class="num">{{ a.when.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ a.actor }}</td><td>{{ ads.action_label(a.action) }}</td><td>{% set l = lines_by_id.get(a.subject) %}{% if l %}{{ l.platform|platform }} · {{ l.report_id }}{% else %}<span class="ads-id">{{ a.subject }}</span>{% endif %}
+    {% if a.details %}<small>{% for k, v in a.details.items() %}{{ k|replace('_cents','')|replace('_',' ') }}: {{ detail(k, v) }}{{ ' · ' if not loop.last }}{% endfor %}</small>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Actions appear here when recorded.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>

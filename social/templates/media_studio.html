@@ -1,4 +1,4 @@
-{% if not editing_campaign %}<p class="intro">For recurring campaigns, audio-only library media and full control of every option. For a single post, <a href="/admin/create">New post from an idea</a> is quicker: it reads length, music and a logo end card from your words and shows a plan first.</p>{% endif %}
+{% if not editing_campaign %}<details><summary>When to use an advanced brief</summary><p>For recurring campaigns, audio-only library media and full control of every option. For a single post, <a href="/admin/create">New post from an idea</a> is quicker: it reads length, music and a logo end card from your words and shows a plan first.</p></details>{% endif %}
 <section>
   <h2>{{ 'Edit campaign' if editing_campaign else 'Advanced brief' }}</h2>
   {% if editing_campaign %}<p>{{ editing_campaign.name }} · {{ 'Enabled' if editing_campaign.enabled else 'Paused' }} · Next eligible {{ editing_campaign.next_run_at }} UTC</p>
@@ -11,6 +11,7 @@
     {% endif %}
       <label>Campaign name<input name="campaign" required maxlength="200" value="{{ asset_form.get('campaign', '') }}" placeholder="A fresh perspective on flexible spaces"></label>
     {% if not editing_campaign %}</div>{% endif %}
+    {% with values=asset_form %}{% include 'post_destination.html' %}{% endwith %}
     <label>Your prompt<textarea name="prompt" rows="4" maxlength="1000" required placeholder="Describe the scene, mood, movement or edit you have in mind.">{{ asset_form.get('prompt', '') }}</textarea></label>
     <div class="two">
       <label>Make<select name="operation">
@@ -31,18 +32,18 @@
       <label>Approved facts<select name="facts_id" required>{% for f in facts %}<option value="{{ f.id }}" {{ 'selected' if asset_form.get('facts_id') == f.id else '' }}>{{ f.version }}{{ ' · demo only' if f.document.demo_only else '' }}</option>{% endfor %}</select></label>
     </div>
     <label class="checkbox"><input type="checkbox" name="website" {{ 'checked' if asset_form.get('website', 'on') == 'on' else '' }}>Use website text for creative direction</label>
-    <small>Your prompt controls settings, architecture and supported colors and finishes. Company references guide accurate products under the Builder rules, with a shared look across clips. Each generated video clip includes a new scene image followed by animation.</small>
-    <p class="muted">The worker writes each Runway prompt from your idea, product references, approved facts and the website context you select. Not public references can be used for Not public output. Approved facts supply the caption claims.</p>
+    <details><summary>How prompts and references guide generation</summary><small>Your prompt controls settings, architecture and supported colors and finishes. Company references guide accurate products under the Builder rules, with a shared look across clips. Each generated video clip includes a new scene image followed by animation.</small>
+    <p class="muted">The worker writes each Runway prompt from your idea, product references, approved facts and the website context you select. Not public references can be used for Not public output. Approved facts supply the caption claims.</p></details>
     <fieldset><legend>Reference media from your library / bucket</legend>
-      <p class="muted">Leave the selection empty to let a campaign find photos and videos that fit your prompt, or choose the files you want it to draw from. A single photo can guide a new AI video. A video reference can supply a still frame.</p>
+      <details><summary>Choosing media for a campaign</summary><p class="muted">Leave the selection empty to let a campaign find photos and videos that fit your prompt, or choose the files you want it to draw from. A single photo can guide a new AI video. A video reference can supply a still frame.</p>
       <p class="muted">Varied campaigns alternate real project posts with AI inspiration. To show both in one video, try “Open with our original pergola photo, then show the same design at dusk.” Allow at least 7 seconds including the logo ending.</p>
-      <small>AI images accept up to 3 references. AI video accepts 1 reference. Re-rendering uses 1 source video. Audio accepts up to 3 bites.</small>
+      <small>AI images accept up to 3 references. AI video accepts 1 reference. Re-rendering uses 1 source video. Audio accepts up to 3 bites.</small></details>
       {% with p=campaign_picker, picker_name='reference_ids', picker_checked=asset_form.get('reference_ids', []), picker_id='campaign-library', picker_title='Choose from the asset library' %}{% include "media_picker.html" %}{% endwith %}
       {% for id in missing_references %}<label class="checkbox"><input type="checkbox" name="reference_ids" value="{{ id }}" checked>Unavailable reference {{ id }} · untick to remove</label>{% endfor %}
     </fieldset>
     <details {{ 'open' if editing_campaign and (asset_form.get('audio_prompt') or asset_form.get('audio_reference_ids')) else '' }}><summary>Video soundtrack</summary>
       <label>Audio direction<textarea name="audio_prompt" rows="3" maxlength="1800" placeholder="Leave blank for calm ambient music. Or describe other music, or how to rework an uploaded audio bite.">{{ asset_form.get('audio_prompt', '') }}</textarea></label>
-      <p class="muted">Every video has sound and ends with a cut to the Tudelu logo (the newest logo in the asset library). Runway generates the soundtrack and the app fits it to the video. Left blank, it's calm ambient music in a style your recent videos haven't used. Short soundtracks are padded with silence.</p>
+      <details><summary>Video sound and logo ending</summary><p class="muted">Every video has sound and ends with a cut to the Tudelu logo (the newest logo in the asset library). Runway generates the soundtrack and the app fits it to the video. Left blank, it's calm ambient music in a style your recent videos haven't used. Short soundtracks are padded with silence.</p></details>
       {% for a in assets if a.media.mime.startswith('audio/') %}<label class="checkbox"><input type="checkbox" name="audio_reference_ids" value="{{ a.id }}" {{ 'checked' if a.id in asset_form.get('audio_reference_ids', []) else '' }}>{{ a.original_name }}</label>{% endfor %}
       {% for id in missing_audio %}<label class="checkbox"><input type="checkbox" name="audio_reference_ids" value="{{ id }}" checked>Unavailable audio {{ id }} · untick to remove</label>{% endfor %}
     </details>
@@ -50,19 +51,20 @@
       <label>Finished video duration (seconds)<input type="number" name="duration" min="{{ 3 if editing_campaign and editing_campaign.brief.get('duration', 5)|int < 5 else 5 }}" max="90" value="{{ asset_form.get('duration', '10') }}"></label>
       <label>Recurring interval (hours)<input type="number" name="interval_hours" min="0" step="any" required aria-describedby="campaign-interval-help" value="{{ asset_form.get('interval_hours', '24') }}"></label>
     </div>
-    <p id="campaign-interval-help" class="muted">Not public campaigns accept any positive interval (0.5 hours = 30 minutes). Once the previous media jobs finish, another batch can start at the next eligible time, even while simulated posts await review or delivery. Public campaigns use 24 to 720 whole hours and wait for the previous posts to finish.</p>
-    <p class="muted">Videos run 5 to 90 seconds including the 3-second logo ending. Each generated clip runs up to {{ 8 if settings.runway_video_model == 'veo3.1' else 10 }} seconds and incurs Runway generation costs. Re-rendered segments run up to 30 seconds. The app inserts original shots locally.</p>
+    <details><summary>Timing and generation costs</summary><p id="campaign-interval-help" class="muted">Not public campaigns accept any positive interval (0.5 hours = 30 minutes). Once the previous media jobs finish, another batch can start at the next eligible time, even while simulated posts await review or delivery. Public campaigns use 24 to 720 whole hours and wait for the previous posts to finish. An ad batch can start after the previous batch reaches paid review.</p>
+    <p class="muted">Videos run 5 to 90 seconds including the 3-second logo ending. Each generated clip runs up to {{ 8 if settings.runway_video_model == 'veo3.1' else 10 }} seconds and incurs Runway generation costs. Re-rendered segments run up to 30 seconds. The app inserts original shots locally.</p></details>
     {% with values=asset_form, owner_hint='Who owns the references and output' %}{% include "rights_fields.html" %}{% endwith %}
     {% if editing_campaign %}
     <div class="actions"><button class="primary" data-busy="save-campaign">Save changes</button><a class="button" href="/admin/media-studio#campaign-{{ editing_campaign.id }}">Cancel</a>
       {% if error_message %}<a href="/admin/media-campaigns/{{ editing_campaign.id }}/edit">Reload saved settings</a>{% endif %}</div>
     {% else %}<label class="checkbox"><input type="checkbox" name="create_posts" {{ 'checked' if asset_form.get('create_posts', 'on') == 'on' else '' }}>Create posts after generation (uncheck for library-only audio/media)</label>
-    <p class="muted">Create now runs media, captions, checks and scheduling even when routine automation is off. Next automatic post waits for Automatic posts to be on. Global and platform pauses still apply. Recurring campaigns are saved paused and wait for live, connected accounts.</p>
+    <details><summary>How queued workflows run</summary><p>Create now prepares the media and caption for review even when routine automation is off. Next automatic post waits for Automatic posts to be on. Global and platform pauses still apply. Recurring campaigns are saved paused. Social campaigns need connected publishing accounts. Ad campaigns send their drafts to paid review.</p></details>
     <button class="primary">Queue idea / save campaign</button>{% endif %}
   </form>
 </section>
 {% if not editing_campaign %}<section><h2>Recurring campaigns</h2>
   {% for c in media_campaigns %}<article class="card" id="campaign-{{ c.id }}"><h3>{{ c.name }}</h3>
+    {% if c.brief.ad_only %}<span class="tag">Ad creative only</span>{% endif %}
     <p>{{ c.brief.prompt }}</p><p>{{ c.brief.platforms|join(', ') }} · {{ {'mixed': 'real projects and AI inspiration', 'real': 'real projects', 'image': 'AI images', 'video': 'AI videos', 'video_edit': 'AI re-renders'}.get(c.brief.operation, c.brief.operation) }} · {{ c.brief.kind|replace('_',' ') }} · every {{ '%g'|format(c.brief.interval_hours) }} hours</p>
     <p>{{ 'Enabled' if c.enabled else 'Paused' }}{% if c.brief.rights == 'not_public' %} · Not public · Simulated delivery{% endif %} · {{ c.sequence }} batches · next eligible {{ c.next_run_at }} UTC</p>
     {% if campaign_errors[c.id] %}<p class="error">{{ campaign_errors[c.id] }}</p>{% endif %}

@@ -7,11 +7,15 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from sqlalchemy import select, update
 
+from .ads.creative import paid_checks
+from .ads.models import AdCreative, AdLine
 from .convention_sources import fingerprint
 from .conventions import listings, reviewable
 from .db import now
-from .models import Account, Control, ConventionFlight
+from .facts import content_digest
+from .models import Account, Control, ConventionFlight, Post
 from .monitoring import alert
+from .storage import load_assets
 
 
 def destination(settings):
@@ -74,6 +78,43 @@ def permitted(db, settings):
         )
     ):
         raise ValueError("Resume publishing and the Meta platforms before scheduling paid delivery.")
+
+
+def studio_creatives(settings):
+    query = (
+        select(AdCreative, Post, AdLine)
+        .join(Post, Post.id == AdCreative.post_id)
+        .join(AdLine, AdLine.id == AdCreative.line_id)
+        .where(AdLine.network == "meta", AdLine.pool == "core", AdCreative.status == "created_paused",
+               AdCreative.evidence["review_mode"].as_string() == "live", Post.status != "deleted")
+        .order_by(Post.created_at.desc(), AdCreative.id)
+    )
+    if settings.convention_meta_account_id:
+        query = query.where(AdLine.account == settings.convention_meta_account_id)
+    return query
+
+
+def reviewed_creative(db, settings, client, key):
+    result = db.execute(studio_creatives(settings).where(AdCreative.id == key)).first()
+    if not result:
+        raise ValueError("Choose a reviewed Studio ad for this Meta account.")
+    row, post, line = result
+    assets = load_assets(db, post.asset_ids)
+    if (not assets or any(a is None or a.demo_only for a in assets)
+            or content_digest(post, assets) != row.evidence.get("digest")
+            or paid_checks(db, post, line, assets)):
+        raise ValueError("The Studio content or its paid-use rights changed. Review the ad again.")
+    creative_id = row.evidence.get("meta_creative_id")
+    if not creative_id:
+        # Older Studio placements stored the ad ID. Resolve its creative once from the same account.
+        if not configured(settings):
+            raise ValueError("Connect the Meta account to look up this Studio ad.")
+        remote = request(client, settings, "GET", row.remote_id, params={"fields": "account_id,creative"})
+        if str(remote.get("account_id")) != line.account:
+            raise ValueError("The Studio ad belongs to another Meta account.")
+        creative_id = remote_id(remote.get("creative") or {})
+        row.evidence = row.evidence | {"meta_creative_id": creative_id}
+    return str(creative_id), post.id
 
 
 def preflight(client, settings, plan):
@@ -198,6 +239,11 @@ def schedule(db, settings, client, key, revision, actor):
         raise ValueError("Reload the current flight before scheduling.")
     digest = fingerprint(flight.event)
     reviewable(db, key, digest)
+    if not flight.plan.get("studio_creative_id"):
+        raise ValueError("Select a staged Studio ad and save the flight before scheduling.")
+    creative_id, _ = reviewed_creative(db, settings, client, flight.plan["studio_creative_id"])
+    if creative_id != flight.plan["creative_id"]:
+        raise ValueError("The selected Studio creative changed. Save the flight again.")
     payload = adset(settings, flight)
     preflight(client, settings, flight.plan)
     # Only one request may cross the remote-write boundary for this reviewed revision.

@@ -1,0 +1,30 @@
+<section id="ads-creative" aria-labelledby="ads-creative-title">
+  <div class="section-head"><h2 id="ads-creative-title">Studio ad drafts</h2><div class="ads-buttons"><a class="button" href="/admin/create?destination=ad">New ad from an idea</a><a class="button" href="/admin/media-studio?destination=ad">New ad campaign</a></div></div>
+  <details class="inline-help"><summary>How paid review works</summary><p>Social Studio supplies the media, caption and approved facts. Assign a checked ad draft to a core advertising line, then review it for paid use. Published social posts with measured engagement can also qualify for promotion.</p></details>
+  {% if ads.studio_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Platform</th><th>Content status</th><th>Paid review</th></tr></thead><tbody>
+  {% for post, lines in ads.studio_ads %}<tr>
+    <td><a href="/posts/{{ post.id }}?source=ad-creative">{{ post.campaign }}</a>{% if post.style_tags.source_post_id %}<small><a href="/posts/{{ post.style_tags.source_post_id }}">Source post</a></small>{% endif %}</td>
+    <td>{{ post.platform|platform }}</td><td><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></td>
+    <td>{% if post.status not in ['approved', 'awaiting_review'] %}<a href="/posts/{{ post.id }}?source=ad-creative">Open in Studio</a>
+    {% elif post.simulation_only %}Internal use only
+    {% elif lines %}<form method="post" action="/forms/ads/promote">{{ token() }}<input type="hidden" name="post_id" value="{{ post.id }}">
+      <label>Core advertising line<select name="line_id" required>{% for line in lines %}<option value="{{ line.id }}">{{ ads.campaign_names.get(line.campaign_id, '') }} · {{ line.report_id }}</option>{% endfor %}</select></label>
+      <button class="compact-button">Propose for paid review</button></form>
+    {% else %}<a href="/admin/ads?tab=reporting#ads-lines">Set up a matching core line</a>{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">Choose “Ad creative only” on a Studio idea or campaign, or open a social post and choose “Create ad from post.”</p>{% endif %}
+  <h3>Promotion candidates</h3>
+  <details><summary>Which posts qualify?</summary><p>Live posts published 3 to 7 days ago that are still up and cite active approved facts. Their media rights must be current, and the caption needs a link or a call to action. Ranked by engagement rate: interactions divided by views.</p></details>
+  {% if ads.candidates %}<div class="ads-table"><table><thead><tr><th>Post</th><th>Platform</th><th>Engagement rate</th></tr></thead><tbody>
+  {% for c in ads.candidates %}<tr><td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ c.campaign }}</a><small>{{ c.post_id }}</small></td><td>{{ c.platform|platform }}</td><td class="num">{{ "%.1f"|format(c.rate*100) }}%</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="muted">No measured live posts qualify this week.</p>{% endif %}
+  <details><summary>Prepare a promotion or event creative</summary>
+    <datalist id="ads-candidate-posts">{% for c in ads.candidates %}<option value="{{ c.post_id }}">{{ c.platform|platform }} · {{ c.campaign }}</option>{% endfor %}</datalist>
+    {% for action,label,help in [('promote','Propose promotion','Promote a candidate above, or an ad-only draft for a test or event line.'),('event_draft','Generate event-only draft','Writes an ad-only copy of the source post for an event line. It goes through the normal checks.')] %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<div class="ads-grid">{{ line_picker() }}<label>Studio source post ID<input name="post_id" list="ads-candidate-posts" required></label></div><p class="muted">{{ help }}</p><button>{{ label }}</button></form>{% endfor %}</details>
+  {% if ads.creatives %}<h3>Creatives</h3><div class="ads-table"><table><thead><tr><th>Creative</th><th>Line</th><th>Status</th><th>Next step</th></tr></thead><tbody>
+  {% for c in ads.creatives %}<tr><td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ 'Ad-only draft' if c.evidence.origin == 'dark' else 'Organic post' }}</a><small>{{ c.id }}</small></td><td>{{ line_name(lines_by_id.get(c.line_id)) }}</td>
+    <td><span class="status {{ 'approved' if c.status in ['reviewed','created_paused'] else 'held' if c.status == 'held' else '' }}">{{ c.status|replace('_',' ') }}</span>{% if c.evidence.failed %}<small class="error">Failed: {{ c.evidence.failed|join(', ') }}</small>{% endif %}</td>
+    <td><div class="ads-buttons">{% if c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id,'compact-button') }}{% endif %}
+      {% if c.status=='reviewed' %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>{{ button('deliver','Create paused promotion',c.id,'compact-button primary') }}{% endif %}</div></td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+</section>

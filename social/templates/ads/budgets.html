@@ -1,0 +1,71 @@
+<section id="ads-allocation" aria-labelledby="ads-allocation-title">
+  <div class="section-head"><div><h2 id="ads-allocation-title">Weekly budget allocation</h2>
+    <details class="inline-help"><summary>How budgets are allocated</summary><p>One row for each <b>core</b> advertising line. The planner compares lines on mature cost per qualified lead and gives more of the daily pool to the lines most likely to be the cheapest source of leads. See <a href="/admin/ads?tab=overview#ads-metrics">how the numbers are calculated</a>.</p></details></div>
+    {{ button('plan','Calculate allocation') }}</div>
+  {% if ads.report %}
+  <div class="ads-facts">
+    <span>Week of <b>{{ ads.report.week }}</b></span>
+    <span>Core pool <b>{{ money(ads.report.data.daily_pool_cents) }}</b> a day</span>
+    <span>Proposed <b>{{ money(this_week|sum(attribute='after')) }}</b> a day</span>
+    <span>Unassigned <b>{{ money(ads.report.data.spare_daily_cents) }}</b> a day</span>
+    {% if ads.results %}<span>Results window <b>{{ ads.results.start }} to {{ ads.results.end }}</b></span>{% endif %}
+    {% if ads.report.data.target_cpa_cents %}<span>Target <b>{{ money(ads.report.data.target_cpa_cents) }}</b> per qualified lead</span>{% endif %}
+  </div>
+  {% if ads.report.data.issue %}<div class="banner" role="status"><b>Proposals on hold</b><span>{{ ads.report.data.issue }}</span></div>{% endif %}
+  {% set flagged = [] %}{% for key, flags in ads.report.data.flags.items() %}{% for flag in flags %}{% set _ = flagged.append((key, flag)) %}{% endfor %}{% endfor %}
+  {% if flagged %}<div class="banner" role="status"><b>Line alerts</b><ul class="ads-list">{% for key, flag in flagged %}<li>{{ lines_by_id[key].platform|platform if key in lines_by_id else key }} · {{ lines_by_id[key].report_id if key in lines_by_id else '' }}: {{ flag }}</li>{% endfor %}</ul></div>{% endif %}
+  {% endif %}
+  <div class="ads-table">
+  <table><thead><tr><th>Advertising line</th><th>Measured · 28 mature days</th><th>Model estimate</th><th>Daily budget</th><th>Decision</th></tr></thead><tbody>
+  {% for d in this_week %}{% set line = lines_by_id.get(d.line_id) %}{% set r = d.reason %}{% set a = ads.actions.get(d.id, {}) %}{% set s = decision_states.get(d.status, (d.status, '')) %}
+  <tr>
+    <td>{{ line_name(line) }}</td>
+    <td class="ads-stack"><span>{{ money(r.spend) }} spend</span><span>{{ r.leads }} qualified lead{{ 's' if r.leads != 1 }}</span><span>{{ money(r.spend / r.leads) if r.leads else 'No leads yet' }}{{ ' per lead' if r.leads }}</span>
+      <small>{{ "{:,}".format(r.clicks or 0) }} clicks · {{ pct(r.clicks / r.impressions, 2) if r.impressions else '—' }} CTR · {{ (r.conversions or 0)|round(1) }} platform conversions</small></td>
+    <td class="ads-stack"><span>{{ pct(r.win_share) }} chance of being cheapest</span>
+      <span>{{ money(r.posterior_cpa_median_cents) }} median per lead</span>
+      {% if r.cpa_80pct_interval_cents and r.cpa_80pct_interval_cents[0] is not none %}<small>80% range {{ money(r.cpa_80pct_interval_cents[0]) }} to {{ money(r.cpa_80pct_interval_cents[1]) }}</small>{% endif %}
+      {% if r.p_beats_target is not none %}<small>{{ pct(r.p_beats_target) }} chance of beating the target</small>{% endif %}
+      {% if r.last_increase_comparison and r.last_increase_comparison.marginal_cpa_cents %}<small>Last increase: {{ money(r.last_increase_comparison.marginal_cpa_cents) }} per extra lead</small>{% endif %}</td>
+    <td class="ads-stack"><span class="num">{{ money(d.before) }} → <b>{{ money(d.after) }}</b></span>
+      {% if a.change_pct %}<span class="ads-change {{ 'up' if a.change_pct > 0 else 'down' }}">{{ '+' if a.change_pct > 0 }}{{ a.change_pct|round(1) }}%{% if d.after == 0 %} · pause{% endif %}</span>{% endif %}
+      {% if a.requires_approval and d.status == 'pending' and d.after != d.before %}<small>Needs your approval</small>{% endif %}
+      {% if d.status == 'hold' and r.spend < 25000 %}<small>Under $250 of mature spend, so the budget stays</small>{% endif %}</td>
+    <td><span class="status {{ s[1] }}">{{ s[0] }}</span>
+      {% if review and review.review_mode == 'agent' and d.status == 'pending' %}<small>{{ 'Selected by the Claude review' if ads.report.data.reviewed_decisions.get(d.id) == [d.before, d.after] else 'Not selected by the Claude review' }}</small>{% endif %}
+      {% if d.reviewer %}<small>Approved by {{ d.reviewer }}</small>{% endif %}
+      {% if r.get('human_daily_cents') is not none %}<small>Your budget: {{ money(r.human_daily_cents) }}</small>{% endif %}
+      <div class="ads-buttons">
+      {% if p.mode == 'recommend' and d.status in ['pending','hold'] %}<form class="ads-inline" action="/forms/ads/compare" method="post">{{ token() }}<input type="hidden" name="id" value="{{ d.id }}"><label>Your daily budget, $<input type="number" min="0" step="0.01" name="usd_daily_cents" value="{{ dollars(r.get('human_daily_cents', d.before)) }}" required></label><button class="compact-button">Record</button></form>{% endif %}
+      {% if d.status == 'pending' and p.mode != 'recommend' %}{{ button('approve','Approve and apply',d.id,'compact-button primary') }}{{ button('reject','Decline',d.id,'compact-button') }}{% endif %}
+      {% if d.status in ['hold','pending'] and d.after != 0 %}{{ button('pause','Propose pause',d.id,'compact-button') }}{% elif d.status in ['sending','uncertain'] %}{{ button('reconcile','Read provider budget',d.id,'compact-button') }}{% endif %}
+      </div></td>
+  </tr>
+  {% else %}<tr><td colspan="5" class="muted">Proposals appear once the budget is set, core lines are registered and spend and qualified-lead reporting is complete through yesterday.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if p.mode == 'recommend' and this_week %}<details><summary>Comparing your budget with a recommendation</summary><p>Record the daily budget you would choose for each line. Your figures are saved next to the optimizer's so you can compare them before allowing changes.</p></details>{% endif %}
+  {% if earlier %}<details><summary>Earlier weeks <small>{{ earlier|length }} decisions</small></summary><div class="ads-table">
+    <table><thead><tr><th>Week</th><th>Advertising line</th><th>Daily budget</th><th>Outcome</th></tr></thead><tbody>
+    {% for d in earlier %}{% set s = decision_states.get(d.status, (d.status, '')) %}<tr><td>{{ d.week }}</td><td>{{ line_name(lines_by_id.get(d.line_id)) }}</td><td class="num">{{ money(d.before) }} → {{ money(d.after) }}</td><td><span class="status {{ s[1] }}">{{ s[0] }}</span>{% if d.reviewer %}<small>{{ d.reviewer }}</small>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div></details>{% endif %}
+</section>
+
+<section id="ads-controls" aria-labelledby="ads-controls-title">
+  <div class="section-head"><div><h2 id="ads-controls-title">Budget controls</h2>
+    <details class="inline-help"><summary>How budget controls work</summary><p>Limits every proposal and write must respect. <b>Stop ad changes</b> freezes new optimizer writes immediately. Campaigns already running keep their platform settings.</p></details></div>
+    <form method="post" action="/forms/ads/stop">{{ token() }}<input type="hidden" name="stopped" value="{{ 'false' if p.killed else 'true' }}"><button class="{{ 'primary' if p.killed else 'danger' }}">{{ 'Resume ad changes' if p.killed else 'Stop ad changes' }}</button></form></div>
+  <details><summary>Current limits and rollout rules</summary><dl class="ads-terms">
+    <div><dt>Rollout</dt><dd><b>{{ modes[p.mode] }}</b>. Recommend only sends nothing. Decreases allowed lets the worker apply selected decreases. Managed also allows increases. Pauses always need a person.</dd></div>
+    <div><dt>Approval threshold</dt><dd>Increases that add more than <b>{{ money(p.approval_cents) }}</b> over 7 days need your approval.</dd></div>
+    <div><dt>Change limits</dt><dd>±20% per line per week, at least <b>{{ money(p.daily_floor) }}</b> a day, and no network above <b>{{ p.platform_percent }}%</b> of the core pool.</dd></div>
+    <div><dt>Maturity lag</dt><dd>Leads need <b>{{ p.lag_days }} days</b> to qualify, so the latest {{ p.lag_days }} days are left out of the comparison.</dd></div>
+  </dl></details>
+  <details><summary>Edit budget and rollout</summary><form method="post" action="/forms/ads/policy">{{ token() }}
+    <div class="ads-grid">
+    {% for k,n,h in [('monthly_cents','Monthly core and testing budget, $','Hard ceiling per calendar month.'),('event_cents','Monthly event budget, $','Separate pool for convention flights.'),('daily_floor','Minimum daily line budget, $','No active line is proposed below this.'),('approval_cents','Approval threshold, $ over 7 days','Larger increases need a person.')] %}<label>{{ n }}<input type="number" min="0" step="0.01" name="usd_{{ k }}" value="{{ dollars(p[k]) }}" required><small>{{ h }}</small></label>{% endfor %}
+    <label>Testing reserve, %<input type="number" min="10" max="15" name="reserve_percent" value="{{ p.reserve_percent }}" required><small>10 to 15% of the monthly budget.</small></label>
+    <label>Maximum network share, %<input type="number" min="1" max="100" name="platform_percent" value="{{ p.platform_percent }}" required><small>Facebook and Instagram count as one network.</small></label>
+    <label>CRM maturity lag, days<input type="number" min="1" max="28" name="lag_days" value="{{ p.lag_days }}" required><small>Days a lead needs to reach a qualified stage.</small></label>
+    <label>Rollout<select name="mode">{% for m in ['recommend','decreases','managed'] %}<option value="{{ m }}" {{ 'selected' if p.mode==m }}>{{ modes[m] }}</option>{% endfor %}</select><small>Needs 14 days of recommendations before advancing.</small></label>
+    </div><button>Save controls</button></form></details>
+</section>

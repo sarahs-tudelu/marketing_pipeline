@@ -302,6 +302,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
             select(Post).where(
                 Post.id != post.id,
                 Post.id.not_in(excluded),
+                Post.ad_only == post.ad_only,
                 Post.platform == post.platform,
                 func.coalesce(Post.published_at, Post.scheduled_at, Post.created_at)
                 >= at - timedelta(days=settings.duplicate_days),
@@ -322,6 +323,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
             select(Post.id).where(
                 Post.id != post.id,
                 Post.platform != post.platform,
+                Post.ad_only == post.ad_only,
                 Post.caption == post.caption,
                 Post.status != "deleted",
             )

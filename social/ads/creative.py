@@ -7,9 +7,11 @@ from sqlalchemy import select
 
 from ..analytics import engagement_rate, published_with_metrics
 from ..db import now
+from ..delivery_privacy import requires_simulation
 from ..facts import Facts, active, content_digest
 from ..gate import evaluate
-from ..models import Account, Control, FactSheet, Post, PostAvailability
+from ..lifecycle import lock_post, transition
+from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post, PostAvailability
 from ..monitoring import alert
 from ..storage import load_assets
 from .data import audit, locked_policy
@@ -75,42 +77,96 @@ def candidates(db, at=None):
     return sorted(rows, key=lambda r: (r["platform"], -r["rate"]))
 
 
-def propose(db, line, p, actor):
-    from ..models import MediaCampaign, MediaJob
+def from_studio_post(db, source, actor):
+    from ..pipeline import draft
 
-    if p.platform != line.platform:
-        raise ValueError("Select a post for the line's platform.")
-    jobs = set(
-        db.scalars(
-            select(MediaJob.campaign_id).where(MediaJob.post_id == p.id, MediaJob.campaign_id.is_not(None))
+    lock_post(db, source)
+    db.refresh(source)
+    if source.ad_only or source.status == "deleted":
+        raise ValueError("Choose a current social post to create an ad draft.")
+    assets = load_assets(db, source.asset_ids)
+    if not assets or any(asset is None for asset in assets):
+        raise ValueError("The source post needs its original Studio media.")
+    source_version = content_digest(source, assets)
+    existing = db.scalar(
+        select(Post).where(
+            Post.ad_only.is_(True), Post.status != "deleted",
+            Post.style_tags["studio_ad"].as_boolean().is_(True),
+            Post.style_tags["source_post_id"].as_string() == source.id,
+            Post.style_tags["source_version"].as_string() == source_version,
         )
     )
+    if existing:
+        return existing
+    post = draft(db, source.platform, source.campaign, list(source.asset_ids), source.facts_id,
+                 source.product, source.kind, commit=False, ad_only=True)
+    post.style_tags = post.style_tags | {"source_post_id": source.id, "source_version": source_version}
+    post.simulation_only = requires_simulation(db, source)
+    post.prompted_by, post.prompted_by_label = source.prompted_by, source.prompted_by_label
+    if source.caption:
+        post.parts, post.fact_ids = list(source.parts), list(source.fact_ids)
+        post.caption, post.ai_disclosure = source.caption, source.ai_disclosure
+        transition(db, post, "generated", "Copied Studio content for paid review", actor)
+    audit(db, actor, "studio_ad_draft", post.id, {"source_post_id": source.id})
+    db.commit()
+    return post
+
+
+def campaign_membership(db, posts):
+    """A converted ad can inherit the campaign that generated its social source."""
+    post_sources = {}
+    for post in posts:
+        tags = post.style_tags or {}
+        source = tags.get("source_post_id") if tags.get("studio_ad") else None
+        post_sources[post.id] = source or post.id
+    owners = {}
+    for post_id, campaign_id in db.execute(
+        select(MediaJob.post_id, MediaJob.campaign_id).where(
+            MediaJob.post_id.in_(post_sources.keys() | set(post_sources.values())), MediaJob.campaign_id.is_not(None)
+        )
+    ):
+        owners.setdefault(post_id, set()).add(campaign_id)
+    return {key: owners.get(key, set()) | owners.get(source, set()) for key, source in post_sources.items()}
+
+
+def propose(db, line, p, actor):
+    locked_policy(db)
+    if p.platform != line.platform:
+        raise ValueError("Select a post for the line's platform.")
+    jobs = campaign_membership(db, [p])[p.id]
+    studio_ad = p.ad_only and (p.style_tags or {}).get("studio_ad")
     if (jobs and line.campaign_id not in jobs) or (
-        not jobs and p.campaign != db.get(MediaCampaign, line.campaign_id).name
+        not jobs and not studio_ad and p.campaign != db.get(MediaCampaign, line.campaign_id).name
     ):
         raise ValueError("The post belongs to a different Studio campaign.")
     if (
-        not jobs
+        not jobs and not studio_ad
         and len(db.scalars(select(MediaCampaign.id).where(MediaCampaign.name == p.campaign)).all()) != 1
     ):
         raise ValueError("This historical campaign name matches multiple Studio campaigns.")
     if p.ad_only:
-        if line.pool not in {"test", "event"} or p.status not in {"approved", "awaiting_review"}:
+        if requires_simulation(db, p):
+            raise ValueError("This Studio post is marked for internal use.")
+        if studio_ad and line.pool != "core":
+            raise ValueError("Choose a core advertising line for this Studio ad.")
+        if (not studio_ad and line.pool not in {"test", "event"}) or p.status not in {"approved", "awaiting_review"}:
             raise ValueError("Complete the ad-only creative checks first.")
     elif p.id not in {c["post_id"] for c in candidates(db)}:
         raise ValueError("Select an eligible measured post.")
+    evidence = {
+        "digest": content_digest(p, load_assets(db, p.asset_ids)),
+        "origin": "dark" if p.ad_only else "organic",
+        "attribution": "paid UTM or blended",
+    }
     existing = db.scalar(select(AdCreative).where(AdCreative.post_id == p.id, AdCreative.line_id == line.id))
     if existing:
+        if existing.evidence.get("digest") != evidence["digest"]:
+            if existing.status not in {"pending", "held", "reviewed"}:
+                raise ValueError("This creative has a delivery record. Prepare a new Studio ad for changed content.")
+            existing.evidence, existing.status = evidence, "pending"
+            audit(db, actor, "creative_proposed", existing.id)
         return existing
-    row = AdCreative(
-        post_id=p.id,
-        line_id=line.id,
-        evidence={
-            "digest": content_digest(p, load_assets(db, p.asset_ids)),
-            "origin": "dark" if p.ad_only else "organic",
-            "attribution": "paid UTM or blended",
-        },
-    )
+    row = AdCreative(post_id=p.id, line_id=line.id, evidence=evidence)
     db.add(row)
     db.flush()
     audit(db, actor, "creative_proposed", row.id)
@@ -139,6 +195,17 @@ def review(db, settings, row, actor):
 
 def paid_checks(db, p, line, assets):
     failed = []
+    source = p
+    seen = set()
+    while source and source.id not in seen:
+        if requires_simulation(db, source):
+            failed.append("simulation_only")
+            break
+        seen.add(source.id)
+        source_id = (source.style_tags or {}).get("source_post_id")
+        source = db.get(Post, source_id) if source_id else None
+    if p.status == "deleted":
+        failed.append("deleted_post")
     for asset in assets:
         if (
             asset.removed_at
@@ -294,7 +361,8 @@ def event_draft(db, settings, line, source, actor):
         commit=False,
     )
     p.ad_only = True
-    p.style_tags = {"origin": "event", "event_id": event.id}
+    p.simulation_only = requires_simulation(db, source)
+    p.style_tags = {"origin": "event", "event_id": event.id, "source_post_id": source.id}
     db.commit()
     generate(
         db,

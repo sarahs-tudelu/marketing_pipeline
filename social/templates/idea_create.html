@@ -3,8 +3,9 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="idea-main">
     <h2>What should this post show?</h2>
-    <p class="muted">Write it the way you would brief a designer. Mention a length, music or the logo at the end and the plan will include them. An idea about your own work, such as "installation process of partition walls" or "our finished projects", searches your library for real photos and videos instead of generating AI media. You review the plan before anything is made.</p>
+    <details><summary>Writing an idea</summary><p class="muted">Write it the way you would brief a designer. Mention a length, music or the logo at the end and the plan will include them. An idea about your own work, such as "installation process of partition walls" or "our finished projects", searches your library for real photos and videos instead of generating AI media. You review the plan before anything is made.</p></details>
     <label>Your idea<textarea name="prompt" rows="6" maxlength="1000" required placeholder="A 30-second reel of our pergolas, canopies and sunshades in a backyard, along a walkway and at a storefront. Soft ambient music, with the Tudelu logo at the end.">{{ idea_form.get('prompt', '') }}</textarea></label>
+    {% with values=idea_form %}{% include 'post_destination.html' %}{% endwith %}
     <fieldset id="idea-media"><legend>Your photos, videos or audio (optional)</legend>
       {% if idea_uploads %}<div class="reference-list">{% for a in idea_uploads %}<label class="checkbox"><input type="checkbox" name="upload_ids" value="{{ a.id }}" checked>{{ a.original_name }}<span class="tag">{{ a.media.mime.split('/')[0] }}</span> · saved in the asset library</label>{% endfor %}</div>{% endif %}
       <label>Add files<input type="file" name="files" multiple accept="image/*,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac"></label>
@@ -15,7 +16,7 @@
         <label class="choice"><input type="radio" name="upload_use" value="real" {{ 'checked' if idea_form.get('upload_use') == 'real' else '' }}>Edit them into a real project post</label>
         <label class="choice"><input type="radio" name="upload_use" value="reference" {{ 'checked' if idea_form.get('upload_use') == 'reference' else '' }}>Use it as a starting point for new AI media</label>
       </fieldset>
-      <small class="muted">These apply to the files you add and the files you choose. <b>As it is:</b> one photo or video, plus an audio file for its sound if you like. Compatible platforms share the resized file and AI writes each caption; the Format choice doesn't apply. <b>Real project:</b> several photos and videos edited with standard tools only (crops, colour, a collage, or trimmed clips joined in order with your audio), with no AI label. <b>Starting point:</b> Runway makes new media from it: an image to start a video, a video to edit, or audio to rework.</small>
+      <details><summary>How the media options work</summary><small class="muted">These apply to the files you add and the files you choose. <b>As it is:</b> one photo or video, plus an audio file for its sound if you like. Compatible platforms share the resized file and AI writes each caption; the Format choice doesn't apply. <b>Real project:</b> several photos and videos edited with standard tools only (crops, colour, a collage, or trimmed clips joined in order with your audio), with no AI label. <b>Starting point:</b> Runway makes new media from it: an image to start a video, a video to edit, or audio to rework.</small></details>
     </fieldset>
     </div>
     <div class="idea-side">

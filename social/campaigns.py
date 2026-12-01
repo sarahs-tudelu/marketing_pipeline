@@ -16,6 +16,7 @@ from .models import FactSheet, MediaCampaign, MediaJob
 # creates image or video posts on the automatic schedule.
 FIELDS = {
     "campaign",
+    "ad_only",
     "prompt",
     "operation",
     "platforms",

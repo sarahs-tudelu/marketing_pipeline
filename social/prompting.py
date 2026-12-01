@@ -445,6 +445,8 @@ def _checked_system(name, context):
 def write_prompt(db, settings, job):
     """Return brief fields for the composed Runway prompt(s) and their provenance."""
     context, provenance = gather_sources(db, settings, job)
+    if job.brief.get("ad_only"):
+        context["content_destination"] = "Paid social advertisement"
     if settings.ads_enabled:
         from .ads.experiments import playbook
 

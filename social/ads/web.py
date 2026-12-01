@@ -37,6 +37,10 @@ from .models import (
 )
 from .providers import AdsAPI
 
+TABS = {
+    "overview": "Overview", "budgets": "Budgets", "reporting": "Reporting",
+    "creative": "Ad creative", "events": "Events", "experiments": "Experiments", "activity": "Activity",
+}
 
 def required(db, model, key):
     row = db.get(model, key)
@@ -103,42 +107,59 @@ def mature_results(report, lag_days):
     }
 
 
-def dashboard(db, settings):
+def dashboard(db, settings, tab="overview"):
     from .allocation import monday
     from .review import allocation_plan, convention_calendar
 
     today = now().date()
     state = policy(db)
     report = db.scalar(select(AdReport).order_by(AdReport.week.desc()).limit(1))
-    plan = allocation_plan(db, today)
+    plan = allocation_plan(db, today) if tab in {"overview", "budgets"} else {}
     campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all()
+    lines = db.scalars(select(AdLine).order_by(AdLine.platform, AdLine.location)).all()
+    studio_ads = []
+    if tab == "creative":
+        drafts = db.scalars(
+            select(Post).where(Post.ad_only.is_(True), Post.status != "deleted",
+                               Post.style_tags["studio_ad"].as_boolean().is_(True))
+            .order_by(Post.created_at.desc())
+        ).all()
+        memberships = creative.campaign_membership(db, drafts)
+        for post in drafts:
+            campaign_ids = memberships[post.id]
+            matching = [line for line in lines if line.platform == post.platform and line.pool == "core"
+                        and (not campaign_ids or line.campaign_id in campaign_ids)]
+            studio_ads.append((post, matching))
     return {
+        "tabs": TABS,
+        "tab": tab,
+        "studio_ads": studio_ads,
         "today": today,
         "yesterday": today - timedelta(days=1),
         "rollout_from": state.started + timedelta(days=14) if state.started else None,
         "week": monday(today),
         "plan": plan,
-        "actions": {a["decision_id"]: a for a in plan["actions"]},
+        "actions": {a["decision_id"]: a for a in plan.get("actions", [])},
         "results": mature_results(report, state.lag_days),
         "campaign_names": {c.id: c.name for c in campaigns},
-        "conventions": convention_calendar(db, today),
+        "conventions": convention_calendar(db, today) if tab == "events" else {},
         "linkedin_ready": ready(settings, "linkedin_ads"),
         "linkedin_auth": db.get(AdAuthorization, "linkedin_ads"),
         "linkedin_static": bool(settings.ads_linkedin_token.get_secret_value()),
         "policy": state,
         "campaigns": campaigns,
-        "lines": db.scalars(select(AdLine).order_by(AdLine.platform, AdLine.location)).all(),
+        "lines": lines,
         "decisions": db.scalars(select(AdDecision).order_by(AdDecision.week.desc()).limit(100)).all(),
         "report": report,
         "events": db.scalars(
             select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
-        ).all(),
-        "candidates": creative.candidates(db),
-        "flights": events.event_flights(db, today),
-        "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all(),
-        "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all(),
-        "creatives": db.scalars(select(AdCreative).limit(100)).all(),
-        "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all(),
+        ).all() if tab == "events" else [],
+        "candidates": creative.candidates(db) if tab == "creative" else [],
+        "flights": events.event_flights(db, today) if tab == "events" else [],
+        "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"overview", "experiments"} else [],
+        "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all() if tab == "experiments" else [],
+        "creatives": db.scalars(select(AdCreative).limit(100)).all() if tab == "creative" else [],
+        "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all() if tab == "activity" else [],
         "action_label": action_label,
         "style_tags": sorted(experiments.STYLE_FIELDS),
     }
@@ -219,7 +240,8 @@ def install(app, settings, db_session, csrf):
             else:
                 error = "Check the submitted fields."
             request.session["notice"] = "Could not complete the Ads action. " + error[:400]
-        return RedirectResponse("/admin/ads", status_code=303)
+        tab = values.get("tab")
+        return RedirectResponse("/admin/ads?tab=" + tab if tab in TABS else "/admin/ads", status_code=303)
 
 
 def usd_cents(value):

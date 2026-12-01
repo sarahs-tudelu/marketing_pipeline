@@ -170,7 +170,8 @@ def main():
             with TestClient(app) as client:
                 r = client.get("/admin/ads")
                 r.raise_for_status()
-                assert "Sample construction expo" in r.text and "$4,000.00" in r.text
+                assert "$4,000.00" in r.text
+                assert "Sample construction expo" in client.get("/admin/ads?tab=events").text
                 print(
                     "Sample Ads workspace rendered with campaigns, qualified leads, allocation and event flights."
                 )

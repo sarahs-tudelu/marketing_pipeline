@@ -95,6 +95,7 @@ class DraftInput(BaseModel):
     facts_id: str
     product: str = "company"
     kind: str = "promotional"
+    ad_only: bool = False
 
 
 def money(value):
@@ -367,6 +368,7 @@ def create_app(settings=None):
             "create",
             "media-queue",
             "published-posts",
+            "posts",
             "media-studio",
             "usage",
         }:
@@ -488,6 +490,7 @@ def create_app(settings=None):
                 "id": p.id,
                 "platform": p.platform,
                 "status": p.status,
+                "ad_only": p.ad_only,
                 "caption": p.caption,
                 "prompted_by": p.prompted_by,
                 "prompted_by_label": p.prompted_by_label,
@@ -567,8 +570,13 @@ def create_app(settings=None):
                 # Checkbox display order can differ from the campaign's saved reference order.
                 previous = stored.get(key, [])
                 values[key] = [i for i in previous if i in selected] + [i for i in selected if i not in previous]
-            values.update(website=form.get("website") == "on", create_posts=campaign is not None or form.get("create_posts") == "on",
-                          workflow={"once": "immediate", "next": "next", "recurring": "automatic"}[mode])
+            ad_only = form.get("ad_only") == "on"
+            values.update(
+                ad_only=ad_only,
+                website=form.get("website") == "on",
+                create_posts=campaign is not None or form.get("create_posts") == "on" or ad_only,
+                workflow={"once": "immediate", "next": "next", "recurring": "automatic"}[mode],
+            )
             brief = CreativeBrief.model_validate(stored | values, context={"stored": values["rights"] == stored.get("rights")})
             if mode == "recurring":
                 validate_campaign(db, settings, brief)
@@ -597,6 +605,7 @@ def create_app(settings=None):
         values = {key: str(form.get(key, "")) for key in ("prompt", "format", "kind", "facts_id", "product", "rights", "owner")}
         values["product"] = "" if values["product"].strip() == "company" else values["product"].strip()
         values["website"] = "on" if form.get("website") == "on" else ""
+        values["ad_only"] = "on" if form.get("ad_only") == "on" else ""
         values["platforms"] = form.getlist("platforms")
         # Files chosen from the asset library; they're used like files added with the idea.
         values["reference_ids"] = list(dict.fromkeys(str(i) for i in form.getlist("reference_ids")))[:MAX_IDEA_PICKS]
@@ -937,7 +946,7 @@ def create_app(settings=None):
         # The search's matches stay first in the library list.
         found["matches"] = plan.real_matches
         if change:
-            found["notes"].insert(0, f"Planned again with your changes: {change}")
+            request.session["notice"] = f"Planned again with your changes: {change}"
         result = real_idea_plan(found, plan.title, plan.kind)
         return page(request, db, "plan", idea_form=values, plan=result)
 
@@ -992,6 +1001,7 @@ def create_app(settings=None):
                     end_card_asset_id=logo_id if video else "",
                     real_format=plan.real_format,
                     prepared_edit=prepared,
+                    ad_only=bool(values["ad_only"]),
                 )
                 await run_in_threadpool(queue_prompt, db, brief, request.state.prompt_account)
                 db.commit()
@@ -1015,6 +1025,7 @@ def create_app(settings=None):
                     workflow={"once": "immediate", "next": "next"}[mode],
                     end_card_asset_id=logo_id,
                     as_uploaded=True,
+                    ad_only=bool(values["ad_only"]),
                     ambient_music=video and plan.ambient_music and not sounds,
                 )
                 await run_in_threadpool(queue_prompt, db, brief, request.state.prompt_account)
@@ -1023,6 +1034,7 @@ def create_app(settings=None):
             brief = CreativeBrief(
                 campaign=plan.title,
                 prompt=values["prompt"],
+                ad_only=bool(values["ad_only"]),
                 operation=plan.operation,
                 platforms=values["platforms"],
                 facts_id=values["facts_id"],
@@ -1128,6 +1140,10 @@ def create_app(settings=None):
             raise ValueError("This post has no caption yet. Write a new caption first.")
         if action == "generate":
             generate(db, settings, post)
+        elif action == "create-ad":
+            from .ads.creative import from_studio_post
+
+            post = from_studio_post(db, post, actor)
         elif action == "rewrite":
             rewrite_caption(db, settings, post, actor, revision_request)
         elif action == "retry":
@@ -1146,7 +1162,7 @@ def create_app(settings=None):
             from .human_review import approve
 
             approve(db, settings, post, actor, reviewed_digest)
-            if post.status == "approved":
+            if post.status == "approved" and not post.ad_only:
                 schedule(db, settings, post)
         elif action == "stop":
             from .human_review import stop
@@ -1274,6 +1290,7 @@ def create_app(settings=None):
             values["facts_id"],
             values["product"],
             values["kind"],
+            ad_only=values.get("ad_only", False),
         )
 
     @app.post("/forms/posts", dependencies=mutation)
@@ -1281,6 +1298,7 @@ def create_app(settings=None):
         form = await request.form()
         values = {k: str(form.get(k, "")) for k in ("campaign", "platform", "kind", "product", "facts_id")}
         values["asset_ids"] = form.getlist("asset_ids")
+        values["ad_only"] = form.get("ad_only") == "on"
         try:
             post = await run_in_threadpool(compose_post, db, values)
         except ValueError as exc:
@@ -1465,7 +1483,7 @@ def create_app(settings=None):
             return page(request, db, "post", post, error_message=str(exc), status_code=400, post_values=typed)
         if action == "restart" and post.status == "deleted":
             return RedirectResponse(f"/admin/create?from_post={post.id}", status_code=303)
-        if action == "approve" and source == "media-queue" and post.status in DELIVERY_STATES:
+        if action == "approve" and not post.ad_only and source == "media-queue" and post.status in DELIVERY_STATES:
             following = next_review(db, post, campaign_id)
             request.session["notice"] = f"Approved {post.campaign} for {post.platform}. Track delivery in Published posts."
             target = f"/posts/{following}{query}" if following else published_location(post, campaign_id)
@@ -1824,7 +1842,7 @@ def create_app(settings=None):
                 raise
             request.session["notice"] = str(exc)
         return RedirectResponse(
-            "/admin/ads" if platform == "linkedin_ads" else "/admin/connections", status_code=303,
+            "/admin/ads?tab=reporting" if platform == "linkedin_ads" else "/admin/connections", status_code=303,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 

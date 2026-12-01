@@ -18,6 +18,8 @@ from .models import AdExperiment, AdLine
 
 def flight(db, p, line):
     tags = p.style_tags or {}
+    if line.pool == "core" and p.ad_only and tags.get("studio_ad"):
+        return {"pool": "core", "line_id": line.id, "daily_budget_cents": line.daily_cents}
     if line.pool == "event" and tags.get("event_id") == line.event_id:
         f = next((f for f in event_flights(db, now().date()) if f["id"] == line.event_id), None)
         if not f or line.network not in f["targeting"] or not f["budget_cents"]:
@@ -167,6 +169,7 @@ def create_paused(db, settings, row, api, p, line, payload):
         creative = api.request(
             "POST", path + "/adcreatives", form={"name": row.id, "url_tags": tags, **payload}
         )
+        row.evidence = row.evidence | {"meta_creative_id": str(creative["id"])}
         r = api.request(
             "POST",
             path + "/ads",

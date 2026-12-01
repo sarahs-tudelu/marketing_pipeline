@@ -36,7 +36,11 @@ def advance_queue(db, settings):
     )))
     requested.update(retries)
     requested.update(db.scalars(select(PostRepost.repost_post_id).join(Post, Post.id == PostRepost.repost_post_id).where(Post.status.in_(active))))
-    query = select(Post).where(Post.status.in_(active), Post.ad_only.is_(False))
+    # Studio ad drafts get captions and checks here. The optimizer owns their delivery.
+    studio_draft = Post.style_tags["studio_ad"].as_boolean().is_(True) & Post.status.in_(["draft", "generated"])
+    has_media_job = select(MediaJob.id).where(MediaJob.post_id == Post.id).exists()
+    requested.update(db.scalars(select(Post.id).where(studio_draft, ~has_media_job)))
+    query = select(Post).where(Post.status.in_(active), Post.ad_only.is_(False) | studio_draft)
     if not can_automate(db, settings):
         query = query.where(Post.id.in_(requested))
     posts = db.scalars(query.order_by(case((Post.id.in_(requested), 0), else_=1), Post.created_at).limit(10)).all()
@@ -51,7 +55,7 @@ def advance_queue(db, settings):
                 generate(db, settings, post)
             if post.status == "generated" and can_automate(db, settings, requested=explicit):
                 run_gate(db, settings, post, **({"live": not post.dry_run} if post.id in retries else {}))
-            if post.status == "approved" and can_automate(db, settings, requested=explicit):
+            if post.status == "approved" and not post.ad_only and can_automate(db, settings, requested=explicit):
                 schedule(db, settings, post)
         except PostConflict:
             db.rollback()  # The admin or another transaction is already handling this post.

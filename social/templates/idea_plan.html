@@ -1,5 +1,6 @@
 <form method="post" action="/forms/ideas/create" id="idea-plan">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="ad_only" value="{{ idea_form.get('ad_only', '') }}">
   {% for key in ['prompt', 'format', 'kind', 'facts_id', 'product', 'rights', 'owner', 'website', 'upload_use'] %}<input type="hidden" name="{{ key }}" value="{{ idea_form.get(key, '') }}">{% endfor %}
   {% for value in idea_form.get('platforms', []) %}<input type="hidden" name="platforms" value="{{ value }}">{% endfor %}
   {% for value in idea_form.get('reference_ids', []) %}<input type="hidden" name="reference_ids" value="{{ value }}">{% endfor %}
@@ -11,9 +12,10 @@
   <section>
     <div class="section-head"><h2>Here's the plan</h2><small>{{ 'Planned by ' ~ plan.planner if plan.planner and plan.planner != 'rules' else 'Planned from the words in your idea' }}</small></div>
     <p class="plan-summary">{{ plan_summary }}</p>
+    {% if idea_form.get('ad_only') %}<p class="tag">Ad creative · paid review</p>{% endif %}
     <blockquote class="idea-quote">{{ idea_form.get('prompt', '') }}</blockquote>
     {% if plan.conflicts %}<div class="banner plan-conflicts" role="status"><b>Tudelu doesn't make part of this idea</b><ul>{% for item in plan.conflicts %}<li>{{ item }}</li>{% endfor %}</ul><p>The plan shows the closest thing Tudelu does make. Change a clip's configuration below, or go back and change the idea.</p></div>{% endif %}
-    {% if plan.notes %}<h3>How your idea was read</h3><ul class="plan-notes">{% for note in plan.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+    {% if plan.notes %}<details><summary>How your idea was read</summary><ul class="plan-notes">{% for note in plan.notes %}<li>{{ note }}</li>{% endfor %}</ul></details>{% endif %}
   </section>
   {% if plan.as_uploaded %}
   <input type="hidden" name="as_uploaded" value="on"><input type="hidden" name="operation" value="{{ plan.operation }}">
@@ -134,6 +136,6 @@
       <button name="mode" value="next">Use for next automatic post</button>
       <button name="mode" value="back" formnovalidate>Change the idea</button>
     </div>
-    <small>Create now {{ 'prepares your media' if own_media else 'generates the media' }}, writes the caption and runs checks, even when automatic posts are off. You review the finished post before approving its schedule. Next automatic post waits until automation is on, then also requires your review. Global and platform pauses still apply.</small>
+    <small>Create now {{ 'prepares your media' if own_media else 'generates the media' }}, writes the caption and runs checks, even when automatic posts are off. {{ 'The finished ad goes to Studio for content checks and Ads Optimizer for paid review.' if idea_form.get('ad_only') else 'You review the finished post before approving its schedule.' }} Next automatic post waits until automation is on, then also requires your review. Global and platform pauses still apply.</small>
   </section>
 </form>

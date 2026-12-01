@@ -21,7 +21,7 @@
 {% if flight %}
 <section>
   <h2>Reviewed flight</h2>
-  <p><b>{{ flight.state|replace('_', ' ')|title }}</b> · {{ money(flight.plan.budget_cents) }} USD total · creative {{ flight.plan.creative_id }}</p>
+  <p><b>{{ flight.state|replace('_', ' ')|title }}</b> · {{ money(flight.plan.budget_cents) }} USD total {% if flight.plan.studio_post_id %}· <a href="/posts/{{ flight.plan.studio_post_id }}">Studio post</a>{% endif %} · {{ "Meta creative " ~ flight.plan.creative_id if flight.plan.creative_id else "Awaiting paid creative" }}</p>
   <p>{{ flight.plan.venue }} · {{ flight.plan.radius }} miles around
      <a href="https://www.google.com/maps/search/?api=1&amp;query={{ flight.plan.latitude }},{{ flight.plan.longitude }}" target="_blank" rel="noopener noreferrer">{{ flight.plan.latitude }}, {{ flight.plan.longitude }} ↗</a></p>
   <p>From {{ date_label(flight.plan.start[:10]) }} at {{ flight.plan.start[11:16] }} until {{ date_label(flight.plan.end[:10]) }} at {{ flight.plan.end[11:16] }} in {{ flight.plan.zone }}.
@@ -32,11 +32,12 @@
   {% if flight.plan.history %}<details><summary>Previous paused placements</summary>
     {% for h in flight.plan.history %}<p>Ad set {{ h.adset_id }} · {{ h.plan.venue }} · {{ money(h.plan.budget_cents) }} budget · paused {{ h.paused_at[:10] }}</p>{% endfor %}</details>{% endif %}
   {% if flight.state == 'draft' %}
+    {% if not flight.plan.studio_creative_id %}<p>Select a staged Studio ad and save the flight before scheduling.</p>{% endif %}
     {% if ads_ready %}
     <p>Facebook and Instagram · account {{ settings.convention_meta_account_id }} · campaign {{ settings.convention_meta_campaign_id }} · Page {{ settings.meta_page_id }}</p>
     <form method="post" action="/forms/conventions/schedule">{{ flight_key() }}
       <input type="hidden" name="destination" value="{{ destination }}">
-      <button class="primary" {% if changed or not fresh or control.killed %}disabled{% endif %}>Schedule up to {{ money(flight.plan.budget_cents) }} in Meta</button>
+      <button class="primary" {% if changed or not fresh or control.killed or not flight.plan.studio_creative_id %}disabled{% endif %}>Schedule up to {{ money(flight.plan.budget_cents) }} in Meta</button>
     </form>
     {% else %}<p>To schedule, configure a USD Meta ad account, awareness campaign, Page and ads access token in an authenticated Studio.</p>{% endif %}
   {% elif flight.state in ['scheduled', 'needs_review'] and flight.adset_id %}
@@ -71,11 +72,13 @@
       <label>Local end time on final show day<input type="time" name="end_clock" required value="{{ plan_form.end_clock }}"></label>
     </div>
     <p class="muted">Delivery runs continuously between these times. A midnight end includes the entire final show day.</p>
-    {% if ads_ready and not request.query_params.get('creatives') %}<p><a href="?event={{ selected.id|urlencode }}&amp;creatives=1#creative">Browse account creatives</a></p>{% endif %}
-    <label id="creative">Meta ad creative ID<input name="creative_id" list="account-creatives" inputmode="numeric" maxlength="40" pattern="[1-9][0-9]*" required value="{{ plan_form.creative_id }}"></label>
-    <datalist id="account-creatives">{% for c in creative_choices %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</datalist>
-    {% if creative_error %}<p>{{ creative_error }}</p>{% elif request.query_params.get('creatives') %}<p>{{ creative_choices|length }} active choices in the first 100 account creatives.</p>{% endif %}
-    <p class="muted">Use an existing creative cleared for paid use through the final show day. Saving opens the flight for review.</p>
+    <label id="creative">Studio content<select name="studio_source" required>
+      <option value="">Choose a post or staged ad</option>
+      <optgroup label="Ready for scheduling">{% for row, post, line in creative_choices %}<option value="creative:{{ row.id }}" {{ 'selected' if plan_form.studio_creative_id == row.id }}>{{ post.campaign }} · {{ post.platform|platform }} · {{ row.remote_id }}</option>{% endfor %}</optgroup>
+      <optgroup label="Plan with a Studio post">{% for post in studio_posts %}<option value="post:{{ post.id }}" {{ 'selected' if not plan_form.studio_creative_id and plan_form.studio_post_id == post.id }}>{{ post.campaign }} · {{ post.platform|platform }} · {{ post.status|replace('_', ' ') }}</option>{% endfor %}</optgroup>
+    </select></label>
+    <details><summary>When can I schedule this ad?</summary><p>You can plan the venue, dates and budget with a Facebook or Instagram post from Studio. To schedule delivery, choose its paid creative after it has been reviewed and staged on a core Meta line in this account. <a href="/admin/ads?tab=creative">Review and stage ad creative</a>.</p></details>
+    {% if not studio_posts %}<p><a href="/admin/create?destination=ad">Create your first Studio ad</a></p>{% endif %}
     <button class="primary">Save flight for review</button>
   </form>
 </section>

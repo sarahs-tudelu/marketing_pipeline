@@ -1,8 +1,8 @@
 # Tudelu Ads optimizer
 
-Open **Ads optimizer** in the Studio sidebar. The application code lives in `social/ads` so the web app and worker can use Studio's database sessions, campaign records, asset bytes, facts versions, review checks, credentials, usage reporting and alerts.
+Open **Ads Optimizer** in the workspace switcher. **Overview** shows spend, qualified leads and weekly data health. Open **How the optimizer works** or **How the numbers are calculated** for the workflow and metric definitions.
 
-The page opens with **How the optimizer works**: the six steps (collect results, check data health, plan the week, review, apply and verify, learn and expand) and where each one stands now. Each section explains its purpose. **How the numbers are calculated** defines every metric the page shows. Budget amounts are entered in dollars and stored as USD cents.
+Use **Budgets** for allocation and rollout controls, **Reporting** for ad lines and CRM coverage, **Events** for convention flights, **Experiments** for style tests and **Activity** for the audit log. **Ad creative** links each proposal to its Social Studio post. Create ad-only ideas or campaigns in Studio, or open an existing post and select **Create ad from post**. After content checks, assign the draft to a matching core line and review it for paid use. Budget amounts are entered in dollars and stored as USD cents.
 
 ## How the code is organized
 

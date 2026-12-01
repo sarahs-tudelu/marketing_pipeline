@@ -1,0 +1,7 @@
+<label>Content destination
+  <select name="ad_only">
+    <option value="" {{ 'selected' if not values.get('ad_only') }}>Social post</option>
+    <option value="on" {{ 'selected' if values.get('ad_only') }}>Ad creative only</option>
+  </select>
+</label>
+<details class="inline-help"><summary>Where will this content go?</summary><p>Social posts follow the publishing workflow. Ad creative stays in Studio and appears in Ads Optimizer for paid review. You can also create an ad draft from an existing social post.</p></details>

@@ -516,10 +516,11 @@ def test_linked_assets_and_real_tiktok_ids(db, post):
 def test_admin_ads_csrf_and_sample_ui(db, settings, portfolio):
     with TestClient(create_app(settings)) as c:
         res = c.get("/admin/ads")
-        assert res.status_code == 200 and "Sample construction expo" in res.text and "$4,000.00" in res.text
+        assert res.status_code == 200 and "$4,000.00" in res.text
+        assert "Sample construction expo" in c.get("/admin/ads?tab=events").text
         assert c.post("/forms/ads/stop", data={"stopped": "true"}).status_code == 403
         csrf = re.search(r'name="csrf" value="([^"]+)"', res.text)[1]
-        assert "Resume ad changes" in c.post("/forms/ads/stop", data={"csrf": csrf, "stopped": "true"}).text
+        assert "Resume ad changes" in c.post("/forms/ads/stop", data={"csrf": csrf, "stopped": "true", "tab": "budgets"}).text
 
 
 def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfolio):
@@ -533,7 +534,10 @@ def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfoli
     source = db.scalar(select(AdExperiment)).source_id
     with TestClient(create_app(settings)) as c:
         page = c.get("/admin/ads").text
-        for text in ("How the optimizer works", "Weekly budget allocation", "chance of being cheapest",
+        assert "Weekly budget allocation" not in page
+        budgets = c.get("/admin/ads?tab=budgets").text
+        assert "Weekly budget allocation" in budgets and "chance of being cheapest" in budgets
+        for text in ("How the optimizer works",
                      "How the numbers are calculated", "Tracking freeze", "Experiment result"):
             assert text in page
         assert "</strong> ? " not in page  # The old separators were mis-encoded.
@@ -725,6 +729,71 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
 def test_empty_ads_page_explains_what_is_missing(db, settings):
     with TestClient(create_app(settings)) as c:
         page = c.get("/admin/ads")
+        budgets = c.get("/admin/ads?tab=budgets")
     assert page.status_code == 200
     assert "No advertising lines registered yet" in page.text and "No review this week yet" in page.text
-    assert "Proposals appear once the budget is set" in page.text
+    assert "Proposals appear once the budget is set" in budgets.text
+
+
+def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, post, portfolio):
+    from social.ads.trafficking import flight
+
+    post.status, post.remote_id = "published", "live-original"
+    post.published_at = now()
+    db.commit()
+    with TestClient(create_app(settings)) as client:
+        csrf = client.get("/api/session").json()["csrf"]
+        url = f"/forms/posts/{post.id}/create-ad"
+        assert client.post(url, data={}).status_code == 403
+        response = client.post(url, data={"csrf": csrf}, follow_redirects=False)
+        assert response.status_code == 303
+        location = response.headers["location"]
+        assert client.post(url, data={"csrf": csrf}, follow_redirects=False).headers["location"] == location
+        copied = db.get(Post, location.split("/")[-1])
+        db.refresh(post)
+        assert copied.ad_only and copied.style_tags["source_post_id"] == post.id
+        assert copied.caption == post.caption and copied.asset_ids == post.asset_ids and copied.parts == post.parts
+        assert copied.status == "generated" and not copied.remote_id and post.remote_id == "live-original"
+        assert post.status == "published" and not post.ad_only and not copied.approved_digest
+        copied.status = "awaiting_review"
+        db.commit()
+        line = db.scalar(select(AdLine).where(AdLine.platform == copied.platform, AdLine.pool == "core"))
+        res = client.post("/forms/ads/promote", data={"csrf": csrf, "post_id": copied.id, "line_id": line.id, "tab": "creative"})
+        assert res.status_code == 200 and "Review for paid use" in res.text
+        assert flight(db, copied, line)["pool"] == "core"
+        proposal = creative.propose(db, line, copied, "admin")
+        original_digest = proposal.evidence["digest"]
+        proposal.status = "reviewed"
+        copied.caption += " A revised caption."
+        db.flush()
+        refreshed = creative.propose(db, line, copied, "admin")
+        assert refreshed.id == proposal.id and refreshed.status == "pending"
+        assert refreshed.evidence["digest"] != original_digest
+        post.caption += " Updated source."
+        db.commit()
+        next_version = client.post(url, data={"csrf": csrf}, follow_redirects=False)
+        assert next_version.headers["location"] != location
+        next_copy = db.get(Post, next_version.headers["location"].split("/")[-1])
+        assert next_copy.caption == post.caption and next_copy.style_tags["source_post_id"] == post.id
+
+def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
+    from social.monitoring import alert
+
+    alert(db, "ad_flight_limit", "Event budget reached", "test-paid")
+    alert(db, "scheduling", "Check the post queue", "test-post")
+    db.commit()
+    with TestClient(create_app(settings)) as client:
+        studio = client.get("/").text
+        assert '/admin/ads' in studio and '/admin/usage' not in studio and '/admin/analytics' not in studio
+        assert "Event budget reached" not in studio and "Check the post queue" in studio
+        activity = client.get("/admin/ads?tab=activity").text
+        assert "Event budget reached" in activity and "Check the post queue" not in activity
+        sections = {"overview": "ads-review", "budgets": "ads-controls", "reporting": "ads-lines",
+                    "creative": "ads-creative", "events": "ads-conventions", "experiments": "ads-experiments",
+                    "activity": "ads-activity"}
+        for tab, section in sections.items():
+            page = client.get("/admin/ads", params={"tab": tab})
+            assert page.status_code == 200 and f'id="{section}"' in page.text
+            assert all(f'id="{other}"' not in page.text for other in sections.values() if other != section)
+            assert '/forms/control' not in page.text and '<summary>' in page.text
+        assert 'id="ads-review"' in client.get("/admin/ads?tab=unknown").text

@@ -72,6 +72,14 @@ MAX_IDEA_UPLOADS = 6
 MAX_IDEA_PICKS = 12
 
 
+def recent_alerts(db, *, paid):
+    advertising = Alert.kind.startswith("ad_", autoescape=True) | Alert.kind.startswith("ads_", autoescape=True) | (
+        Alert.kind == "convention_flight"
+    )
+    query = select(Alert).where(advertising if paid else ~advertising).order_by(Alert.created_at.desc()).limit(15)
+    return db.scalars(query).all()
+
+
 def recent_posts(db, *, actor=None, limit=200):
     query = select(Post).where(Post.status != "deleted")
     if actor is not None:
@@ -174,6 +182,7 @@ def _idea_from_post(db, source_id, actor):
         use = "reference"  # The post's media guide new AI media, as they did for this post.
     return {
         "upload_use": use,
+        "ad_only": "on" if post.ad_only else "",
         "prompt": brief.get("prompt", post.campaign),
         "platforms": [post.platform],
         "product": post.product,
@@ -290,9 +299,13 @@ def page_context(
 
     allowed = (lambda a: crm_access.editor_asset(a, actor)) if editor else None
     if view == "ads":
+        from .ads.web import TABS
         from .ads.web import dashboard as ads_dashboard
 
-        context["ads"] = ads_dashboard(db, settings)
+        tab = request.query_params.get("tab", "reporting" if request.query_params.get("crm_stages") else "overview")
+        context["ads"] = ads_dashboard(db, settings, tab if tab in TABS else "overview")
+        if tab == "activity":
+            context["alerts"] = recent_alerts(db, paid=True)
         if request.query_params.get("crm_stages") == "1":
             import httpx
 
@@ -341,12 +354,14 @@ def page_context(
         context.update(
             posts=posts,
             availability_by_post=availability,
-            alerts=db.scalars(select(Alert).order_by(Alert.created_at.desc()).limit(15)).all(),
+            alerts=recent_alerts(db, paid=False),
         )
     elif view in {"create", "plan"}:
         form = idea_form or {}
         if view == "create" and not form and (source_id := request.query_params.get("from_post")):
             form = _idea_from_post(db, source_id, actor)
+        if not form and view == "create" and request.query_params.get("destination") == "ad":
+            form = {"ad_only": "on", "rights": "public"}
         context.update(_idea_context(db, settings, context["assets"], form, plan, allowed))
         if editor and view == "create":
             context["posts"] = recent_posts(db, actor=actor)
@@ -356,6 +371,24 @@ def page_context(
                 .order_by(MediaJob.created_at.desc())
                 .limit(100)
             ).all()
+    elif view == "posts":
+        destination = request.query_params.get("destination", "")
+        query = select(Post.id, Post.campaign, Post.platform, Post.ad_only, Post.status, Post.created_at).where(
+            Post.status != "deleted"
+        )
+        if destination in {"social", "ad"}:
+            query = query.where(Post.ad_only.is_(destination == "ad"))
+        else:
+            destination = ""
+        try:
+            page_number = max(1, min(1_000_000, int(request.query_params.get("page", "1"))))
+        except ValueError:
+            page_number = 1
+        page_size = 50
+        rows = db.execute(query.order_by(Post.created_at.desc(), Post.id)
+                          .offset((page_number - 1) * page_size).limit(page_size + 1)).all()
+        context.update(posts=rows[:page_size], next_page=len(rows) > page_size,
+                       page_number=page_number, post_destination=destination)
     elif view in {"media-queue", "published-posts"}:
         campaign_id = request.query_params.get("campaign_id")
         if campaign_id:
@@ -373,6 +406,8 @@ def page_context(
     elif view == "compose":
         context["compose_picker"] = picker([a for a in context["assets"] if can_compose_with(a)])
     elif view == "media-studio":
+        if asset_form is None and not editing_campaign and request.query_params.get("destination") == "ad":
+            context["asset_form"] = {"ad_only": "on", "mode": "recurring"}
         context["editing_campaign"] = editing_campaign
         if not editing_campaign:
             campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.created_at.desc())).all()

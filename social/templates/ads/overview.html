@@ -1,0 +1,116 @@
+{% set synced = ads.lines|map(attribute='through')|reject('none')|list %}
+{% set pending = this_week|selectattr('status','equalto','pending')|list %}
+
+
+<section id="ads-review" aria-labelledby="ads-review-title">
+  <div class="section-head"><div><h2 id="ads-review-title">Weekly review and data health</h2>
+    <details class="inline-help"><summary>How the weekly review works</summary><p>Checks that the numbers can be trusted, then summarizes the week. With <code>ADS_AGENT_ENABLED</code> and live AI, a Claude agent follows the allocation instructions and selects the proposals the worker may apply. It also flags lines to watch and conventions worth a flight. Without it, the planner writes a short summary and selects nothing.</p></details></div>
+    {{ button('report','Run weekly analysis') }}</div>
+  {% set h = health_states.get(plan.data_health.status, (plan.data_health.status, '')) %}
+  <div class="ads-facts">
+    <span>Data health <span class="status {{ h[1] }}">{{ h[0] }}</span></span>
+    <span>CRM coverage through <b>{{ plan.data_health.crm_through or 'not imported' }}</b></span>
+    {% set pace = plan.observed_pacing %}
+    <span>Month-to-date spend <b>{{ money(pace.month_to_date_core_test_spend_cents) }}</b>{% if pace.fraction_of_planned_spend is not none %} · <b>{{ pct(pace.fraction_of_planned_spend) }}</b> of plan{% if pace.outside_15_percent %} <span class="status held">outside ±15%</span>{% endif %}{% endif %}</span>
+    {% if review %}<span>Reviewed by <b>{{ 'Claude agent' if review.review_mode == 'agent' else 'planner (no AI review)' }}</b></span>{% endif %}
+  </div>
+  {% if plan.data_health.issues or pace.lines_above_twice_current_daily_budget %}<ul class="ads-list">
+    {% for issue in plan.data_health.issues %}<li><b>{{ networks.get(issue.platform, issue.platform|platform) }}</b>: {{ issue.issue }}</li>{% endfor %}
+    {% for line_id in pace.lines_above_twice_current_daily_budget %}{% set l = lines_by_id.get(line_id) %}<li><b>{{ l.platform|platform if l else line_id }}{% if l %} · {{ l.report_id }}{% endif %}</b>: spent more than twice its daily budget yesterday.</li>{% endfor %}
+  </ul>{% endif %}
+  {% if ads.report and ads.report.narrative %}<details><summary>Weekly analysis</summary><p class="idea-quote">{{ ads.report.narrative }}</p></details>{% endif %}
+  {% if review and review.allocation_summary %}
+  <h3>By network</h3>
+  <div class="ads-table"><table><thead><tr><th>Network</th><th>Share of spend</th><th>Share of qualified leads</th><th>Budget share now</th><th>{{ 'Share after selected changes' if review.review_mode == 'agent' else 'Proposed budget share' }}</th><th>CRM leads per platform conversion</th></tr></thead><tbody>
+  {% for n in review.allocation_summary %}<tr><td>{{ networks.get(n.network, n.network|platform) }}</td><td class="num">{{ pct(n.spend_share, 1) }}</td><td class="num">{{ pct(n.qualified_lead_share, 1) }}</td><td class="num">{{ pct(n.budget_share_before, 1) }}</td><td class="num">{{ pct(n.get('reviewed_budget_share') if review.review_mode == 'agent' else n.proposed_budget_share, 1) }}</td><td class="num">{{ "%.2f"|format(n.crm_to_reported_ratio) if n.crm_to_reported_ratio is not none else '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <details><summary>Reading network shares</summary><p>Shares cover the 28 mature days. A network whose share of leads is larger than its share of spend brings in leads more cheaply than average. A sudden change in CRM leads per platform conversion often means tracking broke rather than performance changed.</p></details>
+  {% endif %}
+  {% if review %}
+  {% if review.watchlist %}<h3>Watchlist</h3><ul class="ads-list">{% for item in review.watchlist %}{% set l = lines_by_id.get(item.entity_id) %}<li><b>{{ (l.platform|platform ~ ' · ' ~ l.report_id) if l else item.entity_id }}</b>: {{ item.reason }}</li>{% endfor %}</ul>{% endif %}
+  {% if review.convention_priorities %}<h3>Conventions worth a flight</h3><ul class="ads-list">{% for item in review.convention_priorities %}<li><a href="/admin/conventions?event={{ item.event_id|urlencode }}">Review {{ item.event_id }}</a>: {{ item.rationale }}</li>{% endfor %}</ul>{% endif %}
+  {% if review.creative_briefs %}<h3>Creative briefs</h3><ul class="ads-list">{% for item in review.creative_briefs %}<li><b>{{ item.ad_set_id }}</b>: {{ item.brief }}<small>Based on {{ item.based_on }}</small></li>{% endfor %}</ul>{% endif %}
+  {% if review.assumptions %}<details><summary>Review assumptions</summary><ul class="ads-list">{% for item in review.assumptions %}<li>{{ item }}</li>{% endfor %}</ul></details>{% endif %}
+  <details><summary>Full review record (JSON)</summary><pre>{{ review|tojson(indent=2) }}</pre></details>
+  {% else %}<p class="muted">Run the weekly analysis to check data health and summarize this week's proposals.</p>{% endif %}
+</section>
+
+<section id="ads-workflow" aria-labelledby="ads-workflow-title">
+  <details class="ads-guide"><summary id="ads-workflow-title">How the optimizer works</summary>
+  <p>The optimizer compares spend from each ad platform with qualified leads from Tudelu CRM. It proposes weekly budget changes and uses the rollout settings and approvals to decide which changes it can apply.</p>
+  <p class="ads-lead">Each day the worker runs steps 1 and 2; once a week it runs steps 3 and 4. Step 5 depends on the rollout setting. Step 6 runs alongside on separate budgets. Each card shows where things stand now.</p>
+  <ol class="ads-flow">
+    <li><span class="step-number">1</span><b><a href="/admin/ads?tab=reporting#ads-lines">Collect results</a></b>
+      <p>Daily at 07:15 UTC, pulls spend, impressions, clicks and platform conversions for every advertising line, restating the last 7 days. Imports qualified leads from the CRM and matches them to lines by their UTM tags.</p>
+      {% set reporting_ok = ads.lines and synced|length == ads.lines|length and synced|min >= ads.yesterday and p.crm_through and p.crm_through >= ads.yesterday %}
+      <span class="ads-state {{ 'ok' if reporting_ok else 'wait' }}">{% if not ads.lines %}No advertising lines registered yet{% else %}Ad platforms through {{ synced|min if synced else 'not synced yet' }} · CRM through {{ p.crm_through or 'not imported yet' }}{% endif %}</span></li>
+    <li><span class="step-number">2</span><b><a href="/admin/ads?tab=overview#ads-review">Check data health</a></b>
+      <p>Before using any numbers, checks that reporting and CRM coverage are complete. Also looks for broken conversion tracking, spend spikes and pacing against the monthly plan.</p>
+      {% set h = health_states.get(plan.data_health.status, (plan.data_health.status, '')) %}
+      <span class="ads-state {{ 'ok' if plan.data_health.status == 'ok' else 'stop' if plan.data_health.status == 'frozen' else 'wait' }}">{{ h[0] }}{% if plan.data_health.issues %} · {{ plan.data_health.issues|length }} issue{{ 's' if plan.data_health.issues|length != 1 }}{% endif %}</span></li>
+    <li><span class="step-number">3</span><b><a href="/admin/ads?tab=budgets#ads-allocation">Plan the week</a></b>
+      <p>From the last 28 days whose leads have had time to qualify, estimates each line's cost per qualified lead. Proposes each core line's daily budget, moving at most 20% a week.</p>
+      <span class="ads-state {{ 'ok' if this_week else 'wait' }}">{% if this_week %}{{ this_week|length }} line{{ 's' if this_week|length != 1 }} planned for the week of {{ ads.week }}{% else %}No proposals this week yet{% endif %}</span></li>
+    <li><span class="step-number">4</span><b><a href="/admin/ads?tab=overview#ads-review">Review</a></b>
+      <p>With the Claude review agent enabled, it reads the plan, results and convention calendar and selects which proposals may be applied. Otherwise the planner writes a summary and nothing is selected automatically. You can approve, decline or compare.</p>
+      <span class="ads-state {{ 'ok' if review else 'wait' }}">{% if review %}{{ 'Claude review' if review.review_mode == 'agent' else 'Planner summary' }} · {{ ads.report.data.reviewed_decisions|length }} selected · {{ pending|length }} awaiting a decision{% else %}No review this week yet{% endif %}</span></li>
+    <li><span class="step-number">5</span><b><a href="/admin/ads?tab=budgets#ads-controls">Apply and verify</a></b>
+      <p>Sends a budget only when the rollout mode, approvals and safety checks allow it. Before writing, it confirms the platform still shows the old budget. Afterwards it reads the new budget back.</p>
+      <span class="ads-state {{ 'stop' if p.killed else 'ok' if writes_on and p.mode != 'recommend' else 'wait' }}">{% if p.killed %}Ad changes are stopped{% elif p.mode == 'recommend' %}Recommend only: nothing is sent to ad platforms{% elif not writes_on %}{{ modes[p.mode] }}, but provider writes are off{% else %}{{ modes[p.mode] }}{% endif %}{% if ads.rollout_from and ads.today < ads.rollout_from %} · changes possible from {{ ads.rollout_from }}{% endif %}</span></li>
+    <li><span class="step-number">6</span><b><a href="/admin/ads?tab=experiments#ads-experiments">Learn and expand</a></b>
+      <p>Funds convention flights from the event budget and promotions of strong organic posts. Matched style experiments run from the testing reserve, and winning styles go to caption and visual generation after you approve them.</p>
+      <span class="ads-state">{{ ads.experiments|selectattr('status','equalto','running')|list|length }} experiment{{ 's' if ads.experiments|selectattr('status','equalto','running')|list|length != 1 }} running · <a href="/admin/ads?tab=events">Event flights</a> · <a href="/admin/ads?tab=creative">Promotion candidates</a></span></li>
+  </ol>
+</details>
+</section>
+
+<section id="ads-metrics" aria-labelledby="ads-metrics-title">
+  <details class="ads-guide"><summary id="ads-metrics-title">How the numbers are calculated</summary>
+  <p class="ads-lead">Money is in US dollars. A qualified lead is a CRM lead in a stage Sales counts as qualified, attributed to a line by its paid UTM tags.</p>
+  <h3>Results and the model</h3>
+  <dl class="ads-terms">
+    <div><dt>Mature window</dt><dd>The 28 days ending {{ p.lag_days + 1 }} days ago. The most recent {{ p.lag_days }} days are skipped because their leads may not have qualified yet. Every line needs a complete day of provider reporting for each date, and the CRM must be covered through yesterday.</dd></div>
+    <div><dt>Cost per qualified lead</dt><dd>Spend ÷ qualified leads in the mature window. Clicks and the platforms' own conversion counts are shown for context but never drive the budget.</dd></div>
+    <div><dt>Chance of being cheapest</dt><dd>A Bayesian model of each line's qualified leads per $100. Each line starts at the account average, weighted as if it had already seen 5 leads, then updates with its own spend and leads. The model takes 10,000 draws, seeded by the week, so the result is reproducible. The chance is the share of draws in which the line has the highest lead rate.</dd></div>
+    <div><dt>Median cost per lead and 80% range</dt><dd>The middle, 10th and 90th percentiles of $100 ÷ the drawn lead rate. A wide range means too few leads to be sure.</dd></div>
+    <div><dt>Chance of beating the target</dt><dd>The share of draws with a cost per lead below <code>ADS_TARGET_CPA_CENTS</code>. Shown only when a target is set; otherwise lines are compared with each other.</dd></div>
+  </dl>
+  <h3>Budget rules</h3>
+  <dl class="ads-terms">
+    <div><dt>Daily core pool</dt><dd>(Monthly budget − testing reserve), paced across the month. Each day it is the smaller of the even daily share and what's left ÷ days remaining. It is reduced further so that core and test spend together stay inside the monthly budget.</dd></div>
+    <div><dt>Testing reserve</dt><dd>{{ p.reserve_percent }}% of the monthly budget, or the total budget of this month's experiments if that is larger.</dd></div>
+    <div><dt>Proposed budget</dt><dd>Each line starts at 80% of its current budget, but never below the daily minimum. The rest of the pool goes to lines in order of their chance of being cheapest. Each line can get up to that chance × the pool, but no more than 120% of its current budget, and no network more than {{ p.platform_percent }}% of the pool. Whatever is left is unassigned.</dd></div>
+    <div><dt>When a budget stays</dt><dd>A line keeps its budget in any of these cases:
+      <ul>
+        <li>It has less than $250 of mature spend.</li>
+        <li>No core line has a qualified lead yet.</li>
+        <li>Its network's tracking is frozen.</li>
+        <li>Its budget was changed in the last 48 hours.</li>
+        <li>Its last increase cost more than 1.2 × the target per extra lead. This compares the 7 days before and after the change: extra spend ÷ extra qualified leads.</li>
+      </ul></dd></div>
+  </dl>
+  <h3>Health checks</h3>
+  <dl class="ads-terms">
+    <div><dt>Tracking freeze</dt><dd>A network is frozen when yesterday's platform conversions fell below half its 7-day average while clicks held at 90% or more. It is also frozen when yesterday's conversion rate is more than 3 standard deviations from its recent average. Both checks need at least 10 conversions in the prior week.</dd></div>
+    <div><dt>Line alerts</dt><dd>Compare the last 7 days with the 7 before:
+      <ul>
+        <li>Platform conversions fell to zero.</li>
+        <li>Cost rose more than 50%.</li>
+        <li>Click-through rate (clicks ÷ impressions) fell more than 30%, with at least 100 impressions in each week.</li>
+      </ul></dd></div>
+    <div><dt>Pacing</dt><dd>Month-to-date core and test spend ÷ the budget planned to date (monthly budget × days elapsed ÷ days in the month). It is flagged outside ±15%. Lines that spent more than twice their daily budget yesterday are listed.</dd></div>
+    <div><dt>Network shares</dt><dd>Each network's share of mature spend, qualified leads, and current and proposed daily budget. <i>CRM leads per platform conversion</i> is qualified CRM leads ÷ platform-reported conversions.</dd></div>
+  </dl>
+  <h3>Promotions, events and experiments</h3>
+  <dl class="ads-terms">
+    <div><dt>Engagement rate</dt><dd>Interactions (likes, comments, shares or the platform's equivalent) ÷ views or impressions for an organic post. Used to rank promotion candidates.</dd></div>
+    <div><dt>Experiment result</dt><dd>The chance the variant beats the control, from 4,000 paired draws. Once both arms together have 4 mature qualified leads, the comparison uses qualified leads per dollar. Before that it uses click-through rate, as an early indicator, once each arm has 100 impressions.
+      <ul>
+        <li>90% or more means a winner; 10% or less retires the style.</li>
+        <li>Either verdict needs balanced delivery: the smaller arm's spend must be at least 80% of the larger's.</li>
+        <li>Otherwise the test ends with no difference after 14 days, or when an arm spends half the budget.</li>
+      </ul></dd></div>
+    <div><dt>Event flight budget</dt><dd>For each day of the flight: that day's event budget × this event's weight ÷ the total weight of all flights running that day. Weight = √attendance × relevance × history factor. The history factor is (past leads + 1) ÷ (past spend ÷ $250 + 1), kept between 0.5 and 2.</dd></div>
+  </dl>
+</details>
+</section>

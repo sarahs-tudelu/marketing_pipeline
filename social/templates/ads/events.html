@@ -1,0 +1,23 @@
+<section id="ads-conventions" aria-labelledby="ads-conventions-title">
+  <div class="section-head"><div><h2 id="ads-conventions-title">Upcoming conventions</h2>
+    <details class="inline-help"><summary>Which shows appear here?</summary><p>Construction and interior design shows in the next 14 days from organizer calendars checked within 36 hours. The weekly review reads this calendar. Venue flights are planned and scheduled on the Convention ads page.</p></details></div>
+    <a class="button" href="/admin/conventions">Review calendars and venue flights</a></div>
+  {% set current = ads.conventions.sources.values()|selectattr('status','equalto','fresh')|list|length %}
+  <div class="ads-facts"><span><b>{{ ads.conventions.from }}</b> to <b>{{ ads.conventions.through }}</b></span><span><b>{{ current }}</b> of {{ ads.conventions.sources|length }} calendars current</span></div>
+  {% if ads.conventions.events %}<div class="ads-table"><table><thead><tr><th>Convention</th><th>Dates</th><th>Location</th><th>Venue flight</th></tr></thead><tbody>
+  {% for e in ads.conventions.events %}<tr><td><a href="/admin/conventions?event={{ e.id|urlencode }}">{{ e.name }}</a><small><a href="{{ e.url }}" target="_blank" rel="noopener noreferrer">Organizer listing ↗</a></small></td><td>{{ e.starts }} to {{ e.ends }}</td><td>{{ e.city }}{% if e.venue %}<small>{{ e.venue }}</small>{% endif %}{% if e.venue_needs_verification %}<small class="error">Verify the venue</small>{% endif %}</td>
+    <td>{% if e.flight %}<span class="status">{{ e.flight.state|replace('_',' ') }}</span><small>{{ money(e.flight.budget_cents) }} lifetime</small>{% else %}<span class="muted">None</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="muted">No current organizer listings overlap this window.{% if current < ads.conventions.sources|length %} Scan the calendars on the Convention ads page to refresh them.{% endif %}</p>{% endif %}
+</section>
+
+<section id="ads-flights" aria-labelledby="ads-flights-title">
+  <h2 id="ads-flights-title">Event flights</h2>
+  <details><summary>How flight dates and budgets work</summary><p>Confirmed events get a flight from 3 days before the show through its last day. Each day's event budget is shared among overlapping flights by weight: √attendance × relevance × a history factor of 0.5 to 2, based on leads from past flights for the same show.</p></details>
+  {% if ads.events or ads.flights %}<div class="ads-table"><table><thead><tr><th>Event</th><th>Dates</th><th>Status</th><th>Flight budget</th><th>Targeting</th></tr></thead><tbody>
+  {% for e in ads.events %}{% set f = ads.flights|selectattr('id','equalto',e.id)|first %}<tr><td><strong>{{ e.name }}</strong><small>{{ e.id }}</small></td><td>{{ e.starts }} to {{ e.ends }}{% if f %}<small>Flight {{ f.start }} to {{ f.end }}</small>{% endif %}</td><td><span class="status {{ 'approved' if e.status == 'confirmed' else '' }}">{{ e.status }}</span></td><td class="num">{{ money(f.budget_cents) if f else '—' }}</td><td>{{ f.targeting.keys()|map('platform')|join(', ') if f and f.targeting else '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="muted">No upcoming events.</p>{% endif %}
+  <details><summary>Stage a confirmed event placement</summary>{{ jsonform('stage_flight','Approve paused placement','{"event_id":"…","campaign_id":"…","platform":"facebook","account":"…","parent_id":"…","venue_timezone":"America/Los_Angeles"}','Creates a paused event line in the advertiser’s existing campaign and reads it back. TikTok, X and Pinterest need verified geo IDs; LinkedIn needs industry and title IDs.') }}</details>
+  <details><summary>Add event evidence</summary>{{ jsonform('event','Save event evidence','{"id":"expo","name":"Trade expo","starts":"YYYY-MM-DD","ends":"YYYY-MM-DD","city":"…","attendance":5000,"relevance":0.8,"source_url":"https://…"}','Attendance and relevance (0 to 1) set the flight’s share of the event budget. An event is confirmed by matching independent evidence or by your verification.',true) }}
+    <form method="post" action="/forms/ads/official">{{ token() }}<div class="ads-grid"><label>Event ID<input name="id" required></label><label>Official calendar URL<input name="url" type="url" required></label></div><button>Read official source</button></form></details>
+</section>

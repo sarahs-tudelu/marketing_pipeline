@@ -14,7 +14,7 @@ from . import convention_delivery as delivery
 from . import convention_sources as calendars
 from . import conventions
 from .db import now
-from .models import ConventionFlight
+from .models import ConventionFlight, Post
 
 PAGE = "/admin/conventions"
 
@@ -63,20 +63,6 @@ def context(db, settings, params):
         and row.checked_at >= now() - timedelta(hours=36)
         and key in events
     )
-    creatives, creative_error = [], ""
-    if selected and params.get("creatives") == "1" and delivery.configured(settings):
-        try:
-            with httpx.Client(timeout=10, trust_env=False) as client:
-                result = delivery.request(
-                    client,
-                    settings,
-                    "GET",
-                    "act_" + settings.convention_meta_account_id + "/adcreatives",
-                    params={"fields": "id,name,status", "limit": 100},
-                )
-                creatives = [r for r in result["data"] if r.get("status") == "ACTIVE"]
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            creative_error = "Could not read the Meta creative library. You can enter a creative ID."
     return dict(
         calendars=calendars.SOURCES,
         sources=sources,
@@ -96,8 +82,10 @@ def context(db, settings, params):
         ads_ready=delivery.configured(settings),
         date_label=lambda d: date.fromisoformat(d).strftime("%b %d, %Y"),
         destination=delivery.destination(settings),
-        creative_choices=creatives,
-        creative_error=creative_error,
+        studio_posts=db.execute(select(Post.id, Post.campaign, Post.platform, Post.status)
+                                .where(Post.platform.in_(["facebook", "instagram"]), Post.status != "deleted")
+                                .order_by(Post.created_at.desc())).all() if selected else [],
+        creative_choices=db.execute(delivery.studio_creatives(settings)).all() if selected else [],
     )
 
 
@@ -122,7 +110,16 @@ def install(app, settings, db_session, csrf):
                     if failed:
                         notice += " Could not refresh " + ", ".join(failed) + "."
                 elif action == "plan":
-                    spec = conventions.FlightInput.model_validate(values)
+                    kind, _, selected = str(values.get("studio_source", "")).partition(":")
+                    if kind == "post":
+                        post = db.get(Post, selected)
+                        if not post or post.status == "deleted" or post.platform not in {"facebook", "instagram"}:
+                            raise ValueError("Choose a current Facebook or Instagram post from Studio.")
+                        source = {"creative_id": "", "studio_creative_id": "", "studio_post_id": post.id}
+                    else:
+                        creative_id, post_id = delivery.reviewed_creative(db, settings, client, selected)
+                        source = {"creative_id": creative_id, "studio_creative_id": selected, "studio_post_id": post_id}
+                    spec = conventions.FlightInput.model_validate(values | source)
                     conventions.save(db, key, values.get("digest"), int(values["revision"]), spec, actor)
                     notice = "Saved the flight for review."
                 elif action == "schedule":

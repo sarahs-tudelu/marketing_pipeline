@@ -112,6 +112,7 @@ class CreativeBrief(BaseModel):
     duration: int = Field(default=5, ge=3, le=90)
     website: bool = True
     create_posts: bool = True
+    ad_only: bool = False
     interval_hours: float = Field(default=24, gt=0, allow_inf_nan=False)
     workflow: Literal["automatic", "immediate", "next"] = "automatic"
     # Clips in viewing order (setting and Tudelu system each), from the reviewed idea plan.
@@ -799,14 +800,15 @@ def replenish_campaigns(db, settings):
             db.commit()
             continue
         brief = brief.model_copy(update={"platforms": platforms})
-        # Active recurring campaigns only spend when every selected publishing account is live/ready.
         from .adapters import ADAPTERS
 
-        if any(
-            not settings.wants_live(p, db.get(Account, p)) or db.get(Account, p).paused or ADAPTERS[p](settings, db, None).dry
-            for p in brief.platforms
-        ):
-            campaign.error = "Waiting for selected platforms to be live, connected and unpaused."
+        accounts = [db.get(Account, p) for p in brief.platforms]
+        if any(a is None or a.paused for a in accounts) or (not brief.ad_only and any(
+            not settings.wants_live(a.platform, a) or ADAPTERS[a.platform](settings, db, None).dry
+            for a in accounts
+        )):
+            campaign.error = ("Waiting for selected platforms to be unpaused." if brief.ad_only
+                              else "Waiting for selected platforms to be live, connected and unpaused.")
             db.commit()
             continue
         try:
@@ -1198,8 +1200,11 @@ def _complete_job(db, job, result):
             brief["product"],
             brief["kind"],
             commit=False,
-            human_review_required=not bool(job.campaign_id),
+            human_review_required=bool(brief.get("ad_only")) or not job.campaign_id,
+            ad_only=bool(brief.get("ad_only") or (held and held.ad_only)),
         )
+        if held and held.ad_only:
+            post.style_tags = dict(held.style_tags or {})
         post.prompted_by = brief.get("prompted_by")
         post.prompted_by_label = brief.get("prompted_by_label")
         post.simulation_only = bool(

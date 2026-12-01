@@ -8,10 +8,12 @@ from .media_queue import DELIVERY_STATES, campaign_attempts, queue_posts
 from .models import MediaJob, Post
 
 LIST_PAGES = {
+    "posts": ("/admin/posts", "All posts"),
     "dashboard": ("/", "Overview"),
     "queues": ("/admin/queues", "Needs attention"),
     "media-queue": ("/admin/media-queue", "In progress"),
     "published-posts": ("/admin/published-posts", "Published posts"),
+    "ad-creative": ("/admin/ads?tab=creative", "Ad creative"),
     "analytics": ("/admin/analytics", "Performance"),
 }
 
@@ -50,6 +52,8 @@ def workspace_navigation(db, post, params):
     query = source_query(source, params.get("campaign_id"))
     if not query:
         source = "published-posts" if post.status in DELIVERY_STATES else "media-queue"
+        if post.ad_only and post.status == "approved":
+            source = "ad-creative"
     campaign_id = (
         params.get("campaign_id") if query and source in {"media-queue", "published-posts"} else None
     )
@@ -101,7 +105,7 @@ def published_groups(db, campaign_id=None):
         Post.scheduled_at,
         Post.published_at,
         Post.live_url,
-    ).where(Post.status.in_(DELIVERY_STATES))
+    ).where(Post.ad_only.is_(False), Post.status.in_(DELIVERY_STATES))
     if campaign_id:
         query = query.where(Post.id.in_(select(MediaJob.post_id).where(campaign_attempts(campaign_id))))
     query = query.order_by(

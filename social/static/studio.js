@@ -231,7 +231,7 @@
 
   // On phones the menu and the idea steps are rows that scroll sideways; show the current one,
   // again once the brand font has loaded and widened the items.
-  const showCurrent = () => [[document.querySelector("nav"), 'a[aria-current="page"]'], [document.querySelector(".steps"), "li.current"]]
+  const showCurrent = () => [[document.querySelector('nav[aria-label="Main"]'), 'a[aria-current="page"]'], [document.querySelector(".steps"), "li.current"]]
     .forEach(([row, current]) => {
       const item = row?.querySelector(current);
       if (!item || row.scrollWidth <= row.clientWidth) return;

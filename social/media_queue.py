@@ -104,7 +104,8 @@ def producing_platforms(db, campaign):
 
 def batch_wait_reason(db, campaign_id, platforms=None):
     query = current_attempts(MediaJob.platform, MediaJob.state, Post.status).where(
-        campaign_attempts(campaign_id), unfinished()
+        campaign_attempts(campaign_id), unfinished(),
+        (MediaJob.state != "complete") | Post.ad_only.is_not(True) | Post.status.not_in(["approved", "awaiting_review"])
     )
     if platforms:
         # Skip only stopped renderers on other destinations. Jobs still running under an older
@@ -228,6 +229,7 @@ def queue_contents(db, campaign_id=None):
     post_query = queue_posts(
         Post.id,
         Post.campaign,
+        Post.ad_only,
         Post.platform,
         Post.status,
         Post.remote_id,
@@ -259,7 +261,7 @@ def queue_contents(db, campaign_id=None):
     if campaign_id:
         waiting = db.scalar(
             current_attempts(func.count(MediaJob.id)).where(
-                campaign_attempts(campaign_id), Post.status.in_(DELIVERY_STATES), unfinished()
+                campaign_attempts(campaign_id), Post.ad_only.is_(False), Post.status.in_(DELIVERY_STATES), unfinished()
             )
         )
     snapshot = [[job_progress(*row) for row in jobs], post_updates, waiting]

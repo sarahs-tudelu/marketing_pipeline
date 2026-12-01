@@ -122,7 +122,9 @@ class FlightInput(BaseModel):
     start_clock: str = Field(default="00:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     end_clock: str = Field(default="00:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     budget: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
-    creative_id: str = Field(pattern=r"^[1-9][0-9]{0,39}$")
+    studio_post_id: str = Field(default="", max_length=36)
+    studio_creative_id: str = Field(default="", max_length=36)
+    creative_id: str = Field(pattern=r"^(?:[1-9][0-9]{0,39})?$")
 
 
 def make_plan(event, spec, at):

@@ -1,0 +1,36 @@
+<div class="ads-buttons"><a class="button" href="/admin/analytics">Post performance</a><a class="button" href="/admin/usage">Usage &amp; costs</a></div>
+
+<section id="ads-lines" aria-labelledby="ads-lines-title">
+  <div class="section-head"><div><h2 id="ads-lines-title">Advertising lines and reporting</h2>
+    <details class="inline-help"><summary>How reporting lines and pools work</summary><p>A line is one budget and reporting object on an ad platform, such as a Meta ad set, LinkedIn campaign or X line item, linked to a Studio campaign. Its <b>pool</b> sets how it is funded. <b>Core</b> lines share the monthly budget and are optimized weekly. <b>Test</b> lines are experiment arms paid from the testing reserve. <b>Event</b> lines are convention flights paid from the event budget.</p></details></div>
+    {{ button('sync','Refresh provider metrics') }}</div>
+  <div class="ads-table"><table><thead><tr><th>Studio campaign</th><th>Platform / location</th><th>Pool</th><th>Daily budget</th><th>Reporting</th><th>Synced through</th></tr></thead><tbody>
+  {% for l in ads.lines %}<tr><td>{{ ads.campaign_names.get(l.campaign_id, 'Unknown campaign') }}</td><td>{{ l.platform|platform }}{% if l.location %}<small>{{ l.location }}</small>{% endif %}</td><td>{{ l.pool|title }}{% if not l.active %}<small>Paused</small>{% endif %}</td><td class="num">{{ money(l.daily_cents) }}</td><td>{{ l.report_id }}<small>UTM campaign {{ l.id }}</small></td><td>{% if l.through %}{{ l.through }}{% if l.through < ads.yesterday %}<small class="error">Behind</small>{% endif %}{% else %}<span class="muted">Awaiting metrics</span>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Register an existing USD ad account line against a Studio campaign.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <details><summary>Register an advertising line</summary><form method="post" action="/forms/ads/line">{{ token() }}
+    <p class="muted">Use an existing line in a USD ad account. Enter its current daily budget exactly as the platform shows it. On X, use the line item for reporting and its dedicated campaign for budgeting.</p>
+    <div class="ads-grid">
+    <label>Studio campaign<select name="campaign_id" required>{% for c in ads.campaigns %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+    <label>Platform<select name="platform">{% for pl in platforms %}<option value="{{ pl }}">{{ pl|platform }}</option>{% endfor %}</select></label>
+    <label>Ad account ID<input name="account" required></label>
+    <label>Reporting object ID<input name="report_id" required></label>
+    <label>Budget object ID<input name="budget_id" required></label>
+    <label>Current daily budget, $<input type="number" min="0" step="0.01" name="usd_daily_cents" required></label>
+    <label>Pool<select name="pool"><option value="core">Core (weekly optimized)</option><option value="test">Test (experiment arm)</option><option value="event">Event (convention flight)</option></select></label>
+    <label>Event ID (event pool only)<input name="event_id"></label>
+    <label>Location (optional)<input name="location"></label>
+    </div>
+    <input type="hidden" name="currency" value="USD"><button>Register line</button></form></details>
+  <details><summary>LinkedIn Advertising connection</summary>
+    {% if ads.linkedin_static %}<p>Using the configured advertising access token.</p>{% elif ads.linkedin_auth %}<p>Member authorization expires {{ ads.linkedin_auth.expires_at }} UTC.</p>{% endif %}
+    {% if ads.linkedin_ready %}<form method="post" action="/oauth/linkedin_ads/connect">{{ token() }}<button>Authorize LinkedIn Advertising</button></form>{% elif not ads.linkedin_static %}<p>Configure the LinkedIn Ads client ID and secret, Studio HTTPS URL and encryption key to enable authorization.</p>{% endif %}</details>
+  <details id="crm-leads" {{ "open" if crm_stages is defined or crm_stage_error }}><summary>Qualified leads from Tudelu CRM <small>coverage through {{ p.crm_through or 'first import pending' }}</small></summary>
+    <p class="muted">A lead counts once, for the line in its <code>utm_campaign</code>, when its current CRM stage is one Sales treats as qualified and its first paid touch was tagged <code>utm_medium=paid_social</code>. It is counted on the touch date. Only the receipt ID, date, qualification and line are stored, never names, emails or notes.</p>
+    {% if settings.auth_mode=='crm' %}<a class="button" href="/admin/ads?crm_stages=1#crm-leads">Load my CRM lead stages</a>{% endif %}
+    {% if crm_stage_error %}<p class="error">{{ crm_stage_error }}</p>{% endif %}
+    {% if crm_stages %}{% for pipeline in crm_stages %}<form method="post" action="/forms/ads/crm">{{ token() }}<input type="hidden" name="pipeline" value="{{ pipeline.id }}"><fieldset><legend>{{ pipeline.name }}</legend>{% for stage in pipeline.stages %}<label class="checkbox"><input type="checkbox" name="stage_choice" value="{{ stage.id }}">{{ stage.name }}</label>{% endfor %}</fieldset><button>Import leads for these stages</button></form>{% endfor %}{% else %}
+    <form method="post" action="/forms/ads/crm">{{ token() }}<div class="ads-grid"><label>CRM pipeline ID<input type="number" name="pipeline" min="1" required></label><label>Qualified stage IDs, comma separated<input name="stages" required></label></div><button>Import using my CRM session</button></form>{% endif %}
+    <details><summary>Import a lead export instead</summary>{{ jsonform('leads','Import qualified-lead export','{"through":"YYYY-MM-DD","leads":[{"id":"receipt","day":"YYYY-MM-DD","qualified":true,"updated_at":"…","utm_medium":"paid_social","utm_source":"linkedin","utm_campaign":"line ID"}]}','"through" certifies the export is complete for that day. Re-importing a receipt ID updates it.') }}</details>
+  </details>
+</section>

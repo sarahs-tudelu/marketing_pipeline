@@ -27,7 +27,7 @@ def bootstrap(db):
     db.commit()
 
 
-def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="promotional", *, commit=True, human_review_required=True):
+def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="promotional", *, commit=True, human_review_required=True, ad_only=False):
     if platform not in PLATFORMS or kind not in {"promotional", "non_promotional"}:
         raise ValueError("Invalid platform/content kind")
     assets = load_assets(db, asset_ids or [])
@@ -44,6 +44,8 @@ def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="
         facts_id=facts_id,
         product=product,
         kind=kind,
+        ad_only=ad_only,
+        style_tags={"origin": "studio", "studio_ad": True} if ad_only else None,
         human_review_required=human_review_required,
     )
     db.add(post)
@@ -183,8 +185,12 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
 
     if settings.ads_enabled or post.ad_only:
         context["style_brief"]["approved_playbook"] = playbook(db, post.platform)
+        if post.ad_only:
+            context["content_destination"] = "Paid social advertisement"
         if post.style_tags:
-            context["style_brief"]["assigned_style"] = post.style_tags
+            context["style_brief"]["assigned_style"] = {
+                key: value for key, value in post.style_tags.items() if key not in {"studio_ad", "source_post_id", "source_version"}
+            }
     from .visual_context import current_summary, ensure_visual_summary
 
     # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only

@@ -135,6 +135,7 @@ def propose_experiment(db, spec, today, actor):
 
 
 def request_variants(db, settings, row):
+    from ..delivery_privacy import requires_simulation
     from ..gate import run_gate
     from ..pipeline import draft, generate
 
@@ -157,7 +158,8 @@ def request_variants(db, settings, row):
                 commit=False,
             )
             p.ad_only = True
-            p.style_tags = tags | {"experiment_id": row.id, "origin": row.arms["origin"]}
+            p.simulation_only = requires_simulation(db, source)
+            p.style_tags = tags | {"experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id}
             row.arms = row.arms | {arm: p.id}
     row.status = "drafted"
     db.commit()
