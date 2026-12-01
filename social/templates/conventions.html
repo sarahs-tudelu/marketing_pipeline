@@ -1,0 +1,109 @@
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro dates(e) %}{{ date_label(e.starts) }}{% if e.ends != e.starts %} – {{ date_label(e.ends) }}{% endif %}{% endmacro %}
+{% macro money(cents) %}${{ "{:,.2f}".format(cents / 100) }}{% endmacro %}
+{% macro flight_key() %}
+  {{ token() }}<input type="hidden" name="event_id" value="{{ selected.id }}">
+  <input type="hidden" name="revision" value="{{ flight.revision if flight else 0 }}">
+{% endmacro %}
+
+{% if selected %}
+<section>
+  <a href="/admin/conventions">← All conventions</a>
+  <h2>{{ selected.name }}</h2>
+  <p>{{ dates(selected) }} · {{ selected.city }}{% if selected.venue %} · {{ selected.venue }}{% endif %}</p>
+  <a href="{{ selected.url }}" target="_blank" rel="noopener noreferrer">View organizer listing ↗</a>
+  {% if changed %}<p role="alert">The organizer listing changed or disappeared. Review the dates and venue before using this flight.</p>{% endif %}
+  {% if not fresh %}<p role="alert">A current organizer listing is required to save or schedule a flight.</p>
+    <form method="post" action="/forms/conventions/scan">{{ token() }}<input type="hidden" name="event_id" value="{{ selected.id }}"><button>Scan calendars</button></form>
+  {% endif %}
+</section>
+{% if flight %}
+<section>
+  <h2>Reviewed flight</h2>
+  <p><b>{{ flight.state|replace('_', ' ')|title }}</b> · {{ money(flight.plan.budget_cents) }} USD total · creative {{ flight.plan.creative_id }}</p>
+  <p>{{ flight.plan.venue }} · {{ flight.plan.radius }} miles around
+     <a href="https://www.google.com/maps/search/?api=1&amp;query={{ flight.plan.latitude }},{{ flight.plan.longitude }}" target="_blank" rel="noopener noreferrer">{{ flight.plan.latitude }}, {{ flight.plan.longitude }} ↗</a></p>
+  <p>From {{ date_label(flight.plan.start[:10]) }} at {{ flight.plan.start[11:16] }} until {{ date_label(flight.plan.end[:10]) }} at {{ flight.plan.end[11:16] }} in {{ flight.plan.zone }}.
+    A flight submitted after its start runs for the remaining window.</p>
+  {% if flight.adset_id %}<p>Meta ad set {{ flight.adset_id }}{% if flight.ad_id %} · ad {{ flight.ad_id }}{% endif %}</p>{% endif %}
+  {% if flight.detail %}<p role="status">{{ flight.detail }}</p>{% endif %}
+  {% if flight.state in ['submitting', 'needs_review'] %}<p>Search Ads Manager for <code>{{ flight.event_id }}</code> to identify the placement.</p>{% endif %}
+  {% if flight.plan.history %}<details><summary>Previous paused placements</summary>
+    {% for h in flight.plan.history %}<p>Ad set {{ h.adset_id }} · {{ h.plan.venue }} · {{ money(h.plan.budget_cents) }} budget · paused {{ h.paused_at[:10] }}</p>{% endfor %}</details>{% endif %}
+  {% if flight.state == 'draft' %}
+    {% if ads_ready %}
+    <p>Facebook and Instagram · account {{ settings.convention_meta_account_id }} · campaign {{ settings.convention_meta_campaign_id }} · Page {{ settings.meta_page_id }}</p>
+    <form method="post" action="/forms/conventions/schedule">{{ flight_key() }}
+      <input type="hidden" name="destination" value="{{ destination }}">
+      <button class="primary" {% if changed or not fresh or control.killed %}disabled{% endif %}>Schedule up to {{ money(flight.plan.budget_cents) }} in Meta</button>
+    </form>
+    {% else %}<p>To schedule, configure a USD Meta ad account, awareness campaign, Page and ads access token in an authenticated Studio.</p>{% endif %}
+  {% elif flight.state in ['scheduled', 'needs_review'] and flight.adset_id %}
+    <form method="post" action="/forms/conventions/pause">{{ flight_key() }}<button>Pause ad set in Meta</button></form>
+  {% endif %}
+  {% if flight.state != 'draft' %}<a href="https://adsmanager.facebook.com/adsmanager/manage/adsets" target="_blank" rel="noopener noreferrer">Open Meta Ads Manager ↗</a>{% endif %}
+</section>
+{% endif %}
+{% if fresh and (not flight or flight.state in ['draft', 'paused']) %}
+<section class="narrow">
+  <h2>{{ 'Plan a replacement flight' if flight and flight.state == 'paused' else ('Edit flight' if flight else 'Plan a venue ad') }}</h2>
+  {% if flight and flight.state == 'paused' %}<p>The new budget is additional to any amount the paused placement already spent.</p>{% endif %}
+  <form method="post" action="/forms/conventions/plan">
+    {{ flight_key() }}<input type="hidden" name="digest" value="{{ digest }}">
+    <label>Venue<input name="venue" required maxlength="200" value="{{ plan_form.venue }}"></label>
+    <p>Verify the venue pin. The radius includes people near the convention. <a href="https://www.google.com/maps/search/?api=1&amp;query={{ ((selected.venue ~ ' ' ~ selected.city)|trim)|urlencode }}" target="_blank" rel="noopener noreferrer">Find the venue on a map ↗</a></p>
+    <div class="two">
+      <label>Latitude<input name="latitude" type="number" min="-90" max="90" step="any" required value="{{ plan_form.latitude }}"></label>
+      <label>Longitude<input name="longitude" type="number" min="-180" max="180" step="any" required value="{{ plan_form.longitude }}"></label>
+    </div>
+    <div class="two">
+      <label>Radius in miles<input name="radius" type="number" min="1" max="50" required value="{{ plan_form.radius }}"></label>
+      <label>Venue time zone<input name="zone" required list="venue-zones" placeholder="America/New_York" value="{{ plan_form.zone }}"></label>
+      <datalist id="venue-zones">{% for z in ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles'] %}<option value="{{ z }}">{% endfor %}</datalist>
+    </div>
+    <div class="two">
+      <label>Days to start before the show<input name="lead_days" type="number" min="0" max="7" required value="{{ plan_form.lead_days }}"></label>
+      <label>Total budget in USD<input name="budget" type="number" min="0.01" step="0.01" required value="{{ plan_form.budget }}"></label>
+    </div>
+    <div class="two">
+      <label>Local start time on first delivery day<input type="time" name="start_clock" required value="{{ plan_form.start_clock }}"></label>
+      <label>Local end time on final show day<input type="time" name="end_clock" required value="{{ plan_form.end_clock }}"></label>
+    </div>
+    <p class="muted">Delivery runs continuously between these times. A midnight end includes the entire final show day.</p>
+    {% if ads_ready and not request.query_params.get('creatives') %}<p><a href="?event={{ selected.id|urlencode }}&amp;creatives=1#creative">Browse account creatives</a></p>{% endif %}
+    <label id="creative">Meta ad creative ID<input name="creative_id" list="account-creatives" inputmode="numeric" maxlength="40" pattern="[1-9][0-9]*" required value="{{ plan_form.creative_id }}"></label>
+    <datalist id="account-creatives">{% for c in creative_choices %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</datalist>
+    {% if creative_error %}<p>{{ creative_error }}</p>{% elif request.query_params.get('creatives') %}<p>{{ creative_choices|length }} active choices in the first 100 account creatives.</p>{% endif %}
+    <p class="muted">Use an existing creative cleared for paid use through the final show day. Saving opens the flight for review.</p>
+    <button class="primary">Save flight for review</button>
+  </form>
+</section>
+{% endif %}
+{% else %}
+<div class="page-actions"><p class="intro">Find upcoming shows and schedule an existing ad around a venue during the show.</p>
+  <form method="post" action="/forms/conventions/scan">{{ token() }}<button class="primary">Scan official calendars</button></form>
+</div>
+<section>
+  <div class="page-actions"><h2>Upcoming conventions</h2>
+  <form method="get" action="/admin/conventions" class="convention-filter">
+    <label>Industry<select name="sector">{% for value in ['', 'Construction', 'Interior design'] %}<option value="{{ value }}" {{ 'selected' if sector == value }}>{{ value or 'Both industries' }}</option>{% endfor %}</select></label><button>Filter</button>
+  </form></div>
+  {% for e in upcoming %}
+    <article class="convention-row">
+      <div><small>{{ e.sector }} · {{ dates(e) }}</small><h3><a href="?event={{ e.id|urlencode }}">{{ e.name }}</a></h3>
+        <p>{{ e.city }}{% if e.venue %} · {{ e.venue }}{% endif %}</p></div>
+      <a class="button" href="?event={{ e.id|urlencode }}">{{ 'View flight' if e.id in flights else 'Plan ad' }}</a>
+    </article>
+  {% else %}<p>{{ 'No upcoming shows match this filter.' if sources else 'Scan the organizer calendars to find the first shows.' }}</p>{% endfor %}
+</section>
+{% if flights %}<section><h2>Saved flights</h2>
+  {% for f in flights.values() %}<article class="convention-row"><div><h3><a href="?event={{ f.event_id|urlencode }}">{{ f.event.name }}</a></h3>
+    <p>{{ dates(f.event) }} · {{ f.plan.venue }} · {{ money(f.plan.budget_cents) }} USD</p></div><b>{{ f.state|replace('_', ' ')|title }}</b></article>{% endfor %}
+</section>{% endif %}
+<section><h2>Organizer calendars</h2>
+<p class="muted">Daily worker scan {{ 'on' if settings.convention_daily_scan else 'off' }}. Successful scans are cached for six hours.</p>
+{% for s in calendars %}{% set r = sources.get(s.key) %}
+  <div class="convention-source"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.label }} ↗</a>
+    <small>{{ r.error if r and r.error else ('Checked ' ~ r.checked_at.strftime('%b %d, %H:%M') ~ ' UTC' if r and r.checked_at else 'Awaiting scan') }}</small></div>
+{% endfor %}</section>
+{% endif %}

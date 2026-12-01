@@ -340,6 +340,10 @@ def page_context(
             context.update(queue_contents(db, campaign_id), retry_option=retry_option, task_failed=task_failed)
         else:
             context["published_groups"] = published_groups(db, campaign_id)
+    elif view == "conventions":
+        from .convention_web import context as convention_context
+
+        context.update(convention_context(db, settings, request.query_params))
     elif view == "compose":
         context["compose_picker"] = picker([a for a in context["assets"] if pickable(a)])
     elif view == "media-studio":

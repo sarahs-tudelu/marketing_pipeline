@@ -48,6 +48,10 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `TIKTOK_API_VERSION` | `"v2"` | Related configuration in the group above. |
 | `META_SYSTEM_USER_TOKEN` | `(unset secret)` | Automatically validated/imported at web and worker startup when all three values are set. |
 | `META_PAGE_ID` | `(unset)` | Related configuration in the group above. |
+| `CONVENTION_DAILY_SCAN` | `false` | Refresh official construction and interior design calendars daily in the worker. |
+| `CONVENTION_META_ACCOUNT_ID` | `(unset)` | Numeric Meta USD ad account and active awareness campaign with ad-set budgets for convention ads. |
+| `CONVENTION_META_CAMPAIGN_ID` | `(unset)` | Related configuration in the group above. |
+| `CONVENTION_META_TOKEN` | `(unset secret)` | Dedicated ads_management access token. Scheduling also requires META_PAGE_ID and authenticated Studio access. |
 | `INSTAGRAM_USER_ID` | `(unset)` | Related configuration in the group above. |
 | `LINKEDIN_CLIENT_ID` | `(unset)` | Three-legged LinkedIn OAuth. Organization numeric ID, not a member ID. OAuth client IDs also accept gsm:// references with SECRET_BACKEND=google. |
 | `LINKEDIN_CLIENT_SECRET` | `(unset secret)` | Related configuration in the group above. |

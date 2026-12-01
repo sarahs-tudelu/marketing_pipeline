@@ -282,6 +282,9 @@ def create_app(settings=None):
             raise HTTPException(403, "CSRF token missing or invalid")
 
     mutation = [Depends(csrf)]
+    from .convention_web import install as install_conventions
+
+    install_conventions(app, settings, db_session, csrf)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
@@ -352,6 +355,7 @@ def create_app(settings=None):
             "facts",
             "compose",
             "analytics",
+            "conventions",
             "create",
             "media-queue",
             "published-posts",

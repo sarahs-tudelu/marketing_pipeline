@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     tiktok_api_version: Literal["v2"] = "v2"
     meta_system_user_token: SecretStr = SecretStr("")
     meta_page_id: str = ""
+    convention_daily_scan: bool = False
+    convention_meta_account_id: str = ""
+    convention_meta_campaign_id: str = ""
+    convention_meta_token: SecretStr = SecretStr("")
     instagram_user_id: str = ""
     linkedin_client_id: str = ""
     linkedin_client_secret: SecretStr = SecretStr("")

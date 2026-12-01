@@ -381,6 +381,10 @@ body.standalone h1{margin-bottom:12px}
 .usage-table td{padding:12px 14px}
 .inline-details{padding:0;border:0}
 .inline-details summary{font-weight:500}
+.convention-row,.convention-source,.convention-filter{display:flex;flex-wrap:wrap;align-items:center;gap:14px;justify-content:space-between}
+.convention-row,.convention-source{padding:14px 0;border-bottom:1px solid var(--divider)}
+.convention-row h3,.convention-row p,.convention-filter label{margin:4px 0}
+.convention-filter{align-items:flex-end}
 .usage-lines{display:grid;gap:6px;min-width:240px;margin:8px 0 0;padding:0;list-style:none;font-size:13px;text-align:left}
 .usage-lines li{display:flex;justify-content:space-between;gap:16px}
 .usage-lines li span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap}

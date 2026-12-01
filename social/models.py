@@ -18,6 +18,29 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base, now, uid
 
 
+class ConventionSource(Base):
+    __tablename__ = "convention_sources"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    attempted_at: Mapped[datetime | None]
+    checked_at: Mapped[datetime | None]
+    listings: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
+class ConventionFlight(Base):
+    __tablename__ = "convention_flights"
+    event_id: Mapped[str] = mapped_column(String(250), primary_key=True)
+    event: Mapped[dict] = mapped_column(JSON)
+    plan: Mapped[dict] = mapped_column(JSON)
+    revision: Mapped[int] = mapped_column(default=1)
+    state: Mapped[str] = mapped_column(String(30), default="draft")
+    actor: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(default=now)
+    adset_id: Mapped[str] = mapped_column(String(40), default="")
+    ad_id: Mapped[str] = mapped_column(String(40), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+
+
 class Asset(Base):
     __tablename__ = "assets"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
