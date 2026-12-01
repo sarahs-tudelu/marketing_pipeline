@@ -1,6 +1,8 @@
 """Ads workspace. Uses Studio authentication, CSRF, DB sessions and shared templates."""
 
 import json
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -43,20 +45,91 @@ def required(db, model, key):
     return row
 
 
+# Activity log wording for the recorded action codes.
+ACTIONS = {
+    "allocation_review": "Weekly review saved",
+    "budget_claim": "Budget change sent",
+    "budget_unverified": "Budget change unconfirmed",
+    "creative_claim": "Creative sent to provider",
+    "creative_proposed": "Creative proposed",
+    "creative_readback": "Creative confirmed",
+    "creative_reconciled": "Creative reconciled",
+    "creative_review": "Creative reviewed for paid use",
+    "creative_unverified": "Creative unconfirmed",
+    "crm_import": "CRM leads imported",
+    "crm_qualification": "CRM qualification updated",
+    "daily": "Daily reporting run",
+    "declined": "Proposal declined",
+    "event_draft": "Event draft created",
+    "event_stage_claim": "Event placement sent",
+    "event_stage_unverified": "Event placement unconfirmed",
+    "event_staged": "Event placement confirmed",
+    "experiment_proposed": "Experiment proposed",
+    "flight_pause_claim": "Flight pause sent",
+    "flight_pause_verified": "Flight pause confirmed",
+    "human_comparison": "Your budget recorded",
+    "pause_proposed": "Pause proposed",
+    "playbook_approved": "Style guidance approved",
+    "policy": "Budget controls saved",
+    "readback": "Provider budget read back",
+    "register": "Advertising line registered",
+    "resume": "Ad changes resumed",
+    "split_bound": "Experiment started",
+    "stop": "Ad changes stopped",
+    "trend_read_failed": "Trend source unavailable",
+    "weekly_report": "Weekly report completed",
+}
+
+
+def action_label(code):
+    if code.startswith("event_") and code not in ACTIONS:
+        return "Event " + code.removeprefix("event_").replace("_", " ")
+    return ACTIONS.get(code, code.replace("_", " ").capitalize())
+
+
+def mature_results(report, lag_days):
+    """Account totals for the 28 mature days the week's proposals were computed from."""
+    stats = (report.data.get("stats") or {}) if report else {}
+    if not stats:
+        return None
+    total = {k: sum(s.get(k, 0) for s in stats.values()) for k in ("spend", "leads", "impressions", "clicks")}
+    end = date.fromisoformat(report.data["as_of"]) - timedelta(days=lag_days + 1)
+    return total | {
+        "start": end - timedelta(days=27),
+        "end": end,
+        "cpa_cents": total["spend"] / total["leads"] if total["leads"] else None,
+        "leads_per_100": 10000 * total["leads"] / total["spend"] if total["spend"] else None,
+        "ctr": total["clicks"] / total["impressions"] if total["impressions"] else None,
+    }
+
+
 def dashboard(db, settings):
-    from .review import convention_calendar
+    from .allocation import monday
+    from .review import allocation_plan, convention_calendar
 
     today = now().date()
+    state = policy(db)
+    report = db.scalar(select(AdReport).order_by(AdReport.week.desc()).limit(1))
+    plan = allocation_plan(db, today)
+    campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all()
     return {
+        "today": today,
+        "yesterday": today - timedelta(days=1),
+        "rollout_from": state.started + timedelta(days=14) if state.started else None,
+        "week": monday(today),
+        "plan": plan,
+        "actions": {a["decision_id"]: a for a in plan["actions"]},
+        "results": mature_results(report, state.lag_days),
+        "campaign_names": {c.id: c.name for c in campaigns},
         "conventions": convention_calendar(db, today),
         "linkedin_ready": ready(settings, "linkedin_ads"),
         "linkedin_auth": db.get(AdAuthorization, "linkedin_ads"),
         "linkedin_static": bool(settings.ads_linkedin_token.get_secret_value()),
-        "policy": policy(db),
-        "campaigns": db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all(),
+        "policy": state,
+        "campaigns": campaigns,
         "lines": db.scalars(select(AdLine).order_by(AdLine.platform, AdLine.location)).all(),
         "decisions": db.scalars(select(AdDecision).order_by(AdDecision.week.desc()).limit(100)).all(),
-        "report": db.scalar(select(AdReport).order_by(AdReport.week.desc()).limit(1)),
+        "report": report,
         "events": db.scalars(
             select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
         ).all(),
@@ -66,6 +139,8 @@ def dashboard(db, settings):
         "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all(),
         "creatives": db.scalars(select(AdCreative).limit(100)).all(),
         "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all(),
+        "action_label": action_label,
+        "style_tags": sorted(experiments.STYLE_FIELDS),
     }
 
 
@@ -147,11 +222,24 @@ def install(app, settings, db_session, csrf):
         return RedirectResponse("/admin/ads", status_code=303)
 
 
+def usd_cents(value):
+    """A dollar amount typed in the form, as whole cents. Unreadable text is left for validation to report."""
+    text = str(value).strip().replace(",", "").removeprefix("$")
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        return text
+    return str(int((amount * 100).to_integral_value(ROUND_HALF_UP))) if amount.is_finite() else text
+
+
 async def _form(request: Request):
     form = await request.form()
     values = dict(form)
     if "stage_choice" in form:
         values["stages"] = ",".join(form.getlist("stage_choice"))
+    # Amounts are entered in dollars; the optimizer stores USD cents.
+    for key in [k for k in values if k.startswith("usd_")]:
+        values[key.removeprefix("usd_")] = usd_cents(values.pop(key))
     return values
 
 
@@ -215,7 +303,7 @@ def perform(db, settings, action, f, request):
             db.refresh(d)
             proposed = int(f["daily_cents"])
             if proposed < 0 or proposed > 2_000_000_000:
-                raise ValueError("Enter a daily budget in cents.")
+                raise ValueError("Enter a daily budget in dollars.")
             d.reason = d.reason | {"human_daily_cents": proposed, "compared_by": actor}
             audit(db, actor, "human_comparison", key, {"human": proposed, "optimizer": d.after})
         elif action in {"approve", "reconcile", "reject", "pause"}:
@@ -268,9 +356,15 @@ def perform(db, settings, action, f, request):
                     db, settings, row, AdsAPI(db, settings, required(db, AdLine, row.line_id), client), actor
                 )
         elif action == "experiment":
-            experiments.propose_experiment(
-                db, experiments.ExperimentInput.model_validate_json(f["data"]), today, actor
-            )
+            if "data" in f:
+                spec = experiments.ExperimentInput.model_validate_json(f["data"])
+            else:
+                fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin")
+                assets = [a.strip() for a in f.get("variant_asset_ids", "").split(",") if a.strip()]
+                spec = experiments.ExperimentInput.model_validate(
+                    {k: f[k].strip() for k in fields if f.get(k, "").strip()} | {"variant_asset_ids": assets}
+                )
+            experiments.propose_experiment(db, spec, today, actor)
         elif action in {"variants", "bind", "conclude", "playbook"}:
             e = required(db, AdExperiment, key)
             if action == "variants":

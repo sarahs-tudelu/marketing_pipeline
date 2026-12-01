@@ -2,6 +2,32 @@
 
 Open **Ads optimizer** in the Studio sidebar. The application code lives in `social/ads` so the web app and worker can use Studio's database sessions, campaign records, asset bytes, facts versions, review checks, credentials, usage reporting and alerts.
 
+The page opens with **How the optimizer works**: the six steps (collect results, check data health, plan the week, review, apply and verify, learn and expand) and where each one stands now. Each section explains its purpose. **How the numbers are calculated** defines every metric the page shows. Budget amounts are entered in dollars and stored as USD cents.
+
+## How the code is organized
+
+| Module | What it does |
+| --- | --- |
+| `web.py` | Ads page data, form actions, the creative delivery packet and tagged tracking links |
+| `models.py` | Tables for budget controls, lines, daily results, leads, weekly decisions and reports, experiments, playbook, creatives, signals and the activity log |
+| `data.py` | Budget controls, line registration, daily reporting rows, CRM lead import, UTM tracking links and the activity log |
+| `providers.py` | Each platform's USD reporting (spend, impressions, clicks, conversions) and daily budget reads and writes |
+| `linkedin.py` | LinkedIn Advertising member authorization and token refresh |
+| `crm.py` | Qualified-lead import from the Tudelu CRM through the admin session or a service feed |
+| `jobs.py` | The worker's daily run: reporting, CRM, experiment stop rules, events, flight limits, the weekly plan and review, and permitted budget writes |
+| `allocation.py` | The weekly plan: daily pool pacing, health flags, the cost-per-lead model, proposals, write authorization and provider readback |
+| `review.py` | The plan shared with the weekly review (health, pacing, network shares, eligible proposals), the convention calendar and saving the review |
+| `research.py` | The weekly Claude review agent, its tools and limits, and trend signals |
+| `events.py` | Event discovery, official-source corroboration, event flight budgets and targeting |
+| `flights.py` | Staging confirmed event placements as paused provider lines |
+| `limits.py` | Stopping event and test lines at their date or spend limit |
+| `creative.py` | Promotion candidates, paid-use review, paused promotions and event-only drafts |
+| `trafficking.py` | Ad-only creative payloads with checked media for each platform |
+| `experiments.py` | Style tags, matched splits, the stop rule and approved style guidance |
+| `demo.py` | The local sample workspace |
+
+The Convention ads page (`social/conventions.py`, `convention_sources.py`, `convention_delivery.py`, `convention_web.py`) finds shows and schedules Meta venue flights; the optimizer reads its calendar.
+
 ## Local sample
 
 From the marketing pipeline workspace, run this PowerShell command.

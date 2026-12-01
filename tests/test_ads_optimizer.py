@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -517,10 +518,38 @@ def test_admin_ads_csrf_and_sample_ui(db, settings, portfolio):
         res = c.get("/admin/ads")
         assert res.status_code == 200 and "Sample construction expo" in res.text and "$4,000.00" in res.text
         assert c.post("/forms/ads/stop", data={"stopped": "true"}).status_code == 403
-        import re
-
         csrf = re.search(r'name="csrf" value="([^"]+)"', res.text)[1]
         assert "Resume ad changes" in c.post("/forms/ads/stop", data={"csrf": csrf, "stopped": "true"}).text
+
+
+def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfolio):
+    from social.ads.web import action_label, usd_cents
+
+    assert [usd_cents(v) for v in ("12.345", "$1,000", "0", "abc")] == ["1235", "100000", "0", "abc"]
+    assert action_label("readback") == "Provider budget read back" and action_label("event_tentative")
+    allocation.plan_week(db, portfolio)
+    db.commit()
+    decision = db.scalar(select(AdDecision).order_by(AdDecision.line_id))
+    source = db.scalar(select(AdExperiment)).source_id
+    with TestClient(create_app(settings)) as c:
+        page = c.get("/admin/ads").text
+        for text in ("How the optimizer works", "Weekly budget allocation", "chance of being cheapest",
+                     "How the numbers are calculated", "Tracking freeze", "Experiment result"):
+            assert text in page
+        assert "</strong> ? " not in page  # The old separators were mis-encoded.
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        controls = {"csrf": csrf, "usd_monthly_cents": "4100.50", "usd_event_cents": "600", "usd_daily_floor": "1",
+                    "usd_approval_cents": "50", "reserve_percent": "12", "platform_percent": "60", "lag_days": "7",
+                    "mode": "recommend"}
+        c.post("/forms/ads/policy", data=controls)
+        c.post("/forms/ads/compare", data={"csrf": csrf, "id": decision.id, "usd_daily_cents": "36.5"})
+        c.post("/forms/ads/experiment", data={"csrf": csrf, "source_id": source, "tag": "hook", "value": "problem",
+                                              "usd_cap_cents": "1.00", "hypothesis": "A problem-first hook works."})
+    db.expire_all()
+    assert policy(db).monthly_cents == 410050
+    assert db.get(AdDecision, decision.id).reason["human_daily_cents"] == 3650
+    added = db.scalar(select(AdExperiment).where(AdExperiment.hypothesis == "A problem-first hook works."))
+    assert added and added.cap_cents == 100 and added.variant["hook"] == "problem"
 
 
 @pytest.mark.parametrize("platform", ["facebook", "instagram", "linkedin", "x", "pinterest", "tiktok"])
@@ -691,3 +720,11 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
             assert json.loads(r.content)[0]["budget_in_micro_currency"] == 30000000
         if platform == "x":
             assert r.url.params["daily_budget_amount_local_micro"] == "30000000"
+
+
+def test_empty_ads_page_explains_what_is_missing(db, settings):
+    with TestClient(create_app(settings)) as c:
+        page = c.get("/admin/ads")
+    assert page.status_code == 200
+    assert "No advertising lines registered yet" in page.text and "No review this week yet" in page.text
+    assert "Proposals appear once the budget is set" in page.text
