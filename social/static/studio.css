@@ -270,6 +270,7 @@ pre{overflow:auto;padding:16px;font-family:var(--mono);font-size:12.5px;white-sp
 .status-strip strong{font-size:20px;font-weight:600}
 .page-actions{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
 .page-actions .intro{margin:0}
+.library-actions{display:flex;flex-wrap:wrap;gap:10px}
 .inline-actions{margin-top:0}
 
 /* Post review */

@@ -22,8 +22,12 @@ def test_automation_switch_persists_and_overrides_environment(db, settings, capl
     control = db.get(Control, 1)
     assert control.automation_enabled is None and settings.automates_posts(control)
     with TestClient(create_app(settings)) as client:
-        assert 'id="automation-controls"' in client.get("/admin/automation").text
-        assert 'href="/admin/automation">Manage</a>' in client.get("/").text
+        settings_page = client.get("/admin/automation")
+        assert settings_page.url.path == "/admin/connections"
+        assert 'id="automation-controls"' in settings_page.text
+        assert settings_page.text.count('action="/forms/live-platform"') == len(settings_page.context["connections"])
+        assert 'action="/oauth/x/connect"' in settings_page.text
+        assert 'href="/admin/connections#automation-controls">Manage</a>' in client.get("/").text
         assert client.post("/forms/automation", data={"enabled": "false"}).status_code == 403
         token = client.get("/api/session").json()["csrf"]
         assert client.post("/forms/automation", data={"csrf": token, "enabled": "invalid"}).status_code == 400

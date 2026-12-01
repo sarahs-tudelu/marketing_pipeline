@@ -72,7 +72,7 @@ def error_for(response, body, irreversible=False, *, platform=None):
         and "scope" in str(body.get("message", "")).lower()
     ):
         return PublishError(
-            "policy", "Reconnect Pinterest in Connections and grant the requested publishing permissions."
+            "policy", "Reconnect Pinterest in Automation & connections and grant the requested publishing permissions."
         )
     if status == 401 or code in {190, "access_token_invalid"}:
         return PublishError("auth", "Platform credentials expired or invalid")

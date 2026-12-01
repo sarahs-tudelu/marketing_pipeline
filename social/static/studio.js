@@ -435,6 +435,21 @@
       document.querySelectorAll(`input[type="checkbox"][form="${all.dataset.tickAll}"]`).forEach((box) => { box.checked = all.checked; });
     });
   });
+  const libraryCompose = document.querySelector("[data-library-compose]");
+  if (libraryCompose) {
+    const composer = libraryCompose.href;
+    function updatePostSelection() {
+      const selected = document.querySelectorAll("[data-post-asset]:checked");
+      const url = new URL(composer);
+      selected.forEach((box) => url.searchParams.append("asset_id", box.value));
+      libraryCompose.href = url.href;
+      libraryCompose.textContent = selected.length
+        ? `Create post with ${selected.length} ${selected.length === 1 ? "file" : "files"}` : "Create post";
+    }
+    document.getElementById("library").addEventListener("change", updatePostSelection);
+    window.addEventListener("pageshow", updatePostSelection);
+    updatePostSelection();
+  }
 
   // A link to a closed part opens it, so the jump lands on that part's prompt and button.
   function openPart(hash) {

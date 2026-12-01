@@ -4,7 +4,6 @@
   <form method="post" action="/forms/automation">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="enabled" value="{{ 'false' if automation_enabled else 'true' }}">
-    <input type="hidden" name="return_to" value="/admin/automation">
     <button role="switch" aria-checked="{{ 'true' if automation_enabled else 'false' }}" class="primary">
       {{ 'Turn off automatic posts' if automation_enabled else 'Enable automatic posts' }}
     </button>
@@ -12,18 +11,52 @@
   <p class="muted">When off, you can prepare and schedule posts manually. Create now requests, work already in progress and queued media jobs can finish. Already scheduled posts can still publish; use <b>Stop all publishing</b> to stop delivery too.</p>
   {% if control.killed %}<p class="muted">The global stop is active. Enabling automatic posts does not resume the pipeline.</p>{% endif %}
 </section>
-<section><h2>Platform controls</h2>
-  <p>Live posting applies when posts are scheduled. Posts already scheduled as simulated stay simulated. Turning live posting off stops further live requests; a request already sent may finish.</p>
+<section id="platforms"><h2>Platform accounts</h2>
+  <p>Connect each company account and choose how it publishes. Live posting applies to newly scheduled posts. Turning it off stops further live requests. A request already sent may finish.</p>
   <div class="platform-grid">{% for c in connections %}<article class="card">
-    <h3>{{ c.account.platform|title }}</h3>
+    <h3>{{ c.account.platform|platform }}</h3>
+    <span class="status {{ 'approved' if c.connected else 'held' }}">{{ 'Connected' if c.connected else 'Not connected' }}</span>
+    <p>{{ c.account.external_id or 'No account selected' }}</p>
+    {% if c.account.auth_error %}<small>{{ c.account.auth_error }}</small>{% endif %}
+    {% if c.account.expires_at %}<small>Access expires {{ c.account.expires_at }} UTC</small>{% endif %}
+    {% if c.account.refresh_expires_at %}<small>Refresh expires {{ c.account.refresh_expires_at }} UTC</small>{% endif %}
+    {% if c.account.platform in ['facebook','instagram'] %}
+      <a href="#meta" class="button">Connect with System User</a>
+    {% else %}
+      <form method="post" action="/oauth/{{ c.account.platform }}/connect">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="primary" {{ 'disabled' if not c.oauth_ready else '' }}>Connect {{ c.account.platform|platform }}</button>
+      </form>
+      {% if not c.oauth_ready %}<small>Configure the app URL and client credentials{{ ' and PINTEREST_BOARD_ID' if c.account.platform == 'pinterest' else '' }} to connect.</small>{% endif %}
+    {% endif %}
     <p>{{ 'Paused' if c.account.paused else 'Ready' }} · {{ 'Simulated delivery' if c.dry else 'Live delivery' }}</p>
-    {% with return_to='/admin/automation' %}{% include 'live_toggle.html' %}{% endwith %}
+    {% include 'live_toggle.html' %}
     <form method="post" action="/forms/control">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="platform" value="{{ c.account.platform }}">
-      <input type="hidden" name="return_to" value="/admin/automation">
       <input type="hidden" name="enabled" value="{{ 'false' if c.account.paused else 'true' }}">
       <button {{ 'disabled' if c.account.paused and c.live_enabled and c.permission_error else '' }}>{{ 'Resume' if c.account.paused else 'Pause' }}</button>
     </form>
+    {% if c.connected %}
+    <form method="post" action="/forms/disconnect/{{ c.account.platform }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button>Disconnect &amp; pause</button>
+    </form>
+    {% endif %}
   </article>{% endfor %}</div>
+</section>
+<section id="meta"><h2>Connect Facebook &amp; Instagram</h2>
+  <p>Use a Meta System User with access to Tudelu's Page and linked professional Instagram account.</p>
+  <p>The app loads <code>META_SYSTEM_USER_TOKEN</code>, <code>META_PAGE_ID</code> and <code>INSTAGRAM_USER_ID</code> at startup. Restart web and worker after changing the environment.</p>
+  {% if settings.meta_system_user_token.get_secret_value() and settings.meta_page_id and settings.instagram_user_id %}
+  <form method="post" action="/forms/import-meta">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary">Connect from environment</button>
+  </form>
+  <p class="muted">Use this to retry validation or reconnect after a disconnect.</p>
+  {% endif %}
+  <form method="post" action="/forms/meta">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>System User token<input name="token" type="password" autocomplete="new-password" required></label>
+    <div class="two"><label>Facebook Page ID<input name="page_id" required></label><label>Instagram user ID<input name="instagram_id" required></label></div>
+    <button class="primary">Validate &amp; save connection</button>
+  </form>
 </section>

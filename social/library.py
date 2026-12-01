@@ -267,6 +267,10 @@ def pickable(asset):
     return asset.removed_at is None and not is_copy(asset) and not (asset.tags or {}).get("brand_logo")
 
 
+def can_compose_with(asset):
+    return pickable(asset) and kind(asset) in {"photo", "video"}
+
+
 def _uses(db):
     """Everything that can point at a file: posts' media, media jobs, and other files' tags."""
     posts = [set(ids or []) for ids in db.scalars(select(Post.asset_ids))]

@@ -162,7 +162,7 @@ class CreativeBrief(BaseModel):
         if set(self.platforms) & REAL_MEDIA_ONLY and self.operation not in {"real", "mixed"}:
             raise ValueError(
                 "Pinterest only posts real photos and videos from Google Drive. Choose Real project or a varied "
-                "campaign, or create Pinterest posts from Post from library media."
+                "campaign, or choose Create post in the Asset library for Pinterest."
             )
         if self.operation == "audio" and self.create_posts:
             raise ValueError("Save audio to the library, or add it as a video soundtrack")

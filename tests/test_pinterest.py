@@ -287,7 +287,7 @@ def test_old_permission_requires_reconnect_before_resuming_live_pinterest(db, se
     with TestClient(create_app(settings), base_url=settings.app_base_url) as client:
         form = {"csrf": client.get("/api/session").json()["csrf"], "platform": "pinterest", "enabled": "false"}
         for url in ("/admin/connections", "/admin/automation"):
-            assert "Reconnect Pinterest in Connections to grant boards:write." in client.get(url).text
+            assert "Reconnect Pinterest in Automation &amp; connections to grant boards:write." in client.get(url).text
         response = client.post("/forms/control", data=form)
         assert response.status_code == 400 and "boards:write" in response.text
         db.refresh(account)

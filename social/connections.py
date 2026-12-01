@@ -99,7 +99,7 @@ def pinterest_scope_error(scope):
     required = set(OAUTH["pinterest"]["scope"].split(","))
     missing = required - set((scope or "").replace(",", " ").split())
     if missing:
-        return "Reconnect Pinterest in Connections to grant " + ", ".join(sorted(missing)) + "."
+        return "Reconnect Pinterest in Automation & connections to grant " + ", ".join(sorted(missing)) + "."
     return ""
 
 

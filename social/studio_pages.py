@@ -26,7 +26,18 @@ from .idea_plan import (
     shot_seconds,
     work_summary,
 )
-from .library import KINDS, ORIGINS, SORTS, clock, is_copy, library_page, pickable, picker, products
+from .library import (
+    KINDS,
+    ORIGINS,
+    SORTS,
+    can_compose_with,
+    clock,
+    is_copy,
+    library_page,
+    pickable,
+    picker,
+    products,
+)
 from .media_changes import options as change_options
 from .media_queue import campaign_wait_reason, in_progress_count, queue_contents
 from .models import (
@@ -302,6 +313,7 @@ def page_context(
             library_products=products,
             library_is_copy=is_copy,
             library_clock=clock,
+            can_compose_with=can_compose_with,
         )
     elif view in {"compose", "media-studio", "create", "plan"}:
         assets = db.scalars(select(Asset).where(Asset.removed_at.is_(None)).order_by(Asset.created_at.desc()))
@@ -359,7 +371,7 @@ def page_context(
 
         context.update(convention_context(db, settings, request.query_params))
     elif view == "compose":
-        context["compose_picker"] = picker([a for a in context["assets"] if pickable(a)])
+        context["compose_picker"] = picker([a for a in context["assets"] if can_compose_with(a)])
     elif view == "media-studio":
         context["editing_campaign"] = editing_campaign
         if not editing_campaign:

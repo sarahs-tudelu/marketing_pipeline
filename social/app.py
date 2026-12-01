@@ -351,13 +351,16 @@ def create_app(settings=None):
 
     @app.get("/admin/{view}", response_class=HTMLResponse)
     def admin(view: str, request: Request, db: DB):
+        if view == "automation":
+            return RedirectResponse("/admin/connections#automation-controls", status_code=303)
+        if view == "compose":
+            return RedirectResponse("/admin/assets/compose", status_code=303)
         if view not in {
             "connections",
             "queues",
             "assets",
             "upload",
             "facts",
-            "compose",
             "analytics",
             "conventions",
             "ads",
@@ -365,7 +368,6 @@ def create_app(settings=None):
             "media-queue",
             "published-posts",
             "media-studio",
-            "automation",
             "usage",
         }:
             raise HTTPException(404)
@@ -379,6 +381,10 @@ def create_app(settings=None):
         await run_in_threadpool(sync_usage, db, settings)
         query = f"?days={days}" if days.isdigit() and int(days) in USAGE_PERIODS else ""
         return RedirectResponse("/admin/usage" + query, status_code=303)
+
+    @app.get("/admin/assets/compose", response_class=HTMLResponse)
+    def library_composer(request: Request, db: DB):
+        return page(request, db, "compose", asset_form={"asset_ids": request.query_params.getlist("asset_id")})
 
     @app.get("/admin/assets/{asset_id}/edit", response_class=HTMLResponse)
     def edit_media(asset_id: str, request: Request, db: DB):
@@ -700,7 +706,7 @@ def create_app(settings=None):
             if set(values["platforms"]) & REAL_MEDIA_ONLY and not real:
                 raise ValueError(
                     "Pinterest only posts real photos and videos from Google Drive. Choose Real project, or "
-                    "create Pinterest posts from Post from library media."
+                    "choose Create post in the Asset library for Pinterest."
                 )
             if real:
                 actor = request.state.actor
@@ -1250,7 +1256,7 @@ def create_app(settings=None):
     def compose_post(db, values):
         asset_ids = values["asset_ids"]
         assets = load_assets(db, asset_ids)
-        if not assets or None in assets:
+        if not assets or any(asset is None or asset.removed_at is not None for asset in assets):
             raise ValueError("Choose a photo or video from the asset library")
         if values["platform"] in REAL_MEDIA_ONLY:
             # Real Drive media only; a resized copy is made when the original doesn't fit the platform.
@@ -1501,7 +1507,7 @@ def create_app(settings=None):
         control.automation_enabled = value == "true"
         db.commit()
         event("automation_changed", enabled=control.automation_enabled, actor=request.state.actor)
-        return RedirectResponse(return_to(form, "/admin/automation"), status_code=303)
+        return RedirectResponse(return_to(form, "/admin/connections#automation-controls"), status_code=303)
 
     @app.post("/forms/control", dependencies=mutation)
     async def control(request: Request, db: DB):
@@ -1522,7 +1528,7 @@ def create_app(settings=None):
             db.commit()
         else:
             set_kill(db, form["enabled"] == "true", request.state.actor)
-        return RedirectResponse(return_to(form, "/admin/automation" if form.get("platform") else "/"), status_code=303)
+        return RedirectResponse(return_to(form, "/admin/connections" if form.get("platform") else "/"), status_code=303)
 
     @app.post("/forms/facts", dependencies=mutation)
     async def facts_editor(request: Request, db: DB):

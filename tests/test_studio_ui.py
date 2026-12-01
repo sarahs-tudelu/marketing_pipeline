@@ -795,7 +795,7 @@ def test_idea_page_on_a_phone(db, settings):
             # On any page the current menu item is scrolled fully into view.
             await page.goto("http://studio.test/admin/connections")
             await page.evaluate("document.fonts.ready.then(() => true)")
-            await playwright.expect(page.get_by_role("link", name="Connections", exact=True)).to_be_in_viewport(ratio=1)
+            await playwright.expect(page.get_by_role("link", name="Automation & connections", exact=True)).to_be_in_viewport(ratio=1)
             assert not errors
             await browser.close()
 

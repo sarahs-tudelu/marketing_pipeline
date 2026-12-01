@@ -11,7 +11,7 @@ from test_idea_plans import facts, logo  # noqa: F401
 from test_library import library
 
 from social.app import create_app
-from social.models import Asset
+from social.models import Asset, Post
 
 pytestmark = pytest.mark.skipif(not os.getenv("BROWSER_BINARY"), reason="BROWSER_BINARY is not configured")
 
@@ -84,6 +84,21 @@ def test_media_picker_and_library_filters_in_browser(db, settings, tmp_path, fac
             await playwright.expect(extra.locator("li").filter(has_text="concept.jpg")).to_have_count(0)
             await page.screenshot(path=str(capture / "real-plan-picker.png"), full_page=True)
             await page.goto("http://studio.test/admin/assets")
+            nav = page.get_by_role("navigation", name="Main")
+            await playwright.expect(nav.locator('a[href="/admin/compose"]')).to_have_count(0)
+            await page.get_by_label("Choose " + terrace.original_name, exact=True).check()
+            await page.get_by_label("Choose " + video.original_name, exact=True).check()
+            await page.get_by_role("link", name="Create post with 2 files").click()
+            await playwright.expect(page.locator('#compose-library input:checked')).to_have_count(2)
+            await page.get_by_role("link", name="Back to asset library").click()
+            await page.get_by_role("row").filter(has_text=terrace.original_name).get_by_role("link", name="Create post").click()
+            await playwright.expect(nav.get_by_role("link", name="Asset library")).to_have_attribute("aria-current", "page")
+            form = page.locator('form[action="/forms/posts"]')
+            await playwright.expect(form.get_by_label(terrace.original_name, exact=False)).to_be_checked()
+            await form.get_by_label("Campaign").fill("Library terrace")
+            await form.get_by_role("button", name="Create draft").click()
+            await playwright.expect(page.get_by_role("heading", name="Library terrace")).to_be_visible()
+            await page.goto("http://studio.test/admin/assets")
             filters = page.get_by_role("search", name="Filter the library")
             await filters.get_by_label("Type").select_option("video")
             await page.wait_for_url("**/admin/assets?*type=video*")
@@ -102,5 +117,6 @@ def test_media_picker_and_library_filters_in_browser(db, settings, tmp_path, fac
     with TestClient(create_app(settings), base_url="http://studio.test") as client:
         asyncio.run(exercise(client))
     db.expire_all()
+    assert db.query(Post).filter_by(campaign="Library terrace").one().asset_ids == [terrace.id]
     assert db.get(Asset, video.id) is not None
     assert not [a for a in db.query(Asset).all() if a.source == "ai_generated"]
