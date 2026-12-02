@@ -529,7 +529,6 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .k-pinterest{--series:#6a4ce2}
 .k-google{--series:#18497a}
 .k-microsoft{--series:#55751e}
-.k-amazon{--series:#955314}
 .k-chatgpt{--series:#426861}
 .k-reddit{--series:#bb402e}
 .dash-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin:0 0 18px}

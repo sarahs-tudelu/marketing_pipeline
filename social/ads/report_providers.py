@@ -1,10 +1,7 @@
 """Advertiser APIs that prepare downloadable daily performance reports."""
 
 import csv
-import gzip
 import io
-import json
-import re
 import zipfile
 from urllib.parse import urlsplit
 
@@ -160,93 +157,3 @@ class MicrosoftAds(CampaignAPI):
                 )
         return rows
 
-
-class AmazonAds(CampaignAPI):
-    base = "https://advertising-api.amazon.com"
-    media_type = "application/vnd.spCampaign.v3+json"
-
-    def __init__(self, db, settings, line, client):
-        super().__init__(db, settings, line, client)
-        self.headers["Amazon-Advertising-API-ClientId"] = settings.amazon_ads_client_id
-        profile = self.request("GET", self.base + "/v2/profiles/" + line.account)
-        match_id(profile["profileId"], line.account)
-        usd(profile["currencyCode"])
-        self.headers["Amazon-Advertising-API-Scope"] = line.account
-
-    def campaign_request(self, method, suffix, data):
-        headers = {"Content-Type": self.media_type, "Accept": self.media_type}
-        return self.request(method, self.base + "/sp/campaigns" + suffix, json=data, headers=headers)
-
-    def campaign(self):
-        data = self.campaign_request(
-            "POST", "/list", {"campaignIdFilter": {"include": [self.line.report_id]}}
-        )
-        if len(data["campaigns"]) != 1 or data.get("nextToken"):
-            raise ValueError("Select a Sponsored Products campaign in the registered profile.")
-        row = data["campaigns"][0]
-        match_id(row["campaignId"], self.line.report_id)
-        return row
-
-    def budget(self, line, *, include_paused=False):
-        row = self.campaign()
-        if row["budget"]["budgetType"] != "DAILY":
-            raise ValueError("Select an Amazon campaign with a daily budget.")
-        return cents(row["budget"]["budget"]) if include_paused or row["state"] == "ENABLED" else 0
-
-    def set_budget(self, line, amount):
-        self.budget(line)
-        fields = (
-            {"budget": {"budget": amount / 100, "budgetType": "DAILY"}} if amount else {"state": "PAUSED"}
-        )
-        data = self.campaign_request("PUT", "", {"campaigns": [{"campaignId": line.budget_id, **fields}]})
-        if data["campaigns"].get("error") or not data["campaigns"].get("success"):
-            raise ValueError("Amazon Ads rejected the campaign update.")
-
-    def submit_report(self, start, end):
-        self.campaign()
-        data = {
-            "name": f"Studio SP {start} to {end}",
-            "startDate": str(start),
-            "endDate": str(end),
-            "configuration": {
-                "adProduct": "SPONSORED_PRODUCTS",
-                "reportTypeId": "spCampaigns",
-                "groupBy": ["campaign"],
-                "timeUnit": "DAILY",
-                "format": "GZIP_JSON",
-                "columns": ["date", "campaignId", "impressions", "clicks", "cost", "purchases7d"],
-            },
-        }
-        response = self.send(
-            "POST",
-            self.base + "/reporting/reports",
-            json=data,
-            headers={"Content-Type": "application/vnd.createasyncreportrequest.v3+json"},
-        )
-        if response.is_success:
-            return response.json()["reportId"]
-        if response.status_code == 425:
-            # Amazon returns the existing report ID when a profile already requested this exact report.
-            match = re.search(
-                r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b",
-                str(response.json().get("detail", "")),
-            )
-            if match:
-                return match.group()
-        raise ValueError(f"Amazon report request returned HTTP {response.status_code}.")
-
-    def fetch_report(self, report_id):
-        result = self.request("GET", self.base + "/reporting/reports/" + report_id)
-        if result["status"] in {"PENDING", "PROCESSING"}:
-            return None
-        if result["status"] != "COMPLETED":
-            raise ExpiredReport("Amazon could not prepare the report.")
-        with gzip.GzipFile(fileobj=io.BytesIO(download(self.client, result["url"]))) as archive:
-            content = archive.read(32_000_001)
-        if len(content) > 32_000_000:
-            raise ValueError("Amazon report exceeds the supported size.")
-        return [
-            metric(r["date"], cents(r["cost"]), r["impressions"], r["clicks"], r["purchases7d"])
-            for r in json.loads(content)
-            if str(r["campaignId"]) == self.line.report_id
-        ]

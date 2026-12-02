@@ -31,10 +31,10 @@ def li_date(day):
 
 def AdsAPI(db, settings, line, client):
     from .campaign_providers import ChatGPTAds, GoogleAds, RedditAds
-    from .report_providers import AmazonAds, MicrosoftAds
+    from .report_providers import MicrosoftAds
 
     provider = {"google": GoogleAds, "chatgpt": ChatGPTAds, "reddit": RedditAds,
-                "microsoft": MicrosoftAds, "amazon": AmazonAds}.get(line.network, SocialAdsAPI)
+                "microsoft": MicrosoftAds}.get(line.network, SocialAdsAPI)
     return provider(db, settings, line, client)
 
 

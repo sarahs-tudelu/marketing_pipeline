@@ -290,7 +290,7 @@ def credentials_ready(db, settings, network):
     """Whether the server has the advertising credential this network's reporting needs."""
     if network == "chatgpt":
         return bool(settings.openai_ads_api_key.get_secret_value())
-    if network in {"google", "amazon", "microsoft", "reddit"}:
+    if network in {"google", "microsoft", "reddit"}:
         from ..connections import ready
 
         key = network + "_ads"

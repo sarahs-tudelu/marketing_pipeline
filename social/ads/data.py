@@ -115,9 +115,9 @@ def register(db, spec, actor):
         if len(account) != 10 or not account.isascii() or not account.isdigit():
             raise ValueError("Enter the 10-digit Google Ads customer ID.")
         spec = spec.model_copy(update={"account": account})
-    if spec.platform in {"google", "youtube", "amazon", "microsoft", "reddit"}:
+    if spec.platform in {"google", "youtube", "microsoft", "reddit"}:
         ids = [spec.report_id, spec.budget_id]
-        if spec.platform in {"amazon", "microsoft"}:
+        if spec.platform == "microsoft":
             ids.append(spec.account)
         if any(not value.isascii() or not value.isdigit() or value.startswith("0") for value in ids):
             raise ValueError("Use the numeric provider IDs shown in the setup guide.")

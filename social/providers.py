@@ -116,6 +116,8 @@ AD_COPY_INSTRUCTIONS = (
     "live experiment, so follow them closely, even when they ask for something bold, direct, practical, "
     "technical, curious or playful. You may lead with the scene, a benefit, a question, a design or "
     "project challenge, a use case or one standout detail. "
+    "Write for the network: ad_format.platform_guidance says who sees ads there and how their text "
+    "reads. Where style_brief asks for something different, follow style_brief. "
     "Paid copy rules: name what's on offer (Tudelu and the product or system the media shows) in the "
     "first sentence or two, so a stranger knows what the ad is for. When "
     "ad_format.shown_before_more is set, the hook, the product and the reason to click must all fit in "

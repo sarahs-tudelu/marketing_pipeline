@@ -14,7 +14,7 @@ PLATFORMS = ("linkedin", "instagram", "facebook", "x", "tiktok", "pinterest")
 REAL_MEDIA_ONLY = frozenset({"pinterest"})
 OAUTH_CLIENT_ID_FIELDS = frozenset({
     "linkedin_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id",
-    "linkedin_ads_client_id", "google_ads_client_id", "microsoft_ads_client_id", "amazon_ads_client_id",
+    "linkedin_ads_client_id", "google_ads_client_id", "microsoft_ads_client_id",
     "reddit_ads_client_id",
 })
 
@@ -74,8 +74,6 @@ class Settings(BaseSettings):
     microsoft_ads_client_id: str = ""
     microsoft_ads_client_secret: SecretStr = SecretStr("")
     microsoft_ads_developer_token: SecretStr = SecretStr("")
-    amazon_ads_client_id: str = ""
-    amazon_ads_client_secret: SecretStr = SecretStr("")
     reddit_ads_client_id: str = ""
     reddit_ads_client_secret: SecretStr = SecretStr("")
     reddit_ads_user_agent: str = ""
@@ -298,6 +296,8 @@ class Profile(BaseModel):
     ad_max_length: int | None = Field(default=None, gt=0)
     ad_preview_length: int | None = Field(default=None, gt=0)
     ad_headline_length: int = Field(default=0, ge=0)
+    # Who sees ads on this network and how their text reads. Only the paid ad writer receives it.
+    ad_guidance: str = Field(default="", max_length=1500)
 
     @model_validator(mode="after")
     def limits(self):

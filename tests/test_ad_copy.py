@@ -57,9 +57,14 @@ def test_ad_copy_has_its_own_brief_and_no_hashtags_or_links(db, settings, assets
     context = provider.contexts[-1]
     assert context["content_destination"] == PAID_DESTINATION
     assert context["hashtag_rules"] == {"brand": [], "content_slots": 0}
+    guidance = profiles(settings)["facebook"].ad_guidance
     assert context["ad_format"] == {
         "primary_text_limit": 5000, "shown_before_more": 125, "headline_limit": 40, "button": "Learn more",
+        "platform_guidance": guidance,
     }
+    # Each network has its own ad guidance, kept out of the shared profile.
+    assert "Homeowners" in guidance and "ad_guidance" not in context["profile"]
+    assert len({p.ad_guidance for p in profiles(settings).values()}) == len(profiles(settings))
     approach = context["style_brief"]["approach"]
     assert approach["audience"] == {"value": "general", "means": experiments.AD_COPY["audience"]["general"]}
     assert approach["angle"]["value"] in experiments.AD_COPY["angle"]
@@ -84,6 +89,7 @@ def test_organic_captions_keep_their_voice_and_try_new_shapes(db, settings, asse
     # The paid playbook guides ads only.
     assert "approved_playbook" not in brief and "assigned_style" not in brief
     assert "content_destination" not in provider.contexts[-1]
+    assert "ad_guidance" not in provider.contexts[-1]["profile"]
     assert post.style_tags["tone"] == "plain" and "#Tudelu" in post.caption
 
 

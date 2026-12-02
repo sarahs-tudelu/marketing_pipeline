@@ -45,7 +45,7 @@ The Optimizer only recommends at this stage. Nothing changes on the ad platforms
    - X: the four `ADS_X_*` keys.
    - TikTok: `ADS_TIKTOK_TOKEN` and `ADS_TIKTOK_IDENTITY_ID`.
    - Pinterest: `ADS_PINTEREST_TOKEN`. The organic login has no ads scopes.
-   - For Google Ads, YouTube Ads, Microsoft Advertising, Amazon Ads, ChatGPT Ads and Reddit Ads, use the [developer console setup guide](ad-platform-setup.md).
+   - For Google Ads, YouTube Ads, Microsoft Advertising, ChatGPT Ads and Reddit Ads, use the [developer console setup guide](ad-platform-setup.md).
 
    Copy the variables the Droplet template is missing (`ADS_X_*`, `ADS_TIKTOK_*`, `ADS_PINTEREST_TOKEN`, `ADS_CRM_FEED_*`, `ADS_PREDICTHQ_TOKEN`) from `.env.example`.
 2. Create a Studio campaign. Each advertising line belongs to one.

@@ -73,7 +73,7 @@ def sync_line(db, settings, line, client, today):
     start = earliest
     while start < today - timedelta(days=7) and start in known:
         start += timedelta(days=1)
-    if line.network in {"amazon", "microsoft"}:
+    if line.network == "microsoft":
         queue_report(db, line, start, end)
         advance_report(db, api, line)
         return

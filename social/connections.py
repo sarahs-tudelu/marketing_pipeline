@@ -24,11 +24,6 @@ OAUTH = {
         "token": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         "scope": "https://ads.microsoft.com/msads.manage offline_access",
     },
-    "amazon_ads": {
-        "authorize": "https://www.amazon.com/ap/oa",
-        "token": "https://api.amazon.com/auth/o2/token",
-        "scope": "advertising::campaign_management",
-    },
     "reddit_ads": {
         "authorize": "https://www.reddit.com/api/v1/authorize",
         "token": "https://www.reddit.com/api/v1/access_token",

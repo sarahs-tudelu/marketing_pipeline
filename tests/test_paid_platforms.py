@@ -1,5 +1,4 @@
 import csv
-import gzip
 import io
 import json
 import zipfile
@@ -16,7 +15,7 @@ from social.ads import authorization, crm, jobs
 from social.ads.data import LineInput, register
 from social.ads.insights import credentials_ready
 from social.ads.models import AdDay, AdLine
-from social.ads.platforms import PAID_ONLY
+from social.ads.platforms import AD_PLATFORMS, PAID_ONLY
 from social.ads.providers import AdsAPI
 from social.ads.report_providers import MicrosoftAds
 from social.app import create_app
@@ -65,7 +64,7 @@ def authorize(db, settings, network):
     )
 
 
-@pytest.mark.parametrize("network", ["google", "amazon", "microsoft", "reddit"])
+@pytest.mark.parametrize("network", ["google", "microsoft", "reddit"])
 def test_consent_and_rotating_grant(db, settings, network):
     authorize(db, settings, network)
     platform = network + "_ads"
@@ -148,39 +147,25 @@ def test_native_video_budget_refreshes_portfolio_without_writes(db, settings, mo
     assert not line.active and line.daily_cents == 0
 
 
-@pytest.mark.parametrize("network", ["amazon", "chatgpt"])
-def test_account_lookup_returns_registration_ids(db, settings, monkeypatch, network):
-    authorize(db, settings, network)
+def test_account_lookup_returns_registration_ids(db, settings, monkeypatch):
+    authorize(db, settings, "chatgpt")
 
     def lookup(req):
         assert req.headers["Authorization"] == "Bearer advertiser-key"
-        if network == "amazon":
-            assert req.url.path == "/v2/profiles" and "Amazon-Advertising-API-Scope" not in req.headers
-            return httpx.Response(
-                200,
-                json=[
-                    {
-                        "profileId": 100,
-                        "countryCode": "US",
-                        "currencyCode": "USD",
-                        "accountInfo": {"name": "US"},
-                    },
-                    {
-                        "profileId": 200,
-                        "countryCode": "CA",
-                        "currencyCode": "CAD",
-                        "accountInfo": {"name": "CA"},
-                    },
-                ],
-            )
         assert req.url.path == "/v1/ad_account"
         return httpx.Response(200, json={"id": "adacct_a", "name": "Studio", "currency_code": "USD"})
 
     monkeypatch.setattr(crm, "client", lambda: httpx.Client(transport=httpx.MockTransport(lookup)))
     with TestClient(create_app(settings)) as browser:
-        resp = browser.get("/api/ads/advertisers/" + network)
-        assert resp.status_code == 200
-        assert [row["account"] for row in resp.json()] == (["100"] if network == "amazon" else ["adacct_a"])
+        resp = browser.get("/api/ads/advertisers/chatgpt")
+        assert resp.status_code == 200 and [row["account"] for row in resp.json()] == ["adacct_a"]
+        assert browser.get("/api/ads/advertisers/amazon").status_code == 404
+
+
+def test_amazon_is_not_an_ad_platform(db):
+    assert "amazon" not in AD_PLATFORMS and "amazon_ads" not in connections.OAUTH
+    with pytest.raises(ValueError, match="Select a Studio campaign and platform"):
+        line_for(db, "amazon", "120", "42")
 
 
 @pytest.mark.parametrize("platform", ["google", "youtube", "chatgpt", "reddit"])
@@ -331,10 +316,9 @@ def test_campaign_reporting_and_budget_units(db, settings, platform):
             api.report(DAY, DAY)
 
 
-@pytest.mark.parametrize("network", ["amazon", "microsoft"])
-def test_async_report_survives_restart_and_verifies_download(db, settings, network):
-    line = line_for(db, network, "120", "42")
-    authorize(db, settings, network)
+def test_async_report_survives_restart_and_verifies_download(db, settings):
+    line = line_for(db, "microsoft", "120", "42")
+    authorize(db, settings, "microsoft")
     budget, state, ready = 10, "active", False
     submissions = []
     columns = MicrosoftAds.columns
@@ -351,90 +335,31 @@ def test_async_report_survives_restart_and_verifies_download(db, settings, netwo
         body = json.loads(req.content or b"{}")
         if req.url.host == "download.example":
             assert "authorization" not in req.headers and "developertoken" not in req.headers
-            content = (
-                buf.getvalue()
-                if network == "microsoft"
-                else gzip.compress(
-                    json.dumps(
-                        [
-                            {
-                                "date": str(DAY),
-                                "campaignId": "42",
-                                "cost": "1.50",
-                                "impressions": 30,
-                                "clicks": 2,
-                                "purchases7d": 1,
-                            },
-                            {
-                                "date": str(DAY),
-                                "campaignId": "999",
-                                "cost": 1200,
-                                "impressions": 50,
-                                "clicks": 12,
-                                "purchases7d": 5,
-                            },
-                        ]
-                    ).encode()
-                )
-            )
-            return httpx.Response(200, content=content)
+            return httpx.Response(200, content=buf.getvalue())
         assert req.headers["Authorization"] == "Bearer advertiser-key"
-        if network == "microsoft":
-            assert req.headers["DeveloperToken"] == "ms-developer-token"
-            if path.endswith("/Query"):
-                result = {"Account": {"Id": 120, "CurrencyCode": "USD", "ParentCustomerId": 12}}
-            elif path.endswith("/QueryByIds"):
-                assert req.headers["CustomerId"] == "12" and body["CampaignIds"] == [42]
-                result = {"Campaigns": [{"Id": 42, "DailyBudget": budget, "Status": state[0].upper() + state[1:]}]}
-            elif path.endswith("/Submit"):
-                assert body["ReportRequest"]["Scope"]["Campaigns"] == [{"AccountId": 120, "CampaignId": 42}]
-                submissions.append(body)
-                result = {"ReportRequestId": "42"}
-            elif path.endswith("/Poll"):
-                result = {
-                    "ReportRequestStatus": {
-                        "Status": "Success" if ready else "Pending",
-                        "ReportDownloadUrl": "https://download.example/file",
-                    }
+        assert req.headers["DeveloperToken"] == "ms-developer-token"
+        if path.endswith("/Query"):
+            result = {"Account": {"Id": 120, "CurrencyCode": "USD", "ParentCustomerId": 12}}
+        elif path.endswith("/QueryByIds"):
+            assert req.headers["CustomerId"] == "12" and body["CampaignIds"] == [42]
+            result = {"Campaigns": [{"Id": 42, "DailyBudget": budget, "Status": state[0].upper() + state[1:]}]}
+        elif path.endswith("/Submit"):
+            assert body["ReportRequest"]["Scope"]["Campaigns"] == [{"AccountId": 120, "CampaignId": 42}]
+            submissions.append(body)
+            result = {"ReportRequestId": "42"}
+        elif path.endswith("/Poll"):
+            result = {
+                "ReportRequestStatus": {
+                    "Status": "Success" if ready else "Pending",
+                    "ReportDownloadUrl": "https://download.example/file",
                 }
-            else:
-                assert req.method == "PUT"
-                change = body["Campaigns"][0]
-                budget = change.get("DailyBudget", budget)
-                state = change.get("Status", state).lower()
-                result = {"PartialErrors": []}
-        elif path.endswith("/profiles/120"):
-            result = {"profileId": 120, "currencyCode": "USD"}
+            }
         else:
-            assert req.headers["Amazon-Advertising-API-Scope"] == "120"
-            if path.endswith("/list"):
-                assert body["campaignIdFilter"]["include"] == ["42"]
-                result = {
-                    "campaigns": [
-                        {
-                            "campaignId": "42",
-                            "state": "ENABLED" if state == "active" else "PAUSED",
-                            "budget": {"budgetType": "DAILY", "budget": budget},
-                        }
-                    ]
-                }
-            elif path.endswith("/reports"):
-                assert body["configuration"]["reportTypeId"] == "spCampaigns"
-                submissions.append(body)
-                result = {"reportId": "42"}
-            elif path.endswith("/reports/42"):
-                result = {
-                    "status": "COMPLETED" if ready else "PROCESSING",
-                    "url": "https://download.example/file",
-                }
-            else:
-                assert req.method == "PUT"
-                change = body["campaigns"][0]
-                if "budget" in change:
-                    budget = change["budget"]["budget"]
-                else:
-                    state = change["state"].lower()
-                result = {"campaigns": {"success": [{"campaignId": "42"}]}}
+            assert req.method == "PUT"
+            change = body["Campaigns"][0]
+            budget = change.get("DailyBudget", budget)
+            state = change.get("Status", state).lower()
+            result = {"PartialErrors": []}
         return httpx.Response(200, json=result)
 
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
@@ -442,9 +367,8 @@ def test_async_report_survives_restart_and_verifies_download(db, settings, netwo
         assert api.budget(line) == 1000
         api.set_budget(line, 975)
         assert api.budget(line) == 975
-        if network == "microsoft":
-            state = "BudgetPaused"
-            assert api.budget(line) == 975
+        state = "BudgetPaused"
+        assert api.budget(line) == 975
         api.set_budget(line, 0)
         assert api.budget(line) == 0
         jobs.queue_report(db, line, DAY, DAY + timedelta(days=1))

@@ -52,8 +52,6 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `MICROSOFT_ADS_CLIENT_ID` | `(unset)` | Microsoft Entra application ID for Microsoft Advertising. |
 | `MICROSOFT_ADS_CLIENT_SECRET` | `(unset secret)` | Microsoft Entra application client secret value. |
 | `MICROSOFT_ADS_DEVELOPER_TOKEN` | `(unset secret)` | Production token from the Microsoft Advertising Developer Portal. |
-| `AMAZON_ADS_CLIENT_ID` | `(unset)` | Login with Amazon client ID approved for the Amazon Ads API. |
-| `AMAZON_ADS_CLIENT_SECRET` | `(unset secret)` | Secret of the approved Amazon Ads security profile. |
 | `REDDIT_ADS_CLIENT_ID` | `(unset)` | Reddit Ads Manager developer application ID. |
 | `REDDIT_ADS_CLIENT_SECRET` | `(unset secret)` | Secret for the Reddit Ads developer application. |
 | `REDDIT_ADS_USER_AGENT` | `(unset)` | Descriptive Reddit application user agent including version and Reddit username. |
@@ -198,6 +196,12 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `image_height` | `1080` |
 | `video_width` | `1280` |
 | `video_height` | `720` |
+| `ad_max_length` | `null` |
+| `ad_preview_length` | `null` |
+| `ad_headline_length` | `0` |
+| `ad_guidance` | `""` |
+
+The `ad_` fields shape paid ad copy only: its text limit where shorter than a caption, roughly how much shows before "more", the headline limit (0 for none) and the network's ad guidance. See [Ad text guidelines](ad-copy-guidelines.md).
 
 Windows are same-day local clock pairs such as `[[09:00, 12:00], [14:00, 17:00]]`; quote time values in YAML. Overnight windows must be split into same-day ranges. Use IANA time zones. Targets are calendar-day preferences; hard caps use rolling 24-hour windows. Promotional mix uses a seven-day trailing history rounded up for small samples.
 

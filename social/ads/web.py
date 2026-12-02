@@ -184,24 +184,15 @@ def install(app, settings, db_session, csrf):
     def advertiser_ids(network: str, db=Depends(db_session)):
         from .authorization import advertiser_token
         from .campaign_providers import ChatGPTAds
-        from .report_providers import AmazonAds
 
-        if network not in {"amazon", "chatgpt"}:
+        if network != "chatgpt":
             raise HTTPException(404, "Unknown advertiser lookup.")
         with crm.client() as client:
             headers = {"Authorization": "Bearer " + advertiser_token(db, settings, client, network)}
-            if network == "amazon":
-                headers["Amazon-Advertising-API-ClientId"] = settings.amazon_ads_client_id
-                response = client.get(AmazonAds.base + "/v2/profiles", headers=headers)
-                if response.is_success:
-                    return [{"account": str(p["profileId"]), "country": p["countryCode"],
-                             "name": p["accountInfo"].get("name", "")}
-                            for p in response.json() if p["currencyCode"] == "USD"]
-            else:
-                response = client.get(ChatGPTAds.base + "/ad_account", headers=headers)
-                if response.is_success:
-                    row = response.json()
-                    return [{"account": row["id"], "name": row["name"], "currency": row["currency_code"]}]
+            response = client.get(ChatGPTAds.base + "/ad_account", headers=headers)
+            if response.is_success:
+                row = response.json()
+                return [{"account": row["id"], "name": row["name"], "currency": row["currency_code"]}]
         raise HTTPException(502, f"Advertiser lookup returned HTTP {response.status_code}.")
 
     @app.get("/api/ads/lines/{key}/tracking")

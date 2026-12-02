@@ -129,7 +129,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         "platform": post.platform,
         "content_kind": post.kind,
         "product": post.product,
-        "profile": profile.model_dump(),
+        "profile": profile.model_dump(exclude={"ad_guidance"}),
         "campaign": post.campaign,
         "revision_request": revision_request,
         "previous_caption": previous_caption,
@@ -215,6 +215,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
             "shown_before_more": profile.ad_preview_length,
             "headline_limit": profile.ad_headline_length,
             "button": "Learn more" if post.platform in {"facebook", "instagram"} else None,
+            "platform_guidance": profile.ad_guidance,
         }
     from .visual_context import current_summary, ensure_visual_summary
 

@@ -7,6 +7,13 @@ linkedin:
   max_assets: 9
   # Ad intro text shows about 150 characters before "see more"; the tracked link follows the copy.
   ad_preview_length: 150
+  # How paid ad text reads on this network; only the ad writer sees it (docs/ad-copy-guidelines.md).
+  ad_guidance: >-
+    People at work: architects, designers, contractors, developers and facility teams. Open with the
+    project decision or problem the product answers (an entrance, an opening, a room that has to change
+    use), then name Tudelu and the product and give one approved fact that matters to someone specifying
+    or building it. Confident, plain and specific; no emoji, exclamation marks or consumer lifestyle
+    language. There is no headline, so the first 150 characters carry the hook, Tudelu and the product.
 instagram:
   image_height: 1350
   video_width: 720
@@ -24,6 +31,11 @@ instagram:
   # Meta shows about 125 characters of primary text before "more"; headlines sit beside the button.
   ad_preview_length: 125
   ad_headline_length: 40
+  ad_guidance: >-
+    Image first: people look before they read, so the text is a short caption to the picture. One
+    observation about what's on screen, tied to Tudelu and the product, then the reason to click, with
+    the hook in the first line. At most one emoji. The headline names the product and what it's for,
+    like a link title rather than a slogan, and doesn't repeat the first line.
 facebook:
   # Videos publish as Reels (9:16 recommended by Meta's Reels publishing guide).
   video_width: 720
@@ -35,6 +47,11 @@ facebook:
   max_assets: 1
   ad_preview_length: 125
   ad_headline_length: 40
+  ad_guidance: >-
+    Homeowners and business owners scrolling past friends' and family posts, usually on a phone.
+    Friendly and concrete: one scene or question, Tudelu and the product, one reason to click, in short
+    sentences. At most one emoji. The headline names the product and what it's for, like a link title
+    rather than a slogan, and doesn't repeat the first line.
 x:
   max_length: 280
   hashtag_limit: 2
@@ -43,6 +60,10 @@ x:
   max_assets: 4
   # A promoted post carries the tracked link: 23 characters for the link and one for its space.
   ad_max_length: 256
+  ad_guidance: >-
+    One or two short sentences that make a point someone could react to: a sharp observation, a
+    question or one surprising approved detail, with Tudelu and the product named. No thread, no
+    hashtags; the tracked link follows the text.
 tiktok:
   video_width: 720
   video_height: 1280
@@ -60,6 +81,10 @@ tiktok:
   max_assets: 1
   # In-feed ad text; check TikTok's ad_text limit in the Marketing API reference.
   ad_max_length: 100
+  ad_guidance: >-
+    Reads like a creator's caption, not an ad: one spoken-sounding hook about what happens in the video,
+    with Tudelu or the product named. The video tells the story, so don't describe it shot by shot. No
+    hashtags.
 pinterest:
   # Real photos and videos imported from Google Drive only (see social/provenance.py).
   # 2:3 is Pinterest's recommended Pin shape; wider and square media are posted at their own shape.
@@ -77,3 +102,8 @@ pinterest:
   max_assets: 1
   # A promoted Pin's title.
   ad_headline_length: 100
+  ad_guidance: >-
+    People planning a future project and saving ideas. Name the idea and where it fits (a patio, an
+    entrance, a drive-through lane) in the plain words they would search for, then why it's worth
+    saving. Calm and useful, never urgent. The title is a descriptive name for the idea that includes
+    the product, not a slogan.
