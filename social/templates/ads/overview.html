@@ -19,6 +19,7 @@
 <div class="dash-toolbar">
   {{ charts.period_filter('/admin/ads?tab=overview', ins.periods, ins.days) }}
   <p>{{ ins.start }} to {{ ins.end }} · every advertising line · UTC days</p>
+  <a class="button" href="/api/ads/reports/spending.csv?start={{ ins.start }}&amp;end={{ ins.end }}">Download spending CSV</a>
 </div>
 
 {% set period_name = ins.days ~ ' days' %}
