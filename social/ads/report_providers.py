@@ -79,9 +79,14 @@ class MicrosoftAds(CampaignAPI):
 
     def budget(self, line, *, include_paused=False):
         row = self.campaign()
-        if row.get("BudgetId") or row.get("DailyBudget") is None:
+        if int(row.get("BudgetId") or 0) > 0 or row.get("DailyBudget") is None:
             raise ValueError("Select a Microsoft Search campaign with its own daily budget.")
-        return cents(row["DailyBudget"]) if include_paused or row["Status"] == "Active" else 0
+        if row["Status"] in {"Paused", "BudgetAndManualPaused"} and not include_paused:
+            return 0
+        if row["Status"] not in {"Active", "BudgetPaused", "Paused", "BudgetAndManualPaused"}:
+            raise ValueError("Microsoft campaign status does not permit daily budget management.")
+        # BudgetPaused resumes automatically when funds return. Only a manual pause confirms a stop.
+        return cents(row["DailyBudget"])
 
     def set_budget(self, line, amount):
         self.budget(line)

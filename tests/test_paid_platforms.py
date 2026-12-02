@@ -364,7 +364,7 @@ def test_async_report_survives_restart_and_verifies_download(db, settings, netwo
                 result = {"Account": {"Id": 120, "CurrencyCode": "USD", "ParentCustomerId": 12}}
             elif path.endswith("/QueryByIds"):
                 assert req.headers["CustomerId"] == "12" and body["CampaignIds"] == [42]
-                result = {"Campaigns": [{"Id": 42, "DailyBudget": budget, "Status": state.title()}]}
+                result = {"Campaigns": [{"Id": 42, "DailyBudget": budget, "Status": state[0].upper() + state[1:]}]}
             elif path.endswith("/Submit"):
                 assert body["ReportRequest"]["Scope"]["Campaigns"] == [{"AccountId": 120, "CampaignId": 42}]
                 submissions.append(body)
@@ -421,6 +421,9 @@ def test_async_report_survives_restart_and_verifies_download(db, settings, netwo
         assert api.budget(line) == 1000
         api.set_budget(line, 975)
         assert api.budget(line) == 975
+        if network == "microsoft":
+            state = "BudgetPaused"
+            assert api.budget(line) == 975
         api.set_budget(line, 0)
         assert api.budget(line) == 0
         jobs.queue_report(db, line, DAY, DAY + timedelta(days=1))
