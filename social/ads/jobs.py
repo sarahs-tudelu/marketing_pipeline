@@ -82,6 +82,8 @@ def sync_line(db, settings, line, client, today):
         last = min(end, start + timedelta(days=6))
         windows.append((start, last, api.report(start, last)))
         start = last + timedelta(days=1)
+    # Video budgets are managed in Google Ads. Include the latest native commitment in portfolio pacing.
+    video_budget = api.budget(line) if line.platform == "youtube" else None
     locked_policy(db)
     db.refresh(line)
     if line.report_started_at and line.report_started_at > started:
@@ -89,6 +91,8 @@ def sync_line(db, settings, line, client, today):
         return
     for start, last, rows in windows:
         replace_days(db, line, start, last, rows)
+    if video_budget is not None:
+        line.daily_cents, line.active = video_budget, bool(video_budget)
     line.report_started_at = started
     db.commit()
 

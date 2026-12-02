@@ -127,6 +127,27 @@ def test_registration_does_not_enable_organic_posting_or_duplicate_video(db, set
         )
 
 
+def test_native_video_budget_refreshes_portfolio_without_writes(db, settings, monkeypatch):
+    line = line_for(db, "youtube", "1234567890", "42")
+
+    class VideoReport:
+        effective_budget = 3200
+
+        def report(self, start, end):
+            return []
+
+        def budget(self, line):
+            return self.effective_budget
+
+    api = VideoReport()
+    monkeypatch.setattr(jobs, "AdsAPI", lambda *args: api)
+    jobs.sync_line(db, settings, line, None, DAY)
+    assert line.active and line.daily_cents == 3200
+    api.effective_budget = 0
+    jobs.sync_line(db, settings, line, None, DAY)
+    assert not line.active and line.daily_cents == 0
+
+
 @pytest.mark.parametrize("network", ["amazon", "chatgpt"])
 def test_account_lookup_returns_registration_ids(db, settings, monkeypatch, network):
     authorize(db, settings, network)
