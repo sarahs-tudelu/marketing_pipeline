@@ -5,6 +5,8 @@ linkedin:
   tone: warm, confident and conversational; reader-focused, persuasive without corporate jargon
   lead_in: "From the Tudelu team:"
   max_assets: 9
+  # Ad intro text shows about 150 characters before "see more"; the tracked link follows the copy.
+  ad_preview_length: 150
 instagram:
   image_height: 1350
   video_width: 720
@@ -19,6 +21,9 @@ instagram:
   documented_daily_limit: 50  # Lower of conflicting numbers on Meta's current guide.
   image_formats: [image/jpeg]
   max_assets: 10
+  # Meta shows about 125 characters of primary text before "more"; headlines sit beside the button.
+  ad_preview_length: 125
+  ad_headline_length: 40
 facebook:
   # Videos publish as Reels (9:16 recommended by Meta's Reels publishing guide).
   video_width: 720
@@ -28,12 +33,16 @@ facebook:
   tone: friendly and personal; natural questions, relatable language and gentle invitations
   lead_in: "An update from Tudelu:"
   max_assets: 1
+  ad_preview_length: 125
+  ad_headline_length: 40
 x:
   max_length: 280
   hashtag_limit: 2
   tone: punchy, curious and concise; fresh openings and varied punctuation without hype
   lead_in: "Tudelu update:"
   max_assets: 4
+  # A promoted post carries the tracked link: 23 characters for the link and one for its space.
+  ad_max_length: 256
 tiktok:
   video_width: 720
   video_height: 1280
@@ -49,6 +58,8 @@ tiktok:
   min_width: 360
   min_height: 360
   max_assets: 1
+  # In-feed ad text; check TikTok's ad_text limit in the Marketing API reference.
+  ad_max_length: 100
 pinterest:
   # Real photos and videos imported from Google Drive only (see social/provenance.py).
   # 2:3 is Pinterest's recommended Pin shape; wider and square media are posted at their own shape.
@@ -64,3 +75,5 @@ pinterest:
   tone: calm, helpful and inspiring; describe the idea someone could save and come back to, in plain words
   lead_in: "Ideas from Tudelu:"
   max_assets: 1
+  # A promoted Pin's title.
+  ad_headline_length: 100

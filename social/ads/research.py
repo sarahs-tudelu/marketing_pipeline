@@ -10,6 +10,7 @@ from sqlalchemy import select
 from .. import usage
 from ..analytics import published_with_metrics
 from ..db import uid
+from ..facts import headline
 from ..models import Account, FactSheet, Post
 from ..security import Vault
 from .allocation import monday, plan_week
@@ -65,7 +66,8 @@ TOOLS = [
     ),
     dict(
         name="propose_experiment",
-        description="Reserve two equal test arms with one changed style.",
+        description="Reserve two equal test arms with one changed style tag. copy_brief tells the ad "
+        "writer how the variant's copy carries out that change.",
         input_schema=ExperimentInput.model_json_schema(),
     ),
     *[
@@ -110,6 +112,8 @@ def performance(db, today):
             "status": e.status,
             "platform": e.platform,
             "source": e.source_id,
+            "hypothesis": e.hypothesis,
+            "change": {k: v for k, v in e.variant.items() if e.control.get(k) != v},
             "result": e.result,
             "retest_due": e.status in {"winner", "retired"} and today >= e.starts + timedelta(days=90),
         }
@@ -141,10 +145,13 @@ def performance(db, today):
                 "creatives": [
                     {
                         "post": c.post_id,
-                        "tags": style(db, db.get(Post, c.post_id)),
+                        "tags": style(db, ad),
+                        "copy": ad.caption,
+                        "headline": headline(ad.parts),
                         "review": c.evidence.get("delivery_state"),
                     }
                     for c in creatives
+                    for ad in [db.get(Post, c.post_id)]
                 ],
                 "attribution": "line-level aggregate",
             }

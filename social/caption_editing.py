@@ -21,7 +21,12 @@ def facts_for(db, post):
 
 
 def editable_parts(settings, post, facts):
-    parts = [{"text": p["text"], "fact_ids": part_fact_ids(p)} for p in post.parts or []]
+    # An ad's headline keeps its kind, so the editor shows it in its own field.
+    parts = [
+        {"text": p["text"], "fact_ids": part_fact_ids(p)}
+        | ({"kind": "headline"} if p.get("kind") == "headline" else {})
+        for p in post.parts or []
+    ]
     if not parts:
         if not post.caption:
             return []
@@ -55,6 +60,9 @@ def form_parts(form):
             # A paragraph of only #Tags is the topical hashtags line, shown after the brand hashtag.
             kind = "claim" if ids else "hashtags" if hashtag_line(text) else "copy"
             result.append({"kind": kind, "text": text, "fact_ids": ids})
+    if title := str(form.get("headline_text") or "").strip():
+        ids = list(dict.fromkeys(form.getlist("citations_headline")))
+        result.append({"kind": "headline", "text": title, "fact_ids": ids})
     return result
 
 

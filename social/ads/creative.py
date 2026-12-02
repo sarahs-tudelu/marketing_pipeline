@@ -10,7 +10,7 @@ from ..db import now
 from ..delivery_privacy import requires_simulation
 from ..facts import Facts, active, content_digest
 from ..gate import evaluate
-from ..lifecycle import lock_post, transition
+from ..lifecycle import lock_post
 from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post, PostAvailability
 from ..monitoring import alert
 from ..storage import load_assets
@@ -103,10 +103,8 @@ def from_studio_post(db, source, actor):
     post.style_tags = post.style_tags | {"source_post_id": source.id, "source_version": source_version}
     post.simulation_only = requires_simulation(db, source)
     post.prompted_by, post.prompted_by_label = source.prompted_by, source.prompted_by_label
-    if source.caption:
-        post.parts, post.fact_ids = list(source.parts), list(source.fact_ids)
-        post.caption, post.ai_disclosure = source.caption, source.ai_disclosure
-        transition(db, post, "generated", "Copied Studio content for paid review", actor)
+    # The draft keeps the source's media and facts but gets its own ad copy: the worker writes it
+    # for people who don't follow Tudelu, then runs the checks.
     audit(db, actor, "studio_ad_draft", post.id, {"source_post_id": source.id})
     db.commit()
     return post

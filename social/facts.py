@@ -157,6 +157,13 @@ def content_hashtags(parts):
     ]
 
 
+def headline(parts):
+    """An ad's headline, which the ad shows beside its link instead of in the copy."""
+    return next(
+        (p["text"] for p in parts or [] if isinstance(p, dict) and p.get("kind") == "headline"), ""
+    )
+
+
 def validate_parts(parts, facts):
     if not isinstance(parts, list) or not parts or len(parts) > 12:
         raise ValueError("A caption needs between one and twelve source-linked parts")
@@ -164,6 +171,8 @@ def validate_parts(parts, facts):
     creative = composed(parts)
     if sum(isinstance(p, dict) and p.get("kind") == "hashtags" for p in parts) > 1:
         raise ValueError("Topical hashtags must be one part of #Tags with no citations")
+    if sum(isinstance(p, dict) and p.get("kind") == "headline" for p in parts) > 1:
+        raise ValueError("An ad has at most one headline")
     for part in parts:
         if not isinstance(part, dict):
             raise ValueError("Caption parts must be objects")
@@ -178,13 +187,18 @@ def validate_parts(parts, facts):
             if text not in [fact.text, *fact.variants]:
                 raise ValueError("Legacy caption parts must exactly match an approved fact/variant")
             continue
-        if part.get("kind") not in {"claim", "copy", "hashtags"} or "fact_id" in part or "fact_ids" not in part:
+        if (
+            part.get("kind") not in {"claim", "copy", "hashtags", "headline"}
+            or "fact_id" in part
+            or "fact_ids" not in part
+        ):
             raise ValueError("Composed caption parts need kind, text and fact_ids")
         if part["kind"] == "hashtags":
             if ids or not hashtag_line(text):
                 raise ValueError("Topical hashtags must be one part of #Tags with no citations")
             continue
-        if (part["kind"] == "claim") != bool(ids):
+        # A headline cites the facts behind any product statement in it, like a claim, or none, like copy.
+        if part["kind"] != "headline" and (part["kind"] == "claim") != bool(ids):
             raise ValueError("Claims require fact IDs; nonfactual copy must use an empty citation list")
         cited = [by_id[id] for id in ids]
         # Financial terms, offers and real customer quotations keep their approved wording.
@@ -198,8 +212,18 @@ def validate_parts(parts, facts):
         raise ValueError("Caption needs approved fact content")
 
 
-def render(parts, profile, facts, platform, settings):
+def render(parts, profile, facts, platform, settings, *, paid=False):
     validate_parts(parts, facts)
+    kinds = {part.get("kind") for part in parts}
+    if paid and composed(parts):
+        # The ad attaches its own tracked link and button. A link or hashtag in the copy would
+        # take clicks away from the paid destination, uncounted.
+        if "hashtags" in kinds:
+            raise ValueError("Ads don't carry hashtags. Remove the hashtag paragraph.")
+        texts = [part["text"] for part in parts if part.get("kind") != "headline"]
+        return "\n\n".join([*texts, *facts.required_disclaimers])
+    if "headline" in kinds:
+        raise ValueError("Only ads have a headline.")
     texts = [part["text"] for part in parts if part.get("kind") != "hashtags"]
     # Existing saved captions keep their original rendering. New copy has its own opening and rhythm.
     lines = texts if composed(parts) else [profile.lead_in, " ".join(texts)]

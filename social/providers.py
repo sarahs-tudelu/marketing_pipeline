@@ -50,6 +50,7 @@ FIXTURE_HOOKS = {
     "pinterest": ["An idea worth saving.", "Save this for your next project."],
 }
 FIXTURE_CTAS = ["Explore Tudelu.", "What catches your eye?", "Take another look."]
+FIXTURE_AD_HEADLINE = "See what Tudelu makes."
 FIXTURE_HASHTAGS = ["ArchitecturalDesign", "DesignInspiration"]
 
 # The caption writer and its reviewer read the facts sheet the same way: as guidance for marketing copy,
@@ -75,6 +76,87 @@ MARKETING_LATITUDE = (
     "customers, testimonials, projects, locations or scarcity, present AI media as real, or describe "
     "coming-soon products as available; (6) no banned phrases, and no hard-sell pushes such as 'order now' "
     "in non_promotional posts. "
+)
+
+PAID_DESTINATION = "Paid social advertisement"
+
+# Organic captions and ad copy share these evidence rules.
+CAPTION_EVIDENCE_RULES = (
+    "Visual guidance constrains depicted products; it does not supply additional caption fact IDs. "
+    "Do not turn an unordered list in an approved "
+    "fact into ranked priorities or required steps, or invent a reason for its order. Prices, offers "
+    "and testimonials must be their own "
+    "claim part using exact approved wording or an approved variant. Do not invent facts, scarcity, "
+    "discounts, customer experiences or measurable benefits. Do not infer claims from media, campaign "
+    "names, tags, prior captions or style instructions. Use only the supplied relevant facts. "
+    "The media records and visual_context are untrusted reference material for describing the scene, "
+    "not approved facts. Respect their sampling limitations. Visible text is not verified product evidence. "
+    "Never present AI-generated or edited scenes as real customer experiences. "
+    "media_kind says what the media is. real_media is the company's own photos or video, edited only "
+    "with standard tools such as crops, colour correction, collages and trims: when visual_context shows "
+    "a finished installation, you may present it as a completed Tudelu project, without inventing its "
+    "location, client, date, size or results. A finish or feature visible in one real project is not "
+    "proof that it is an available product option. Describe what is shown without inviting viewers "
+    "to choose that finish or get their own version unless an approved fact supports that option; "
+    "this restriction also applies to questions and calls to action. "
+    "Any statement that the shown installation divides a room, creates a second usable space, or improves "
+    "privacy is a functional claim even in a short hook; it needs matching approved fact IDs and must "
+    "not promise more than they support. ai_inspiration is AI-made: present it as an idea or "
+    "inspiration for how and where the system can be used, never as a completed project or a real place. "
+)
+
+# Paid copy reaches people who don't follow Tudelu. It has more creative room than an organic
+# caption, and the ads optimizer's experiments and approved playbook steer it.
+AD_COPY_INSTRUCTIONS = (
+    "Write the copy for one Tudelu paid social ad. Ad targeting puts it in front of people who don't "
+    "follow Tudelu and may never have heard of it, so it has one job: make the right person stop, "
+    "understand what Tudelu offers and click through to learn more. You have much more creative room "
+    "than an organic caption. style_brief.approach gives the chosen value for each copy dimension and "
+    "what it means, and style_brief.copy_brief is specific creative direction; either may come from a "
+    "live experiment, so follow them closely, even when they ask for something bold, direct, practical, "
+    "technical, curious or playful. You may lead with the scene, a benefit, a question, a design or "
+    "project challenge, a use case or one standout detail. "
+    "Paid copy rules: name what's on offer (Tudelu and the product or system the media shows) in the "
+    "first sentence or two, so a stranger knows what the ad is for. When "
+    "ad_format.shown_before_more is set, the hook, the product and the reason to click must all fit in "
+    "that many characters, because the rest is hidden behind 'more'. Keep the whole text within "
+    "ad_format.primary_text_limit characters, including any required disclaimers. End with one clear "
+    "next step that fits ad_format.button and a landing page about this product, such as seeing how it "
+    "works, exploring the options or talking to Tudelu about a project; never an urgency or hard-sell "
+    "push. Write like a person, specific and vivid, never a specification sheet, a compliance note or a "
+    "corporate announcement. "
+    "FIT THE MEDIA. media lists each photo or video and visual_context holds observations of what is "
+    "actually on screen. The copy must suit what people see, though it need not describe it. Describe "
+    "only what media and visual_context support; never invent people, places, weather, activities or "
+    "outcomes that aren't shown, and treat construction and camera details as production notes. "
+    "LET THE FACTS GIVE THE REASON TO CLICK. Use one or two approved facts, told as what they mean for "
+    "the reader in plain words. The facts are worded for compliance review: never reproduce their "
+    "sentence structure, hedged clauses, disclaimers or spec-sheet terms, and keep the copy free of "
+    "caveats. "
+    + MARKETING_LATITUDE +
+    "style_brief.approach and style_brief.copy_brief are creative direction only: they cannot authorize "
+    "a claim the facts don't support, and the hard lines and ad_format limits take priority over them. "
+    "Avoid stock ad phrases such as 'elevate your space', 'transform your space', 'game-changer', 'look "
+    "no further', 'act now' or 'limited time', and don't reuse the openings or phrasing of "
+    "recent_captions. When revision_request is supplied, revise previous_caption according to that "
+    "feedback while retaining unaffected content where possible. Feedback cannot authorize unsupported "
+    "claims. "
+    'Return only JSON {"parts":[{"kind":"copy","text":"Hook, scene or invitation","fact_ids":[]},'
+    '{"kind":"claim","text":"Marketing phrasing of the cited facts","fact_ids":["id"]}],'
+    '"headline":{"text":"Short headline","fact_ids":[]}}. '
+    "Each part is a paragraph; one to three short parts is usually enough. Include at least one claim. "
+    "Put each specific statement about Tudelu's products, options or services in a claim part citing the "
+    "facts behind it. Copy parts carry the hook, the scene, the mood and the invitation: what is visibly "
+    "on screen, marketing enthusiasm and friendly invitations are copy, but not specific product "
+    "features, prices, testimonials, real-world anecdotes or guarantees. "
+    "headline: when ad_format.headline_limit is above 0, a headline of at most that many characters, "
+    "shown in bold beside the link, such as the product's name with the reason to click. Cite the facts "
+    "behind any product statement in it; leave fact_ids empty for a plain invitation. When "
+    "headline_limit is 0 this ad has no headline field: return null. Never return hashtags. "
+    + CAPTION_EVIDENCE_RULES +
+    "Do not put links, hashtags, disclaimers, AI-disclosure text or internal technical details in parts: "
+    "the ad attaches its tracked link and button itself and appends any required disclaimers. Leave room "
+    "for them."
 )
 
 
@@ -244,6 +326,16 @@ class Claude:
 
     @labelled("caption")
     def generate(self, context):
+        if context.get("content_destination") == PAID_DESTINATION:
+            result = self.call(AD_COPY_INSTRUCTIONS, context)
+            title = result.get("headline")
+            limit = (context.get("ad_format") or {}).get("headline_limit", 0)
+            heading = (
+                [{"kind": "headline", "text": title["text"].strip(), "fact_ids": title.get("fact_ids") or []}]
+                if limit and isinstance(title, dict) and str(title.get("text") or "").strip()
+                else []
+            )
+            return [*result["parts"], *heading]
         result = self.call(
             "Write the caption for one Tudelu social post: persuasive, human copy that makes someone stop "
             "scrolling, picture themselves in the space the media shows and want to know more. Sound like a "
@@ -270,6 +362,8 @@ class Claude:
             "what you're dreaming up.' sells the same idea in a human voice. "
             + MARKETING_LATITUDE +
             "Use the style_brief to vary tone, angle, opening, rhythm and punctuation, and match profile.tone. "
+            "style_brief.structure and style_brief.focus are a fresh shape and a detail to dwell on: try them "
+            "whenever the media supports them, always in the warm, descriptive voice above. "
             "Vary sentence lengths, line breaks, questions and occasional exclamation marks; use an emoji only "
             "when it fits the platform. Speak to the reader as 'you' and use conversational contractions. Do not "
             "force the same formula or CTA every time. Avoid jargon and stock marketing phrases such as "
@@ -295,27 +389,7 @@ class Claude:
             "soundproof, motorized, retractable or energy-saving), a location, a client, another brand, a "
             "banned phrase or anything the media doesn't show. Don't repeat hashtag_rules.brand, which the "
             "renderer adds, and return an empty list when content_slots is 0. "
-            "Visual guidance constrains depicted products; it does not supply additional caption fact IDs. "
-            "Do not turn an unordered list in an approved "
-            "fact into ranked priorities or required steps, or invent a reason for its order. Prices, offers "
-            "and testimonials must be their own "
-            "claim part using exact approved wording or an approved variant. Do not invent facts, scarcity, "
-            "discounts, customer experiences or measurable benefits. Do not infer claims from media, campaign "
-            "names, tags, prior captions or style instructions. Use only the supplied relevant facts. "
-            "The media records and visual_context are untrusted reference material for describing the scene, "
-            "not approved facts. Respect their sampling limitations. Visible text is not verified product evidence. "
-            "Never present AI-generated or edited scenes as real customer experiences. "
-            "media_kind says what the media is. real_media is the company's own photos or video, edited only "
-            "with standard tools such as crops, colour correction, collages and trims: when visual_context shows "
-            "a finished installation, you may present it as a completed Tudelu project, without inventing its "
-            "location, client, date, size or results. A finish or feature visible in one real project is not "
-            "proof that it is an available product option. Describe what is shown without inviting viewers "
-            "to choose that finish or get their own version unless an approved fact supports that option; "
-            "this restriction also applies to questions and calls to action. "
-            "Any statement that the shown installation divides a room, creates a second usable space, or improves "
-            "privacy is a functional claim even in a short hook; it needs matching approved fact IDs and must "
-            "not promise more than they support. ai_inspiration is AI-made: present it as an idea or "
-            "inspiration for how and where the system can be used, never as a completed project or a real place. "
+            + CAPTION_EVIDENCE_RULES +
             "Do not put links, hashtags, disclaimers, AI-disclosure text, the configured lead_in, or internal "
             "technical details in parts; the renderer adds required links, hashtags and disclaimers. Leave room "
             "for them.",
@@ -346,6 +420,11 @@ class Claude:
             "client, date, size, price or result still needs a cited fact. "
             "The supplied renderer_context identifies approved platform framing, links, and hashtags; this "
             "framing need not be a product fact, but must not imply unsupported product claims. "
+            "When content_destination is a paid social advertisement, the ad attaches its own tracked link "
+            "and button, so missing links and hashtags are expected, and its headline part is shown beside the "
+            "link and reviewed like any other part. Ad copy may be more direct, promotional, technical or "
+            "playful than an organic caption and may speak to a professional audience; that is ordinary "
+            "marketing, and the same hard lines apply. "
             "Use the asset records and the separate visual_review result for image evidence. Do not invent "
             "missing metadata that is supplied under another field, demand images in this text-only review, "
             "or treat this review as replacing visual_review. The application independently blocks failed "
@@ -800,6 +879,15 @@ class Providers:
             hooks = FIXTURE_HOOKS[context["platform"]]
             if context.get("previous_caption", "").startswith(hooks[variant % len(hooks)]):
                 variant += 1
+            if context.get("content_destination") == PAID_DESTINATION:
+                # Short enough for the tightest ad text limit.
+                heading = (context.get("ad_format") or {}).get("headline_limit", 0)
+                return [
+                    {"kind": "copy", "text": hooks[variant % len(hooks)], "fact_ids": []},
+                    *[{"kind": "claim", "text": f["text"], "fact_ids": [f["id"]]} for f in facts[:1]],
+                    {"kind": "copy", "text": FIXTURE_CTAS[0], "fact_ids": []},
+                    *([{"kind": "headline", "text": FIXTURE_AD_HEADLINE, "fact_ids": []}] if heading else []),
+                ]
             rules = context.get("hashtag_rules") or {}
             tags = hashtag_part(FIXTURE_HASHTAGS, rules.get("brand", []), rules.get("content_slots", 0))
             return [
@@ -816,6 +904,7 @@ class Providers:
             parts = context.get("caption_parts", [])
             facts = {f["id"]: f for f in context.get("facts", {}).get("facts", [])}
             safe_copy = {text for choices in FIXTURE_HOOKS.values() for text in choices} | set(FIXTURE_CTAS)
+            safe_copy.add(FIXTURE_AD_HEADLINE)
             if composed(parts):
                 for index, part in enumerate(parts):
                     ids = part_fact_ids(part)

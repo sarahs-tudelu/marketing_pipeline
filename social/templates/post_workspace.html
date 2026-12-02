@@ -35,6 +35,9 @@
     {% else %}<p>Media is not available yet.</p>{% endfor %}
   </section>
   <section class="review-caption"><h2>{{ 'Published caption' if post.status == 'published' else 'Ad caption' if post.ad_only else 'Caption to be posted' }}</h2><div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>
+    {% if post.ad_only and post.caption %}{% set ad_heading = (post.parts or [])|selectattr('kind', 'equalto', 'headline')|map(attribute='text')|first %}{% set tags = post.style_tags or {} %}
+    {% if ad_heading %}<p><b>Ad headline:</b> {{ ad_heading }}</p>{% endif %}
+    <p class="muted">Ad copy approach: {% for key in ['angle', 'hook', 'tone', 'length', 'cta', 'audience'] if tags.get(key) %}{{ key }} {{ tags[key] }}{{ ' · ' if not loop.last }}{% endfor %}{% if tags.get('copy_brief') %}<br>Direction: {{ tags.copy_brief }}{% endif %}</p>{% endif %}
     {% if post.live_url %}<p><a href="{{ post.live_url }}" target="_blank" rel="noopener noreferrer">View published post</a></p>{% endif %}
     {% if post.error %}<p class="error">{{ post.error }}</p>{% endif %}
     {% if post.status == 'awaiting_review' %}<p class="muted">{% if post.ad_only %}Approve the caption and media for paid review in Ads Optimizer.{% else %}Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.{% endif %}</p>

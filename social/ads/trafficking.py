@@ -8,7 +8,7 @@ from urllib.parse import quote, urlencode
 from sqlalchemy import select
 
 from ..db import now
-from ..facts import Facts, active
+from ..facts import Facts, active, headline
 from ..models import Account, FactSheet
 from ..storage import load_assets, storage
 from .data import tracking
@@ -69,6 +69,8 @@ def dark_payload(db, settings, api, row, line, p):
     a = assets[0]
     url = destination(db, p, line, row)
     image = a.media["mime"].startswith("image/")
+    title = headline(p.parts)
+    button = {"type": "LEARN_MORE", "value": {"link": url}}
     if line.network == "meta":
         story = {"page_id": db.get(Account, "facebook").external_id or settings.meta_page_id}
         if p.platform == "instagram":
@@ -82,13 +84,15 @@ def dark_payload(db, settings, api, row, line, p):
                 form={"bytes": base64.b64encode(storage(settings).read(a.storage_key)).decode()},
             )
             [image_data] = result["images"].values()
-            story["link_data"] = {"message": p.caption, "image_hash": image_data["hash"], "link": url}
+            story["link_data"] = {
+                "message": p.caption, "image_hash": image_data["hash"], "link": url, "call_to_action": button,
+            } | ({"name": title} if title else {})
         else:
             story["video_data"] = {
                 "video_id": checked_media(a, line),
                 "message": p.caption,
-                "call_to_action": {"type": "LEARN_MORE", "value": {"link": url}},
-            }
+                "call_to_action": button,
+            } | ({"title": title} if title else {})
         return {"object_story_spec": json.dumps(story)}
     if p.platform == "linkedin":
         org = db.get(Account, p.platform).external_id or settings.linkedin_organization_id
@@ -129,7 +133,8 @@ def dark_payload(db, settings, api, row, line, p):
         pin = api.request(
             "POST",
             "/pins",
-            body={"is_removable": True, "description": p.caption, "link": url, "media_source": source},
+            body={"is_removable": True, "description": p.caption, "link": url, "media_source": source}
+            | ({"title": title} if title else {}),
         )
         return {"pin_id": str(pin["id"]), "ad_group_id": line.report_id, "destination_url": url}
     return (

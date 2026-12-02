@@ -388,7 +388,7 @@ def perform(db, settings, action, f, request):
             if "data" in f:
                 spec = experiments.ExperimentInput.model_validate_json(f["data"])
             else:
-                fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin")
+                fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin", "copy_brief")
                 assets = [a.strip() for a in f.get("variant_asset_ids", "").split(",") if a.strip()]
                 spec = experiments.ExperimentInput.model_validate(
                     {k: f[k].strip() for k in fields if f.get(k, "").strip()} | {"variant_asset_ids": assets}

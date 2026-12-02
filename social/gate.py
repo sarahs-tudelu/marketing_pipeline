@@ -18,6 +18,7 @@ from .facts import (
     composed,
     content_digest,
     content_hashtags,
+    headline,
     part_fact_ids,
     render,
 )
@@ -28,7 +29,7 @@ from .motion import middle_second, still_clips, still_reason
 from .product_rules import PRODUCT_CONSTRAINTS_VERSION, current_constraints
 from .provenance import asset_source_error, asset_type, real_drive_media_error, requires_ai_review
 from .provider_errors import ProviderError
-from .providers import Providers
+from .providers import PAID_DESTINATION, Providers
 from .security import public_url
 from .storage import load_assets, storage
 from .video_rules import video_rule_errors
@@ -193,7 +194,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         results.append(result)
 
     def grounding():
-        expected = render(post.parts, profile, facts, post.platform, settings)
+        expected = render(post.parts, profile, facts, post.platform, settings, paid=post.ad_only)
         ids = caption_fact_ids(post.parts)
         allowed_products = {post.product, "company"}
         relevant = all(f.product in allowed_products for f in facts.facts if f.id in ids)
@@ -229,13 +230,20 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         return check_urls("\n".join(urls), set(urls), url_client)
 
     check("media_urls", media_urls)
-    check(
-        "length",
-        lambda: (
-            weighted_length(post.caption, post.platform) <= profile.max_length,
-            {"length": weighted_length(post.caption, post.platform), "limit": profile.max_length},
-        ),
-    )
+
+    def length():
+        size = weighted_length(post.caption, post.platform)
+        if not post.ad_only:
+            return size <= profile.max_length, {"length": size, "limit": profile.max_length}
+        # Ad text has its own limits where the ad format is shorter, and a headline only where the
+        # ad has a headline field.
+        limit, title = profile.ad_max_length or profile.max_length, headline(post.parts)
+        return size <= limit and len(title) <= profile.ad_headline_length, {
+            "length": size, "limit": limit,
+            "headline_length": len(title), "headline_limit": profile.ad_headline_length,
+        }
+
+    check("length", length)
     hashtags = re.findall(r"#\w+", post.caption)
 
     def hashtag_rules():
@@ -255,7 +263,9 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         lambda: (
             (profile.allow_mentions or not re.search(r"@\w+", post.caption))
             and (profile.allow_links or not URL_RE.search(post.caption))
-            and (post.platform != "x" or settings.x_include_links or not URL_RE.search(post.caption)),
+            and (post.platform != "x" or settings.x_include_links or not URL_RE.search(post.caption))
+            # An ad's tracked link is attached outside its copy; a link in the copy goes uncounted.
+            and not (post.ad_only and URL_RE.search(post.caption)),
             {},
         ),
     )
@@ -352,10 +362,11 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         "execution_mode": "live" if live else "dry_run",
         "public_publication": live,
         "at": at.isoformat(),
+        **({"content_destination": PAID_DESTINATION} if post.ad_only else {}),
         "renderer_context": {
             "lead_in": "" if composed(post.parts) else profile.lead_in,
             "required_disclaimers": facts.required_disclaimers,
-            "hashtags": facts.hashtags.get(post.platform, [])[: profile.hashtag_limit],
+            "hashtags": [] if post.ad_only else facts.hashtags.get(post.platform, [])[: profile.hashtag_limit],
             "automatic_caption_disclosure": False,
             "disclosure_check": next(c.details | {"passed": c.passed} for c in results if c.name == "disclosure"),
         },

@@ -277,6 +277,12 @@ class Profile(BaseModel):
     image_height: int = Field(default=1080, ge=320, le=1920)
     video_width: int = Field(default=1280, ge=360, le=1920)
     video_height: int = Field(default=720, ge=360, le=1920)
+    # Paid ad copy. ad_max_length caps the ad's text where it is shorter than an organic caption;
+    # ad_preview_length is roughly what shows before "more"; ad_headline_length is 0 where the
+    # ad format has no headline field we fill.
+    ad_max_length: int | None = Field(default=None, gt=0)
+    ad_preview_length: int | None = Field(default=None, gt=0)
+    ad_headline_length: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def limits(self):

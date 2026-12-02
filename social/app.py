@@ -1192,7 +1192,8 @@ def create_app(settings=None):
             post.parts = parts
             post.fact_ids = caption_fact_ids(parts)
             post.ai_disclosure = any(requires_ai_review(a) for a in load_assets(db, post.asset_ids))
-            post.caption = render(parts, profiles(settings)[post.platform], facts, post.platform, settings)
+            post.caption = render(parts, profiles(settings)[post.platform], facts, post.platform, settings,
+                                  paid=post.ad_only)
             post.approved_digest = ""
             post.human_review_required, post.human_approved_digest = True, ""
             transition(db, post, "generated", "Edited caption and fact citations", actor)

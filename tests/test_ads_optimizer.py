@@ -737,6 +737,7 @@ def test_empty_ads_page_explains_what_is_missing(db, settings):
 
 def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, post, portfolio):
     from social.ads.trafficking import flight
+    from social.pipeline import generate
 
     post.status, post.remote_id = "published", "live-original"
     post.published_at = now()
@@ -752,8 +753,14 @@ def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, p
         copied = db.get(Post, location.split("/")[-1])
         db.refresh(post)
         assert copied.ad_only and copied.style_tags["source_post_id"] == post.id
-        assert copied.caption == post.caption and copied.asset_ids == post.asset_ids and copied.parts == post.parts
-        assert copied.status == "generated" and not copied.remote_id and post.remote_id == "live-original"
+        # The ad keeps the post's media and facts and gets its own copy, written for people who don't
+        # follow Tudelu: no hashtags or links, and a recorded copy style.
+        assert copied.asset_ids == post.asset_ids and copied.facts_id == post.facts_id and not copied.caption
+        assert copied.status == "draft" and not copied.remote_id and post.remote_id == "live-original"
+        generate(db, settings, copied)
+        assert copied.status == "generated" and copied.caption != post.caption
+        assert "#" not in copied.caption and "http" not in copied.caption
+        assert {"angle", "hook", "tone", "length", "cta"} <= copied.style_tags.keys()
         assert post.status == "published" and not post.ad_only and not copied.approved_digest
         copied.status = "awaiting_review"
         db.commit()
@@ -774,7 +781,7 @@ def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, p
         next_version = client.post(url, data={"csrf": csrf}, follow_redirects=False)
         assert next_version.headers["location"] != location
         next_copy = db.get(Post, next_version.headers["location"].split("/")[-1])
-        assert next_copy.caption == post.caption and next_copy.style_tags["source_post_id"] == post.id
+        assert next_copy.status == "draft" and next_copy.style_tags["source_post_id"] == post.id
 
 def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
     from social.monitoring import alert

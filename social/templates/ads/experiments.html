@@ -1,6 +1,6 @@
 <section id="ads-experiments" aria-labelledby="ads-experiments-title">
-  <h2 id="ads-experiments-title">Style experiments</h2>
-  <details class="inline-help"><summary>How style experiments work</summary><p>Tests one style change at a time, such as a question hook instead of a statement, on two matched test lines paid from the testing reserve. Both lines have the same facts, audience, location and daily budget. A winning style becomes guidance for caption and visual generation only after you approve it.</p>
+  <h2 id="ads-experiments-title">Style and copy experiments</h2>
+  <details class="inline-help"><summary>How experiments work</summary><p>Tests one change at a time, such as a question hook instead of a statement, a problem-first angle or copy written for contractors, on two matched test lines paid from the testing reserve. Both lines have the same facts, audience, location and daily budget. Copy direction tells the ad writer how the variant's copy carries out the change; both arms still pass the same fact checks. A winning style becomes guidance for ad copy and visuals only after you approve it. Social Studio's organic captions keep their own voice.</p>
   <ol class="steps ads-steps"><li><span class="step-number">1</span>Propose</li><li><span class="step-number">2</span>Generate and check variants</li><li><span class="step-number">3</span>Bind two test lines</li><li><span class="step-number">4</span>Run up to 14 days</li><li><span class="step-number">5</span>Approve the winning style</li></ol></details>
   {% if ads.experiments %}<div class="ads-table"><table><thead><tr><th>Hypothesis</th><th>Change tested</th><th>Budget</th><th>Status</th><th>Result</th></tr></thead><tbody>
   {% for e in ads.experiments %}  <tr><td><strong>{{ e.hypothesis }}</strong><small>{{ e.platform|platform }} · started {{ e.starts }}</small></td>
@@ -26,6 +26,7 @@
     <label>Idea source (optional)<input name="origin" maxlength="150" placeholder="internal"></label>
     </div>
     <label>Hypothesis<textarea name="hypothesis" rows="2" minlength="5" maxlength="600" required placeholder="A question hook attracts more project inquiries."></textarea></label>
+    <label>Copy direction for the variant (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Open on the scheduling headache a contractor knows, then show the system as the clean answer."></textarea></label>
     <p class="muted">The budget must fit the unreserved testing reserve. At most three experiments can start each week. A retired style can't be retested for 90 days.</p>
     <button>Propose experiment</button></form></details>
   <details><summary>Save a trend signal</summary><p class="muted">Signals are ideas for the weekly review to consider, not evidence for budget changes.</p><form method="post" action="/forms/ads/signal">{{ token() }}<div class="ads-grid"><label>Trend source<input name="source" required></label><label>Observed signal<input name="signal" required></label></div><button>Save signal</button></form></details>

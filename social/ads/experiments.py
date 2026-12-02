@@ -1,5 +1,6 @@
 """Matched paid splits and versioned, human-approved changes to generation guidance."""
 
+import hashlib
 import random
 from datetime import timedelta
 
@@ -13,7 +14,87 @@ from .allocation import daily_pool, monday, reserved_tests, totals
 from .data import Input, audit, locked_policy
 from .models import AdDay, AdExperiment, AdLine, AdPlaybook
 
-STYLE_FIELDS = {"format", "hook", "visual", "tone", "length", "cta"}
+STYLE_FIELDS = {"format", "hook", "visual", "tone", "length", "cta", "angle", "audience"}
+
+# Ad copy dimensions and what each value asks of the writer. Experiments and the playbook may also
+# use values of their own; the writer then reads the value as written.
+AD_COPY = {
+    "angle": {
+        "scene": "open on what the media shows, then say why it matters",
+        "benefit": "lead with what one approved fact means for the reader",
+        "problem": "name a common design or project challenge, then show how the product answers it, "
+        "without promising a result",
+        "curiosity": "open with an intriguing question or detail that makes people want to see more",
+        "use_case": "show where or how the system could be used on a kind of project",
+        "detail": "zoom in on one standout detail from the approved facts",
+    },
+    "hook": {
+        "question": "a genuine question the reader would ask themselves",
+        "statement": "a short, confident statement",
+        "direct": "speak straight to the reader about their project",
+        "bold": "a bold, surprising but accurate first line",
+    },
+    "tone": {
+        "warm": "warm and inviting",
+        "confident": "confident and direct",
+        "plain": "plain and clear",
+        "technical": "precise and practical, for professionals",
+        "light humor": "light, friendly humor",
+    },
+    "length": {
+        "short": "one or two sentences in all",
+        "long": "up to three short paragraphs, with a first sentence that works alone",
+    },
+    "cta": {
+        "invitation": "a friendly invitation to learn more",
+        "explore": "invite them to explore the options",
+        "talk": "invite them to talk to Tudelu about their project",
+        "see": "invite them to see how it works",
+        "none": "a soft, low-key next step",
+    },
+    "audience": {
+        "general": "anyone planning or improving a space",
+        "contractors": "general contractors, builders and estimators planning a project",
+        "designers": "architects and interior designers specifying a space",
+        "owners": "property and business owners improving their space",
+    },
+}
+# Each Studio ad draft tries a different combination, so ad results can be compared by style.
+# The audience stays general unless an experiment or the playbook sets it, since it must match the
+# line's targeting.
+ROTATED = ("angle", "hook", "tone", "length", "cta")
+ROTATION = {
+    "angle": list(AD_COPY["angle"]),
+    "hook": list(AD_COPY["hook"]),
+    "tone": ["warm", "confident", "plain"],
+    "length": list(AD_COPY["length"]),
+    "cta": ["invitation", "explore", "talk", "see"],
+}
+COPY_FIELDS = set(AD_COPY) | {"copy_brief"}
+
+
+def copy_style(db, post):
+    """The ad copy approach: a rotating start, then the approved playbook, then the post's own tags."""
+    n = int(hashlib.sha256(post.id.encode()).hexdigest()[:8], 16)
+    chosen = {"audience": "general"}
+    for dim in ROTATED:
+        options = ROTATION[dim]
+        chosen[dim] = options[n % len(options)]
+        n //= len(options)
+    chosen |= {k: v for k, v in playbook(db, post.platform).items() if k in COPY_FIELDS}
+    return chosen | {k: v for k, v in (post.style_tags or {}).items() if k in COPY_FIELDS}
+
+
+def writer_brief(style_tags):
+    """What the ad writer receives: each chosen value with its meaning, and any specific direction."""
+    return {
+        "approach": {
+            dim: {"value": value, "means": AD_COPY[dim].get(value, value)}
+            for dim, value in style_tags.items()
+            if dim in AD_COPY
+        },
+        "copy_brief": style_tags.get("copy_brief", ""),
+    }
 
 
 def playbook(db, platform):
@@ -47,6 +128,8 @@ def style(db, p, assets=None):
         "tone": "plain",
         "length": "short" if len(p.caption or "") < 280 else "long",
         "cta": "invitation" if p.kind == "promotional" else "none",
+        "angle": "scene",
+        "audience": "general",
         "origin": "organic",
         "experiment_id": "",
     } | (p.style_tags or {})
@@ -60,6 +143,8 @@ class ExperimentInput(Input):
     cap_cents: int = Field(gt=1, le=100000000)
     origin: str = Field("internal", max_length=150)
     variant_asset_ids: list[str] = Field(default_factory=list, max_length=10)
+    # How the variant's ad copy should carry out the changed tag, in the agent's or admin's words.
+    copy_brief: str = Field("", max_length=800)
 
 
 def propose_experiment(db, spec, today, actor):
@@ -118,12 +203,13 @@ def propose_experiment(db, spec, today, actor):
         extra = spare * (7 - today.weekday())
     if reserved + spec.cap_cents > policy.monthly_cents * policy.reserve_percent // 100 + extra:
         raise ValueError("Insufficient unreserved testing budget.")
+    brief = spec.copy_brief.strip()
     row = AdExperiment(
         platform=source.platform,
         source_id=source.id,
         starts=today,
         control=control,
-        variant=control | {spec.tag: spec.value},
+        variant=control | {spec.tag: spec.value} | ({"copy_brief": brief} if brief else {}),
         hypothesis=spec.hypothesis,
         cap_cents=spec.cap_cents,
         arms={"origin": spec.origin, "variant_asset_ids": spec.variant_asset_ids},
@@ -170,8 +256,8 @@ def request_variants(db, settings, row):
                 db,
                 settings,
                 p,
-                revision_request="Use this experiment's style tags. Retain the control message "
-                "and cited facts from this source caption: " + source.caption,
+                revision_request="Write this experiment arm's ad copy from its style_brief. Retain the "
+                "control message and cited facts from this source caption: " + source.caption,
                 previous_caption=source.caption,
             )
         if p.status == "generated":
@@ -276,7 +362,7 @@ def propose_playbook(db, row):
     change = AdPlaybook(
         experiment_id=row.id,
         platform=row.platform,
-        tags={k: v for k, v in row.variant.items() if row.control[k] != v},
+        tags={k: v for k, v in row.variant.items() if row.control.get(k) != v},
     )
     db.add(change)
     db.flush()

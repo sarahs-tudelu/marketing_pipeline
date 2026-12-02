@@ -7,8 +7,11 @@
 {% if rewrite_ready %}<p role="status">The suggested rewrite is ready below. You can edit it before {{ save_step }}.</p>{% endif %}
 <form method="post" action="{{ save_url }}" data-caption-editor><input type="hidden" name="csrf" value="{{ csrf }}">{% if editor_version %}<input type="hidden" name="version" value="{{ editor_version }}">{% endif %}
   <h3>Edit the wording</h3>
-  <p class="muted">Select a supporting fact for each product claim. The platform’s links, disclosures and hashtags are added after your paragraphs. A paragraph of only #Hashtags is shown after the brand hashtag.</p>
-  {% set rows = edit_parts + ([{'text': '', 'fact_ids': []}] if edit_parts|length < 12 else []) %}
+  {% set paragraphs = edit_parts|rejectattr('kind', 'equalto', 'headline')|list %}
+  {% set heading = (edit_parts|selectattr('kind', 'equalto', 'headline')|list or [{'text': '', 'fact_ids': []}])|first %}
+  {% if post.ad_only %}<p class="muted">Select a supporting fact for each product claim. The ad adds its tracked link and button itself, and any required disclosures after your paragraphs. Ads don’t carry links or hashtags.</p>
+  {% else %}<p class="muted">Select a supporting fact for each product claim. The platform’s links, disclosures and hashtags are added after your paragraphs. A paragraph of only #Hashtags is shown after the brand hashtag.</p>{% endif %}
+  {% set rows = paragraphs + ([{'text': '', 'fact_ids': []}] if edit_parts|length < 12 else []) %}
   {% for part in rows %}{% set index = loop.index0 %}
     <label for="caption-paragraph-{{ index }}">{{ 'Additional paragraph (optional)' if not part.text else 'Paragraph ' ~ loop.index }}</label>
     <textarea id="caption-paragraph-{{ index }}" name="part_text" rows="2" maxlength="5000">{{ part.text }}</textarea>
@@ -16,5 +19,12 @@
       {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="citations_{{ index }}" value="{{ fact.id }}" {% if fact.id in part.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}
     </details>
   {% endfor %}
+  {% if post.ad_only %}
+    <label for="caption-headline">Ad headline (optional; shown beside the link on Facebook, Instagram and Pinterest)</label>
+    <input id="caption-headline" name="headline_text" maxlength="200" value="{{ heading.text }}">
+    <details><summary>Supporting facts ({{ heading.fact_ids|length }})</summary>
+      {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="citations_headline" value="{{ fact.id }}" {% if fact.id in heading.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}
+    </details>
+  {% endif %}
   <button>{{ save_label }}</button>
 </form>

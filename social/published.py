@@ -133,7 +133,8 @@ def preview(db, settings, post, actor, version, parts):
     facts = facts_for(db, post)
     candidate = Post(**{column.key: getattr(post, column.key) for column in Post.__table__.columns})
     candidate.parts, candidate.fact_ids = parts, caption_fact_ids(parts)
-    candidate.caption = render(parts, profiles(settings)[post.platform], facts, post.platform, settings)
+    candidate.caption = render(parts, profiles(settings)[post.platform], facts, post.platform, settings,
+                               paid=post.ad_only)
     if candidate.caption == post.caption:
         raise ValueError("Change the caption before previewing an update.")
     checks, assets = evaluate(db, settings, candidate, live=not post.dry_run, caption_only=True)

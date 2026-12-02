@@ -116,13 +116,15 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
     recent = db.scalars(
         select(Post)
         .where(
-            Post.id != post.id, Post.platform == post.platform, Post.caption != "", Post.status != "deleted"
+            Post.id != post.id, Post.platform == post.platform, Post.ad_only == post.ad_only,
+            Post.caption != "", Post.status != "deleted",
         )
         .order_by(Post.created_at.desc())
         .limit(8)
     ).all()
     limits = fact_limits(facts)
-    brand_tags = facts.hashtags.get(post.platform, [])[: profile.hashtag_limit]
+    # Ads carry no hashtags: each one is a way out of the ad that the tracked link doesn't count.
+    brand_tags = [] if post.ad_only else facts.hashtags.get(post.platform, [])[: profile.hashtag_limit]
     context = {
         "platform": post.platform,
         "content_kind": post.kind,
@@ -140,7 +142,10 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         "brand_voice": facts.brand_voice,
         "banned_phrases": facts.banned_phrases,
         "disclaimers": facts.required_disclaimers,
-        "hashtag_rules": {"brand": brand_tags, "content_slots": max(profile.hashtag_limit - len(brand_tags), 0)},
+        "hashtag_rules": {
+            "brand": brand_tags,
+            "content_slots": 0 if post.ad_only else max(profile.hashtag_limit - len(brand_tags), 0),
+        },
         "ai_disclosure": post.ai_disclosure,
         # Real company media shows completed projects; AI media is inspiration for how they can be used.
         "media_kind": "ai_inspiration" if post.ai_disclosure else "real_media",
@@ -178,19 +183,39 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
                 "calm confidence with periods and occasional dashes",
                 "vary pauses and line breaks",
             ][variant % 4],
+            # Different caption shapes and details, all in the same warm, descriptive voice.
+            "structure": [
+                "one flowing paragraph that walks through the scene",
+                "a short hook line, a descriptive paragraph, then a one-line invitation",
+                "a tiny story: a moment in the space, then the detail that makes it work",
+                "two or three short lines that build like a slow pan across the scene",
+                "the feeling first, then what you see, then why it works",
+                "a question, a vivid answer, then a warm invitation",
+            ][(variant // 125) % 6],
+            "focus": [
+                "the light and the time of day",
+                "materials, textures and colours",
+                "how people would use and enjoy the space",
+                "the setting and the view around it",
+                "the lines and shapes of the design",
+            ][(variant // 750) % 5],
         },
         "recent_captions": [p.caption for p in recent],
     }
-    from .ads.experiments import playbook
+    if post.ad_only:
+        from .ads.experiments import copy_style, writer_brief
+        from .providers import PAID_DESTINATION
 
-    if settings.ads_enabled or post.ad_only:
-        context["style_brief"]["approved_playbook"] = playbook(db, post.platform)
-        if post.ad_only:
-            context["content_destination"] = "Paid social advertisement"
-        if post.style_tags:
-            context["style_brief"]["assigned_style"] = {
-                key: value for key, value in post.style_tags.items() if key not in {"studio_ad", "source_post_id", "source_version"}
-            }
+        # Ad copy follows its own brief: rotating styles, the approved playbook and any experiment's
+        # direction, within the ad format's limits.
+        context["content_destination"] = PAID_DESTINATION
+        context["style_brief"] = {"variant": variant} | writer_brief(copy_style(db, post))
+        context["ad_format"] = {
+            "primary_text_limit": profile.ad_max_length or profile.max_length,
+            "shown_before_more": profile.ad_preview_length,
+            "headline_limit": profile.ad_headline_length,
+            "button": "Learn more" if post.platform in {"facebook", "instagram"} else None,
+        }
     from .visual_context import current_summary, ensure_visual_summary
 
     # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only
@@ -210,7 +235,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         for a in assets if (summary := current_summary(a, settings))
     ]
     parts = providers.caption(context)
-    caption = render(parts, profile, facts, post.platform, settings)
+    caption = render(parts, profile, facts, post.platform, settings, paid=post.ad_only)
     return parts, caption
 
 
@@ -229,10 +254,12 @@ def generate(db, settings, post, providers=None, *, revision_request="", previou
         post.parts, post.caption = parts, caption
         post.fact_ids = caption_fact_ids(parts)
         if settings.ads_enabled or post.ad_only:
-            from .ads.experiments import playbook, style
+            from .ads.experiments import copy_style, style
 
-            assigned = playbook(db, post.platform) | (post.style_tags or {})
-            post.style_tags = style(db, post, load_assets(db, post.asset_ids)) | assigned
+            # Style tags let the ads optimizer compare results by style. Only ads follow the paid playbook.
+            post.style_tags = style(db, post, load_assets(db, post.asset_ids)) | (
+                copy_style(db, post) if post.ad_only else {}
+            )
         transition(
             db,
             post,
