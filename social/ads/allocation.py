@@ -263,8 +263,9 @@ def marginal_cost(db, line, mature_end):
     }
 
 
-def plan_week(db, today, *, target_cents=None):
+def plan_week(db, today):
     state = locked_policy(db)
+    target_cents = state.target_cpa_cents or None
     week = monday(today)
     existing = db.get(AdReport, week, populate_existing=True)
     if existing and existing.data.get("ready"):

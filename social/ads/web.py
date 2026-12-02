@@ -135,9 +135,7 @@ def dashboard(db, settings, tab="overview", days=None):
     return {
         "tabs": TABS,
         "tab": tab,
-        "insights": insights.overview(
-            db, state, today, insights.period(days), target_cpa_cents=settings.ads_target_cpa_cents
-        )
+        "insights": insights.overview(db, state, today, insights.period(days))
         if tab == "overview"
         else None,
         "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
@@ -323,12 +321,10 @@ def perform(db, settings, action, f, request):
     key = f.get("id", "")
     with crm.client() as client:
         if action == "policy":
-            set_policy(
-                db,
-                PolicyInput.model_validate({k: v for k, v in f.items() if k in PolicyInput.model_fields}),
-                actor,
-                today,
-            )
+            values = {k: v for k, v in f.items() if k in PolicyInput.model_fields}
+            # A target left empty means none: lines are then compared only with each other.
+            values["target_cpa_cents"] = values.get("target_cpa_cents") or 0
+            set_policy(db, PolicyInput.model_validate(values), actor, today)
         elif action == "stop":
             state = locked_policy(db)
             state.killed = f["stopped"] == "true"
@@ -343,7 +339,7 @@ def perform(db, settings, action, f, request):
             )
             return "Registered line " + row.id
         elif action == "plan":
-            row = allocation.plan_week(db, today, target_cents=settings.ads_target_cpa_cents)
+            row = allocation.plan_week(db, today)
             return row.data.get("issue", "Weekly proposals ready.")
         elif action == "report":
             research.weekly_agent(db, settings, client, today)

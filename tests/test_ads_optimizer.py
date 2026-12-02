@@ -1,13 +1,16 @@
 import json
 import re
 from datetime import timedelta
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from social.ads import allocation, creative, crm, events, experiments, research
 from social.ads.data import (
@@ -25,7 +28,7 @@ from social.ads.demo import seed
 from social.ads.models import AdAudit, AdDay, AdDecision, AdExperiment, AdLead, AdLine
 from social.ads.providers import AdsAPI
 from social.app import create_app
-from social.db import now
+from social.db import make_engine, now
 from social.lifecycle import transition
 from social.models import Account, Control, MediaCampaign, Post
 from social.security import Vault
@@ -316,13 +319,39 @@ def test_target_cpa_posterior_is_reproducible_and_uses_cents():
     assert allocation.posterior(stats, week, None)["one"]["p_beats_target"] is None
 
 
+def test_migration_moves_the_environment_target_into_budget_controls(settings, monkeypatch, tmp_path):
+    server_env = tmp_path / "server.env"
+    server_env.write_text("ADS_TARGET_CPA_CENTS=40000\n", encoding="utf-8")
+    monkeypatch.setenv("TUDELU_ENV_FILE", str(server_env))
+    monkeypatch.delenv("ADS_TARGET_CPA_CENTS", raising=False)
+    config = Config("alembic.ini")
+    with patch("social.config.Settings", return_value=settings):
+        command.upgrade(config, "c031a7b8e529")
+        engine = make_engine(settings.database_dsn)
+        try:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO ad_policy (id, monthly_cents, event_cents, reserve_percent, platform_percent,"
+                    " daily_floor, approval_cents, lag_days, mode, killed)"
+                    " VALUES (1, 400000, 0, 12, 60, 1000, 5000, 7, 'recommend', 0)"
+                ))
+            command.upgrade(config, "head")
+            with engine.connect() as connection:
+                row = connection.execute(text("SELECT monthly_cents, target_cpa_cents FROM ad_policy")).one()
+            assert tuple(row) == (400000, 40000)
+            command.check(config)
+        finally:
+            engine.dispose()
+
+
 def test_changed_target_reopens_review_without_rewriting_weekly_amounts(db, portfolio):
     report = allocation.plan_week(db, portfolio)
     decisions = list(db.scalars(select(AdDecision)))
     amounts = {d.id: (d.before, d.after) for d in decisions}
     report.data = report.data | {"reviewed_decisions": {decisions[0].id: list(amounts[decisions[0].id])}}
+    policy(db).target_cpa_cents = 12000
     db.commit()
-    report = allocation.plan_week(db, portfolio, target_cents=12000)
+    report = allocation.plan_week(db, portfolio)
     assert report.data["target_cpa_cents"] == 12000 and report.data["reviewed_decisions"] == {}
     assert all(0 <= d.reason["p_beats_target"] <= 1 for d in decisions)
     assert amounts == {d.id: (d.before, d.after) for d in decisions}
@@ -544,7 +573,17 @@ def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfoli
         csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
         controls = {"csrf": csrf, "usd_monthly_cents": "4100.50", "usd_event_cents": "600", "usd_daily_floor": "1",
                     "usd_approval_cents": "50", "reserve_percent": "12", "platform_percent": "60", "lag_days": "7",
-                    "mode": "recommend"}
+                    "usd_target_cpa_cents": "400", "mode": "recommend"}
+        c.post("/forms/ads/policy", data=controls)
+        assert policy(db, refresh=True).target_cpa_cents == 40000
+        budgets = c.get("/admin/ads?tab=budgets").text
+        assert 'name="usd_target_cpa_cents" value="400.00"' in budgets
+        assert "<b>$400.00</b> per qualified lead" in budgets and "more than $480.00 per extra lead" in budgets
+        overview = c.get("/admin/ads").text
+        assert "Target $400.00" in overview
+        c.post("/forms/ads/policy", data=controls | {"usd_target_cpa_cents": ""})
+        assert policy(db, refresh=True).target_cpa_cents == 0
+        assert "None. Lines are compared only with each other." in c.get("/admin/ads?tab=budgets").text
         c.post("/forms/ads/policy", data=controls)
         c.post("/forms/ads/compare", data={"csrf": csrf, "id": decision.id, "usd_daily_cents": "36.5"})
         c.post("/forms/ads/experiment", data={"csrf": csrf, "source_id": source, "tag": "hook", "value": "problem",

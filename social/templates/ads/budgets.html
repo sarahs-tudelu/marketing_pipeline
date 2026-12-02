@@ -59,6 +59,7 @@
     <div><dt>Approval threshold</dt><dd>Increases that add more than <b>{{ money(p.approval_cents) }}</b> over 7 days need your approval.</dd></div>
     <div><dt>Change limits</dt><dd>±20% per line per week, at least <b>{{ money(p.daily_floor) }}</b> a day, and no network above <b>{{ p.platform_percent }}%</b> of the core pool.</dd></div>
     <div><dt>Maturity lag</dt><dd>Leads need <b>{{ p.lag_days }} days</b> to qualify, so the latest {{ p.lag_days }} days are left out of the comparison.</dd></div>
+    <div><dt>Target cost per lead</dt><dd>{% if p.target_cpa_cents %}<b>{{ money(p.target_cpa_cents) }}</b> per qualified lead. A line whose last increase cost more than {{ money(p.target_cpa_cents * 12 // 10) }} per extra lead keeps its budget that week.{% else %}None. Lines are compared only with each other.{% endif %}</dd></div>
   </dl></details>
   <details><summary>Edit budget and rollout</summary><form method="post" action="/forms/ads/policy">{{ token() }}
     <div class="ads-grid">
@@ -66,6 +67,7 @@
     <label>Testing reserve, %<input type="number" min="10" max="15" name="reserve_percent" value="{{ p.reserve_percent }}" required><small>10 to 15% of the monthly budget.</small></label>
     <label>Maximum network share, %<input type="number" min="1" max="100" name="platform_percent" value="{{ p.platform_percent }}" required><small>Facebook and Instagram count as one network.</small></label>
     <label>CRM maturity lag, days<input type="number" min="1" max="28" name="lag_days" value="{{ p.lag_days }}" required><small>Days a lead needs to reach a qualified stage.</small></label>
+    <label>Target cost per qualified lead, $<input type="number" min="0" step="0.01" name="usd_target_cpa_cents" value="{{ dollars(p.target_cpa_cents) if p.target_cpa_cents }}" placeholder="No target"><small>What Sales will pay for one. Leave empty to compare lines only with each other.</small></label>
     <label>Rollout<select name="mode">{% for m in ['recommend','decreases','managed'] %}<option value="{{ m }}" {{ 'selected' if p.mode==m }}>{{ modes[m] }}</option>{% endfor %}</select><small>Needs 14 days of recommendations before advancing.</small></label>
     </div><button>Save controls</button></form></details>
 </section>

@@ -25,6 +25,7 @@ class AdPolicy(Base):
     daily_floor: Mapped[int] = mapped_column(default=100)
     approval_cents: Mapped[int] = mapped_column(default=0)  # Weekly change.
     lag_days: Mapped[int] = mapped_column(default=7)
+    target_cpa_cents: Mapped[int] = mapped_column(default=0)  # Per qualified lead; 0 means no target.
     mode: Mapped[str] = mapped_column(String(20), default="recommend")
     killed: Mapped[bool] = mapped_column(default=False)
     started: Mapped[date | None] = mapped_column(Date)

@@ -93,7 +93,8 @@ def test_setup_checklist_reflects_configuration(db, settings, portfolio):
     assert "LinkedIn" in steps["Connect ad accounts on the server"]["detail"]
     assert steps["Set a cost-per-lead target"]["state"] == "optional"
     assert steps["Allow budget changes"]["state"] == "later"
-    ready = settings.model_copy(update={"ads_enabled": True, "ads_target_cpa_cents": 15000})
+    ready = settings.model_copy(update={"ads_enabled": True})
+    policy(db).target_cpa_cents = 15000
     steps = {s["title"]: s for s in insights.setup(db, ready, policy(db), lines, portfolio)["steps"]}
     assert steps["Turn on daily reporting"]["state"] == "done"
     assert steps["Set a cost-per-lead target"]["state"] == "done"

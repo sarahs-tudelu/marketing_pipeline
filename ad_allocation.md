@@ -9,7 +9,7 @@ The initial request includes the current allocation plan, Studio context and con
 | Setting | Source and interpretation |
 | --- | --- |
 | Total budget and period | `policy.monthly_cents` for core and tests combined per calendar month. The separate monthly event pool is `policy.event_cents`. Both default to zero. |
-| Target CPA | `policy.target_cpa_cents`, configured by `ADS_TARGET_CPA_CENTS`. If unset, use relative qualified-lead efficiency and disclose that a target comparison is unavailable. |
+| Target CPA | `policy.target_cpa_cents`, set under Budget controls. If unset, use relative qualified-lead efficiency and disclose that a target comparison is unavailable. |
 | Platforms | Facebook and Instagram share the Meta ceiling. Google Ads and YouTube Ads share the Google ceiling. Preserve YouTube Video campaign budgets for manual management. LinkedIn, TikTok, X, Pinterest, Microsoft, Amazon, ChatGPT and Reddit each have their own ceiling. Use registered advertising lines only. |
 | Campaign roles | Each registered line has a pool. Core acquisition uses mature qualified leads per dollar. Event awareness uses delivery, CPM and early CTR at the reviewed location and time. Matched test arms use the experiment stop rule below. |
 | Cadence and lookback | Refresh paid reporting and monitoring daily. Compare the last seven completed days with the preceding seven. Review cross-platform budgets once per week using 28 mature days ending before the configured lag. |

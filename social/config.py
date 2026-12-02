@@ -82,7 +82,6 @@ class Settings(BaseSettings):
     openai_ads_api_key: SecretStr = SecretStr("")
     ads_writes_enabled: bool = False
     ads_agent_enabled: bool = False
-    ads_target_cpa_cents: int | None = Field(default=None, gt=0)
     ads_linkedin_token: SecretStr = SecretStr("")
     ads_tiktok_token: SecretStr = SecretStr("")
     ads_tiktok_identity_id: str = ""

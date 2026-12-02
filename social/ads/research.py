@@ -233,7 +233,7 @@ def dispatch(db, settings, name, args, today):
 
 
 def weekly_agent(db, settings, client, today):
-    report = plan_week(db, today, target_cents=settings.ads_target_cpa_cents)
+    report = plan_week(db, today)
     run_id = uid()
     report.data = report.data | {"reviewed_decisions": {}, "review_run_id": run_id, "allocation_review": None}
     report.narrative = ""

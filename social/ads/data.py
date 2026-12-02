@@ -28,6 +28,7 @@ class PolicyInput(Input):
     daily_floor: Money = 100
     approval_cents: Money = 0
     lag_days: int = Field(7, ge=1, le=28)
+    target_cpa_cents: Money = 0
     mode: Literal["recommend", "decreases", "managed"] = "recommend"
 
 

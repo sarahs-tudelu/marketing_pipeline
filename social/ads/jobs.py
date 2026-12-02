@@ -163,7 +163,7 @@ def run_daily(db, settings, client, today):
 
 
 def weekly_cycle(db, settings, client, today, attempt):
-    report = plan_week(db, today, target_cents=settings.ads_target_cpa_cents)
+    report = plan_week(db, today)
     db.commit()
     live_agent = settings.ads_agent_enabled and settings.ai_mode == "live"
     if (

@@ -28,7 +28,7 @@
     {% set value = money(k.value) if k.format == 'money' else pct(k.value, 2) if k.format == 'percent' else '{:,}'.format(k.value) %}
     {% set note = {'spend': ins.current.impressions|compact ~ ' impressions · ' ~ ins.current.clicks|compact ~ ' clicks',
                    'leads': 'CRM-qualified, counted on the paid touch date',
-                   'cpl': ('Target ' ~ money(settings.ads_target_cpa_cents)) if settings.ads_target_cpa_cents else 'Spend ÷ qualified leads; no target set',
+                   'cpl': ('Target ' ~ money(p.target_cpa_cents)) if p.target_cpa_cents else 'Spend ÷ qualified leads; no target set',
                    'ctr': 'Clicks ÷ impressions'}[k.key] %}
     {{ charts.tile(k.label, value, k.change, k.better, period_name, k.spark, note) }}
   {% endfor %}
@@ -151,7 +151,7 @@
     <div><dt>Cost per qualified lead</dt><dd>Spend ÷ qualified leads in the mature window. Clicks and the platforms' own conversion counts are shown for context but never drive the budget.</dd></div>
     <div><dt>Chance of being cheapest</dt><dd>A Bayesian model of each line's qualified leads per $100. Each line starts at the account average, weighted as if it had already seen 5 leads, then updates with its own spend and leads. The model takes 10,000 draws, seeded by the week, so the result is reproducible. The chance is the share of draws in which the line has the highest lead rate.</dd></div>
     <div><dt>Median cost per lead and 80% range</dt><dd>The middle, 10th and 90th percentiles of $100 ÷ the drawn lead rate. A wide range means too few leads to be sure.</dd></div>
-    <div><dt>Chance of beating the target</dt><dd>The share of draws with a cost per lead below <code>ADS_TARGET_CPA_CENTS</code>. Shown only when a target is set; otherwise lines are compared with each other.</dd></div>
+    <div><dt>Chance of beating the target</dt><dd>The share of draws with a cost per lead below the target set under <a href="/admin/ads?tab=budgets#ads-controls">Budget controls</a>. Shown only when a target is set; otherwise lines are compared with each other.</dd></div>
   </dl>
   <h3>Budget rules</h3>
   <dl class="ads-terms">

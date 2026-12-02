@@ -53,7 +53,7 @@ The Optimizer only recommends at this stage. Nothing changes on the ad platforms
 4. **Reporting → Qualified leads from Tudelu CRM**: choose the stages Sales counts as qualified. A session import covers through yesterday. Weekly runs without anyone signed in need `ADS_CRM_FEED_URL` and `ADS_CRM_FEED_TOKEN`.
 5. **Budgets → Edit budget and rollout**: set the amounts (see [Choosing the budget](#choosing-the-budget)) and keep **Recommend only**.
 6. Choose **Refresh provider metrics**, then **Calculate allocation**, then **Run weekly analysis**. **Overview** now draws spend, leads, cost per lead and month pacing. For two weeks, enter **Your daily budget** beside each proposal so you can compare your choices with the Optimizer's.
-7. Optional: `ADS_TARGET_CPA_CENTS`, and `ADS_AGENT_ENABLED=true` (needs `AI_MODE=live`) for the Claude weekly review.
+7. Optional: a target cost per qualified lead under **Budgets → Edit budget and rollout**, and `ADS_AGENT_ENABLED=true` (needs `AI_MODE=live`) for the Claude weekly review.
 
 ## Stage 4: allow budget changes
 
@@ -68,7 +68,7 @@ Rollout can advance 14 days after the first complete weekly plan, not 14 days af
 
 All amounts are entered in dollars under **Budgets → Edit budget and rollout**.
 
-1. **Price a qualified lead.** Target cost per lead = average gross profit per won job × the share of qualified leads that close × the share of that profit you'll spend to acquire it. For example, $8,000 × 20% × 25% = **$400**. Set `ADS_TARGET_CPA_CENTS=40000`.
+1. **Price a qualified lead.** Target cost per lead = average gross profit per won job × the share of qualified leads that close × the share of that profit you'll spend to acquire it. For example, $8,000 × 20% × 25% = **$400**. Enter it as **Target cost per qualified lead**.
 2. **Size the month from the leads you want.** Monthly core budget ≈ qualified leads Sales can handle × target cost per lead. Then add the testing reserve: monthly budget = core ÷ (1 − reserve%). For example, 8 leads × $400 = $3,200 core, ÷ 0.88 = **about $3,650**.
 3. **Give every line enough to be measured.** A line's budget doesn't move until it has $250 of spend in the 28-day mature window, about **$9 a day**. To compare lines on cost per lead, each needs a few qualified leads a month, so plan roughly 3 × target cost per lead per line per month. If the budget can't cover that for every line, register fewer lines rather than spreading it thin.
 4. **Respect platform minimums.** Set **Minimum daily line budget** to at least the highest minimum among your networks. LinkedIn and TikTok minimums are higher than Meta's; confirm the current figures in each Ads Manager.

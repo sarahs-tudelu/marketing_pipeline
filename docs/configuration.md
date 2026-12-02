@@ -60,7 +60,6 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `OPENAI_ADS_API_KEY` | `(unset secret)` | Account-scoped Advertiser API key generated in OpenAI Ads Manager. |
 | `ADS_WRITES_ENABLED` | `false` | Permit provider mutations that pass the saved budget policy and rollout checks. |
 | `ADS_AGENT_ENABLED` | `false` | Run weekly model review with Studio live AI. The worker requires selected budget proposals. |
-| `ADS_TARGET_CPA_CENTS` | `null` | Optional positive USD cents per CRM-qualified lead. |
 | `ADS_LINKEDIN_TOKEN` | `(unset secret)` | Optional pre-issued advertising bearer token. Takes precedence over member consent. |
 | `ADS_TIKTOK_TOKEN` | `(unset secret)` | Related configuration in the group above. |
 | `ADS_TIKTOK_IDENTITY_ID` | `(unset)` | Identity authorized on the TikTok advertiser account for approved creative. |

@@ -52,7 +52,7 @@ def _ratio(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
-def overview(db, state, today, days=DEFAULT_PERIOD, target_cpa_cents=None):
+def overview(db, state, today, days=DEFAULT_PERIOD):
     """Spend, qualified leads, cost per lead and month pacing for the period ending yesterday."""
     end = today - timedelta(days=1)
     start = end - timedelta(days=days - 1)
@@ -190,7 +190,7 @@ def overview(db, state, today, days=DEFAULT_PERIOD, target_cpa_cents=None):
         "series": [{"key": "accent", "name": "Qualified leads", "values": [lead_total(d) for d in current_days]}],
         "band": band,
     }
-    refs = [{"label": "Target", "value": target_cpa_cents}] if target_cpa_cents else []
+    refs = [{"label": "Target", "value": state.target_cpa_cents}] if state.target_cpa_cents else []
     cpl_chart = {
         "kind": "lines",
         "format": "money",
@@ -377,11 +377,11 @@ def setup(db, settings, state, lines, today):
         },
         {
             "title": "Set a cost-per-lead target",
-            "done": bool(settings.ads_target_cpa_cents),
+            "done": bool(state.target_cpa_cents),
             "optional": True,
-            "detail": "Set ADS_TARGET_CPA_CENTS to what Sales will pay for a qualified lead. Without it, lines are only compared with each other.",
-            "link": "/admin/ads?tab=overview#ads-metrics",
-            "action": "How targets are used",
+            "detail": "Under Budget controls, enter what Sales will pay for a qualified lead. Without it, lines are only compared with each other.",
+            "link": "/admin/ads?tab=budgets#ads-controls",
+            "action": "Set a target",
         },
         {
             "title": "Turn on the Claude weekly review",
