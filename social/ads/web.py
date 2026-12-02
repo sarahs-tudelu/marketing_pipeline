@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy import select
 
 from ..connections import ready
@@ -143,6 +143,7 @@ def dashboard(db, settings, tab="overview", days=None):
         "studio_ads": studio_ads,
         "today": today,
         "yesterday": today - timedelta(days=1),
+        "spend_start": today - timedelta(days=insights.period(days)),
         "rollout_from": state.started + timedelta(days=14) if state.started else None,
         "week": monday(today),
         "plan": plan,
@@ -176,6 +177,18 @@ def install(app, settings, db_session, csrf):
     @app.get("/api/ads/lines/{key}/tracking")
     def tracking_link(key: str, url: str, creative_id: str = "", db=Depends(db_session)):
         return {"url": tracking(required(db, AdLine, key), url, creative_id)}
+
+    @app.get("/api/ads/reports/spending.csv", response_class=StreamingResponse)
+    def download_spending(start: date, end: date):
+        from .spending import spending_csv
+
+        if start > end or end >= now().date():
+            raise HTTPException(422, "Choose a date range that ends on or before yesterday and starts on or before its end.")
+        return StreamingResponse(
+            spending_csv(app.state.factory, start, end),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="tudelu-ad-spend_{start}_{end}.csv"'},
+        )
 
     @app.get("/api/ads/creatives/{key}/packet")
     def packet(key: str, db=Depends(db_session)):

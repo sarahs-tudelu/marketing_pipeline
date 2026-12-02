@@ -1,5 +1,17 @@
 <div class="ads-buttons"><a class="button" href="/admin/analytics">Post performance</a><a class="button" href="/admin/usage">Usage &amp; costs</a></div>
 
+<section aria-labelledby="ads-spending-title">
+  <h2 id="ads-spending-title">Spending report</h2>
+  <p class="muted">Daily USD spend, impressions, clicks and platform conversions for each advertising line with reported data. Dates are in UTC.</p>
+  <form method="get" action="/api/ads/reports/spending.csv">
+    <div class="ads-grid">
+      <label>Start date<input type="date" name="start" value="{{ ads.spend_start }}" max="{{ ads.yesterday }}" required></label>
+      <label>End date<input type="date" name="end" value="{{ ads.yesterday }}" max="{{ ads.yesterday }}" required></label>
+    </div>
+    <button>Download spending CSV</button>
+  </form>
+</section>
+
 <section id="ads-lines" aria-labelledby="ads-lines-title">
   <div class="section-head"><div><h2 id="ads-lines-title">Advertising lines and reporting</h2>
     <details class="inline-help"><summary>How reporting lines and pools work</summary><p>A line is one budget and reporting object on an ad platform, such as a Meta ad set, LinkedIn campaign or X line item, linked to a Studio campaign. Its <b>pool</b> sets how it is funded. <b>Core</b> lines share the monthly budget and are optimized weekly. <b>Test</b> lines are experiment arms paid from the testing reserve. <b>Event</b> lines are convention flights paid from the event budget.</p></details></div>
