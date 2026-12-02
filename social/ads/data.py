@@ -7,10 +7,10 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
-from ..config import PLATFORMS
 from ..db import now
-from ..models import Control, MediaCampaign
+from ..models import Account, Control, MediaCampaign
 from .models import AdAudit, AdDay, AdEvent, AdLead, AdLine, AdPolicy
+from .platforms import AD_PLATFORMS, PAID_ONLY
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")]
 Money = Annotated[int, Field(ge=0, le=2_000_000_000)]
@@ -101,13 +101,27 @@ def set_policy(db, values, actor, today):
 
 def register(db, spec, actor):
     locked_policy(db)
-    if spec.platform not in PLATFORMS or not db.get(MediaCampaign, spec.campaign_id):
+    if spec.platform not in AD_PLATFORMS or not db.get(MediaCampaign, spec.campaign_id):
         raise ValueError("Select a Studio campaign and platform.")
     if (spec.pool == "event") != bool(spec.event_id):
         raise ValueError("An event line requires its event.")
     if spec.event_id and (not db.get(AdEvent, spec.event_id) or not spec.location):
         raise ValueError("Select an event and its location.")
     network = "meta" if spec.platform in ("facebook", "instagram") else spec.platform
+    if spec.platform in {"google", "youtube"}:
+        network = "google"
+        account = spec.account.replace("-", "")
+        if len(account) != 10 or not account.isascii() or not account.isdigit():
+            raise ValueError("Enter the 10-digit Google Ads customer ID.")
+        spec = spec.model_copy(update={"account": account})
+    if spec.platform in {"google", "youtube", "amazon", "microsoft", "reddit"}:
+        ids = [spec.report_id, spec.budget_id]
+        if spec.platform in {"amazon", "microsoft"}:
+            ids.append(spec.account)
+        if any(not value.isascii() or not value.isdigit() or value.startswith("0") for value in ids):
+            raise ValueError("Use the numeric provider IDs shown in the setup guide.")
+    if spec.platform == "youtube" and spec.pool != "core":
+        raise ValueError("YouTube Video campaigns support reporting in the core pool.")
     if network == "meta":
         spec = spec.model_copy(update={"account": spec.account.removeprefix("act_")})
     if network != "x" and spec.report_id != spec.budget_id:
@@ -120,6 +134,9 @@ def register(db, spec, actor):
         )
     ):
         raise ValueError("This provider budget or reporting object is already registered.")
+    if spec.platform in PAID_ONLY and not db.get(Account, spec.platform):
+        db.add(Account(platform=spec.platform, live_enabled=False))
+        db.flush()
     row = AdLine(network=network, **spec.model_dump(exclude={"currency"}))
     db.add(row)
     db.flush()

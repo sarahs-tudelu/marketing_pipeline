@@ -14,6 +14,26 @@ from .monitoring import alert
 from .security import Vault, digest
 
 OAUTH = {
+    "google_ads": {
+        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token": "https://oauth2.googleapis.com/token",
+        "scope": "https://www.googleapis.com/auth/adwords",
+    },
+    "microsoft_ads": {
+        "authorize": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        "token": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "scope": "https://ads.microsoft.com/msads.manage offline_access",
+    },
+    "amazon_ads": {
+        "authorize": "https://www.amazon.com/ap/oa",
+        "token": "https://api.amazon.com/auth/o2/token",
+        "scope": "advertising::campaign_management",
+    },
+    "reddit_ads": {
+        "authorize": "https://www.reddit.com/api/v1/authorize",
+        "token": "https://www.reddit.com/api/v1/access_token",
+        "scope": "adsread adsedit",
+    },
     "linkedin_ads": {
         "authorize": "https://www.linkedin.com/oauth/v2/authorization",
         "token": "https://www.linkedin.com/oauth/v2/accessToken",
@@ -49,6 +69,7 @@ def ready(settings, platform):
         and getattr(settings, platform + "_client_secret").get_secret_value()
         and settings.token_encryption_key.get_secret_value()
         and (platform != "pinterest" or settings.pinterest_board_id)
+        and (platform != "reddit_ads" or settings.reddit_ads_user_agent)
     )
 
 
@@ -132,6 +153,10 @@ def begin(db, settings, platform, browser_nonce):
         "scope": requested_scopes(settings, platform),
         "state": state,
     }
+    if platform == "google_ads":
+        params.update(access_type="offline", prompt="consent")
+    if platform == "reddit_ads":
+        params["duration"] = "permanent"
     if platform == "x":
         params.update(
             code_challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -144,6 +169,9 @@ def begin(db, settings, platform, browser_nonce):
 
 
 def token_call(settings, platform, data, client=None):
+    if client is None:
+        with httpx.Client(timeout=settings.http_timeout_seconds) as owned:
+            return token_call(settings, platform, data, owned)
     data = dict(data)
     client_id = getattr(settings, platform + "_client_id")
     secret = getattr(settings, platform + "_client_secret").get_secret_value()
@@ -151,14 +179,13 @@ def token_call(settings, platform, data, client=None):
     if platform == "x":
         auth = httpx.BasicAuth(client_id, secret)
         data["client_id"] = client_id
-    elif platform == "pinterest":
-        # Pinterest takes the client credentials only as HTTP Basic auth.
+    elif platform in {"pinterest", "reddit_ads"}:
         auth = httpx.BasicAuth(client_id, secret)
     else:
         data["client_key" if platform == "tiktok" else "client_id"] = client_id
         data["client_secret"] = secret
-    client = client or httpx.Client(timeout=settings.http_timeout_seconds)
-    response = client.post(OAUTH[platform]["token"], data=data, auth=auth)
+    headers = {"User-Agent": settings.reddit_ads_user_agent} if platform == "reddit_ads" else {}
+    response = client.post(OAUTH[platform]["token"], data=data, auth=auth, headers=headers, follow_redirects=False)
     if not response.is_success:
         raise ValueError(f"Token exchange failed (HTTP {response.status_code}); reconnect the account")
     payload = response.json()
@@ -166,6 +193,8 @@ def token_call(settings, platform, data, client=None):
         raise ValueError("Token response is invalid")
     if platform in {"x", "pinterest"} and not payload.get("refresh_token"):
         raise ValueError(f"{platform.title()} did not return a refresh token; reconnect the account")
+    if platform.endswith("_ads") and platform != "linkedin_ads" and data["grant_type"] == "authorization_code" and not payload.get("refresh_token"):
+        raise ValueError("Reconnect the advertising account and grant offline access.")
     return payload
 
 
@@ -179,6 +208,9 @@ def store_tokens(db, settings, account, payload, refreshing=False):
     elif payload.get("scope"):
         actual = set(payload["scope"].replace(",", " ").split())
         required = set(requested_scopes(settings, account.platform).replace(",", " ").split())
+        if account.platform == "microsoft_ads":
+            required = {"msads.manage"}
+            actual = {scope.rsplit("/", 1)[-1].lower() for scope in actual}
         if not required <= actual:
             raise ValueError("Required publishing scopes were not granted")
     allowed = {
@@ -237,10 +269,12 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
     if platform == "x":
         data["code_verifier"] = verifier
     payload = token_call(settings, platform, data, client)
-    if platform == "linkedin_ads":
-        from .ads.linkedin import save_authorization
+    from .ads.platforms import AD_OAUTH
 
-        return save_authorization(db, settings, payload)
+    if platform in AD_OAUTH:
+        from .ads.authorization import save_authorization
+
+        return save_authorization(db, settings, payload, platform)
     account = db.get(Account, platform)
     store_tokens(db, settings, account, payload)
     from .adapters import ADAPTERS

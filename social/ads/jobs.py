@@ -1,6 +1,6 @@
 """Run daily restatements and a single weekly allocation in the existing worker."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import httpx
 from sqlalchemy import select
@@ -13,13 +13,59 @@ from .data import audit, locked_policy, policy, replace_days
 from .events import discover, official_calendar
 from .models import AdAudit, AdCreative, AdDay, AdDecision, AdExperiment, AdLine
 from .providers import AdsAPI
+from .report_providers import ExpiredReport
+
+
+def queue_report(db, line, start, end):
+    locked_policy(db)
+    db.refresh(line)
+    pending = line.pending_report or {"start": str(start), "target": str(end)}
+    line.pending_report = pending | {"target": max(pending["target"], str(end))}
+    db.commit()  # Retain the window even if the advertiser cannot prepare yesterday's report yet.
+
+
+def advance_report(db, api, line):
+    """Submit or poll one window. A missing download never certifies zero spend."""
+    locked_policy(db)
+    db.refresh(line)
+    pending = line.pending_report
+    if not pending:
+        return False
+    start, end = date.fromisoformat(pending["start"]), date.fromisoformat(pending["target"])
+    last = min(end, start + timedelta(days=30))
+    if pending.get("id"):
+        last = date.fromisoformat(pending["last"])
+        expires = timedelta(hours=23) if line.network == "microsoft" else timedelta(days=3)
+        if now() - line.report_started_at < expires:
+            try:
+                rows = api.fetch_report(pending["id"])
+            except ExpiredReport:
+                line.pending_report = {"start": str(start), "target": str(end)}
+                db.commit()
+                raise
+            if rows is None:
+                db.commit()
+                return False
+            replace_days(db, line, start, last, rows)
+            line.pending_report = (
+                None if last == end else {"start": str(last + timedelta(days=1)), "target": str(end)}
+            )
+            db.commit()
+            return last == end
+    report_id = api.submit_report(start, last)
+    if not report_id:
+        raise ValueError("The advertiser did not return a report request ID.")
+    line.pending_report = {"start": str(start), "last": str(last), "target": str(end), "id": report_id}
+    line.report_started_at = now()
+    db.commit()
+    return False
 
 
 def sync_line(db, settings, line, client, today):
     started = now()
     api = AdsAPI(db, settings, line, client)
     end = today - timedelta(days=1)
-    # Also fill missed days after an outage. Each platform receives at most seven days per query.
+    # Fill missed days after an outage and restate the most recent seven completed days.
     earliest = min(today.replace(day=1), today - timedelta(days=28 + policy(db).lag_days))
     known = set(
         db.scalars(select(AdDay.day).where(AdDay.line_id == line.id, AdDay.day.between(earliest, end)))
@@ -27,6 +73,10 @@ def sync_line(db, settings, line, client, today):
     start = earliest
     while start < today - timedelta(days=7) and start in known:
         start += timedelta(days=1)
+    if line.network in {"amazon", "microsoft"}:
+        queue_report(db, line, start, end)
+        advance_report(db, api, line)
+        return
     windows = []
     while start <= end:
         last = min(end, start + timedelta(days=6))
@@ -43,13 +93,13 @@ def sync_line(db, settings, line, client, today):
     db.commit()
 
 
-def run_daily(db, settings, client, today):
-    errors = []
+def attempt_with_alerts(db, today, errors):
 
     def attempt(label, fn):
         try:
-            fn()
+            result = fn()
             db.commit()
+            return result
         except Exception as exc:
             db.rollback()
             errors.append(label)
@@ -61,6 +111,12 @@ def run_daily(db, settings, client, today):
             )
             db.commit()
 
+    return attempt
+
+
+def run_daily(db, settings, client, today):
+    errors = []
+    attempt = attempt_with_alerts(db, today, errors)
     attempt("LinkedIn ads authorization", lambda: linkedin.refresh(db, settings, client))
     for line in db.scalars(select(AdLine).order_by(AdLine.id)).all():
         attempt("metrics " + line.id, lambda: sync_line(db, settings, line, client, today))
@@ -96,6 +152,13 @@ def run_daily(db, settings, client, today):
         from ..conventions import refresh_schedules
 
         attempt("convention calendars", lambda: refresh_schedules(db, settings, client))
+    weekly_cycle(db, settings, client, today, attempt)
+    audit(db, "worker", "daily", str(today), {"errors": errors})
+    db.commit()
+    return errors
+
+
+def weekly_cycle(db, settings, client, today, attempt):
     report = plan_week(db, today, target_cents=settings.ads_target_cpa_cents)
     db.commit()
     live_agent = settings.ads_agent_enabled and settings.ai_mode == "live"
@@ -137,9 +200,25 @@ def run_daily(db, settings, client, today):
                 "budget " + d.id,
                 lambda: apply_budget(db, settings, d, AdsAPI(db, settings, line, client), today, "worker"),
             )
-    audit(db, "worker", "daily", str(today), {"errors": errors})
-    db.commit()
-    return errors
+
+
+def poll_reports(factory, settings):
+    with factory() as db, httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
+        today = now().date()
+        attempt = attempt_with_alerts(db, today, [])
+        query = select(AdLine).where(AdLine.pending_report.is_not(None))
+        finished = False
+        for line in db.scalars(query).all():
+
+            def poll():
+                api = AdsAPI(db, settings, line, client)
+                return advance_report(db, api, line)
+
+            if attempt("metrics " + line.id, poll):
+                finished = True
+        if finished and not db.scalar(query.where(AdLine.active.is_(True), AdLine.pool == "core").limit(1)):
+            weekly_cycle(db, settings, client, today, attempt)
+            db.commit()
 
 
 def tick(factory, settings):

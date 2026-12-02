@@ -38,7 +38,7 @@
       <div class="ads-buttons">
       {% if p.mode == 'recommend' and d.status in ['pending','hold'] %}<form class="ads-inline" action="/forms/ads/compare" method="post">{{ token() }}<input type="hidden" name="id" value="{{ d.id }}"><label>Your daily budget, $<input type="number" min="0" step="0.01" name="usd_daily_cents" value="{{ dollars(r.get('human_daily_cents', d.before)) }}" required></label><button class="compact-button">Record</button></form>{% endif %}
       {% if d.status == 'pending' and p.mode != 'recommend' %}{{ button('approve','Approve and apply',d.id,'compact-button primary') }}{{ button('reject','Decline',d.id,'compact-button') }}{% endif %}
-      {% if d.status in ['hold','pending'] and d.after != 0 %}{{ button('pause','Propose pause',d.id,'compact-button') }}{% elif d.status in ['sending','uncertain'] %}{{ button('reconcile','Read provider budget',d.id,'compact-button') }}{% endif %}
+      {% if a.platform == 'youtube' %}<small>Manage this Video campaign in Google Ads.</small>{% elif d.status in ['hold','pending'] and d.after != 0 %}{{ button('pause','Propose pause',d.id,'compact-button') }}{% elif d.status in ['sending','uncertain'] %}{{ button('reconcile','Read provider budget',d.id,'compact-button') }}{% endif %}
       </div></td>
   </tr>
   {% else %}<tr><td colspan="5" class="muted">Proposals appear once the budget is set, core lines are registered and spend and qualified-lead reporting is complete through yesterday.</td></tr>{% endfor %}

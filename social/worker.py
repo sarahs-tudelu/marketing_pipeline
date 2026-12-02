@@ -115,6 +115,7 @@ def make_scheduler(factory, settings):
         "default": ThreadPoolExecutor(max_workers=2),
         "media": ThreadPoolExecutor(max_workers=1),
     })
+    from .ads.jobs import poll_reports
     from .ads.jobs import tick as ads_tick
     from .availability import tick as availability_tick
     from .drive_import import tick as drive_tick
@@ -138,6 +139,7 @@ def make_scheduler(factory, settings):
         scheduler.add_job(scan_job, "interval", hours=24, args=[factory, settings], next_run_time=now(),
                           max_instances=1, coalesce=True, misfire_grace_time=3600)
     if settings.ads_enabled:
+        scheduler.add_job(poll_reports, "interval", minutes=5, args=[factory, settings], max_instances=1, coalesce=True)
         scheduler.add_job(ads_tick, "cron", hour=7, minute=15, args=[factory, settings],
                           max_instances=1, coalesce=True, misfire_grace_time=86400)
     return scheduler

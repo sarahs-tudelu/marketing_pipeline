@@ -1,0 +1,256 @@
+"""Reporting and daily budget operations for existing advertiser campaigns and Reddit ad groups."""
+
+import json
+import re
+from datetime import timedelta
+
+import httpx
+
+from .authorization import advertiser_token
+from .providers import cents, metric
+
+
+def match_id(observed, expected):
+    if str(observed) != expected:
+        raise ValueError("The provider returned a different advertiser or reporting object.")
+
+
+def usd(currency):
+    if currency != "USD":
+        raise ValueError("Only USD ad accounts are supported.")
+
+
+class CampaignAPI:
+    def __init__(self, db, settings, line, client):
+        self.line = line
+        self.client = client
+        token = advertiser_token(db, settings, client, line.network)
+        self.headers = {"Authorization": "Bearer " + token}
+
+    def send(self, method, url, *, headers=None, **kwargs):
+        try:
+            return self.client.request(
+                method, url, headers=self.headers | (headers or {}), follow_redirects=False, **kwargs
+            )
+        except httpx.HTTPError:
+            raise ValueError(f"{self.line.platform} ads connection failed.") from None
+
+    def request(self, method, url, **kwargs):
+        result = self.send(method, url, **kwargs)
+        if not result.is_success:
+            raise ValueError(f"{self.line.platform} ads returned HTTP {result.status_code}.")
+        return result.json()
+
+
+class GoogleAds(CampaignAPI):
+    def __init__(self, db, settings, line, client):
+        super().__init__(db, settings, line, client)
+        if not re.fullmatch(r"[0-9]{10}", line.account) or not re.fullmatch(r"[0-9]+", line.report_id):
+            raise ValueError("Google Ads requires numeric customer and campaign IDs.")
+        self.base = f"https://googleads.googleapis.com/v26/customers/{line.account}"
+        if settings.google_ads_login_customer_id:
+            self.headers["login-customer-id"] = settings.google_ads_login_customer_id
+
+    def query(self, fields, where=""):
+        query = f"SELECT {fields} FROM campaign WHERE campaign.id = {self.line.report_id} {where}"
+        data = self.request("POST", self.base + "/googleAds:search", json={"query": query})
+        if data.get("nextPageToken"):
+            raise ValueError("Incomplete Google Ads reporting page.")
+        return data.get("results", [])
+
+    def campaign(self):
+        rows = self.query(
+            "customer.id, customer.currency_code, campaign.id, campaign.status, "
+            "campaign.advertising_channel_type, campaign_budget.resource_name, "
+            "campaign_budget.amount_micros, campaign_budget.explicitly_shared, "
+            "campaign_budget.reference_count, campaign_budget.period"
+        )
+        if len(rows) != 1:
+            raise ValueError("Google Ads campaign was not found in this customer account.")
+        row = rows[0]
+        match_id(row["customer"]["id"], self.line.account)
+        match_id(row["campaign"]["id"], self.line.report_id)
+        usd(row["customer"]["currencyCode"])
+        video = row["campaign"]["advertisingChannelType"] == "VIDEO"
+        if video != (self.line.platform == "youtube"):
+            raise ValueError(
+                "Register Video campaigns under YouTube Ads and other campaigns under Google Ads."
+            )
+        return row
+
+    def report(self, start, end):
+        self.campaign()
+        rows = self.query(
+            "segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions",
+            f"AND segments.date BETWEEN '{start}' AND '{end}'",
+        )
+        result = []
+        for row in rows:
+            metrics = row["metrics"]
+            result.append(
+                metric(
+                    row["segments"]["date"],
+                    cents(metrics.get("costMicros", 0), True),
+                    metrics.get("impressions", 0),
+                    metrics.get("clicks", 0),
+                    metrics.get("conversions", 0),
+                )
+            )
+        return result
+
+    def daily(self, row):
+        budget = row["campaignBudget"]
+        if (
+            budget.get("explicitlyShared")
+            or int(budget.get("referenceCount", 0)) != 1
+            or budget["period"] != "DAILY"
+        ):
+            raise ValueError("Select a dedicated Google Ads daily campaign budget.")
+        return budget
+
+    def budget(self, line, *, include_paused=False):
+        row = self.campaign()
+        budget = self.daily(row)
+        return (
+            cents(budget["amountMicros"], True)
+            if include_paused or row["campaign"]["status"] == "ENABLED"
+            else 0
+        )
+
+    def set_budget(self, line, amount):
+        if line.platform == "youtube":
+            raise ValueError("Manage Video campaign budgets and pauses in Google Ads.")
+        row = self.campaign()
+        budget = self.daily(row)
+        if amount:
+            service = "/campaignBudgets:mutate"
+            update = {"resourceName": budget["resourceName"], "amountMicros": str(amount * 10000)}
+            mask = "amountMicros"
+        else:
+            service = "/campaigns:mutate"
+            update = {"resourceName": row["campaign"]["resourceName"], "status": "PAUSED"}
+            mask = "status"
+        self.request(
+            "POST", self.base + service, json={"operations": [{"update": update, "updateMask": mask}]}
+        )
+
+
+class ChatGPTAds(CampaignAPI):
+    base = "https://api.ads.openai.com/v1"
+
+    def campaign(self):
+        account = self.request("GET", self.base + "/ad_account")
+        match_id(account["id"], self.line.account)
+        usd(account["currency_code"])
+        row = self.request("GET", self.base + "/campaigns/" + self.line.report_id)
+        match_id(row["id"], self.line.report_id)
+        return row
+
+    def report(self, start, end):
+        self.campaign()
+        params = {
+            "aggregation_level": "campaign",
+            "time_granularity": "daily",
+            "limit": 100,
+            "time_ranges[]": json.dumps({"type": "date_range", "since": str(start), "until": str(end)}),
+            "fields[]": [
+                "metadata.readable_time",
+                "campaign.id",
+                "campaign.spend",
+                "campaign.impressions",
+                "campaign.clicks",
+                "campaign.conversions",
+            ],
+        }
+        data = self.request("GET", f"{self.base}/campaigns/{self.line.report_id}/insights", params=params)
+        if data["has_more"]:
+            raise ValueError("Incomplete ChatGPT campaign reporting page.")
+        rows = []
+        for r in data["data"]:
+            match_id(r["campaign_id"], self.line.report_id)
+            rows.append(
+                metric(r["readable_time"], cents(r["spend"]), r["impressions"], r["clicks"], r["conversions"])
+            )
+        return rows
+
+    def budget(self, line, *, include_paused=False):
+        row = self.campaign()
+        amount = row["budget"].get("daily_spend_limit_micros")
+        if amount is None:
+            raise ValueError("Select a ChatGPT campaign with a daily spending limit.")
+        return cents(amount, True) if include_paused or row["status"] == "active" else 0
+
+    def set_budget(self, line, amount):
+        row = self.campaign()
+        budget = row["budget"]
+        if budget.get("daily_spend_limit_micros") is None:
+            raise ValueError("Select a ChatGPT campaign with a daily spending limit.")
+        url = self.base + "/campaigns/" + line.budget_id
+        if amount:
+            self.request("POST", url, json={"budget": budget | {"daily_spend_limit_micros": amount * 10000}})
+        else:
+            self.request("POST", url + "/pause")
+
+
+class RedditAds(CampaignAPI):
+    base = "https://ads-api.reddit.com/api/v3"
+
+    def __init__(self, db, settings, line, client):
+        super().__init__(db, settings, line, client)
+        if not settings.reddit_ads_user_agent:
+            raise ValueError("Configure the Reddit Ads application user agent.")
+        self.headers["User-Agent"] = settings.reddit_ads_user_agent
+
+    def group(self):
+        account = self.request("GET", self.base + "/ad_accounts/" + self.line.account)["data"]
+        match_id(account["id"], self.line.account)
+        usd(account["currency"])
+        group = self.request("GET", self.base + "/ad_groups/" + self.line.report_id)["data"]
+        match_id(group["ad_account_id"], self.line.account)
+        match_id(group["id"], self.line.report_id)
+        return group
+
+    def report(self, start, end):
+        self.group()
+        payload = {
+            "breakdowns": ["AD_GROUP_ID", "DATE"],
+            "fields": ["SPEND", "IMPRESSIONS", "CLICKS", "CONVERSION_LEAD_CLICKS", "CONVERSION_LEAD_VIEWS"],
+            "starts_at": f"{start}T00:00:00Z",
+            "ends_at": f"{end + timedelta(days=1)}T00:00:00Z",
+            "filter": "ad_group:id==" + self.line.report_id,
+        }
+        data = self.request(
+            "POST", f"{self.base}/ad_accounts/{self.line.account}/reports", json={"data": payload}
+        )
+        if (data.get("pagination") or {}).get("next_url"):
+            raise ValueError("Incomplete Reddit reporting page.")
+        rows = []
+        for r in data["data"]["metrics"]:
+            match_id(r["ad_group_id"], self.line.report_id)
+            if r["date"] == str(end + timedelta(days=1)):
+                continue  # Discard the boundary hour if the provider includes the following midnight.
+            rows.append(
+                metric(
+                    r["date"],
+                    cents(r["spend"], True),
+                    r["impressions"],
+                    r["clicks"],
+                    (r.get("conversion_lead_clicks") or 0) + (r.get("conversion_lead_views") or 0),
+                )
+            )
+        return rows
+
+    def budget(self, line, *, include_paused=False):
+        group = self.group()
+        if group["goal_type"] != "DAILY_SPEND" or group.get("goal_value") is None:
+            raise ValueError("Select a Reddit ad group with its own daily spend goal.")
+        return (
+            cents(group["goal_value"], True)
+            if include_paused or group["configured_status"] == "ACTIVE"
+            else 0
+        )
+
+    def set_budget(self, line, amount):
+        self.budget(line)
+        fields = {"goal_value": amount * 10000} if amount else {"configured_status": "PAUSED"}
+        self.request("PATCH", self.base + "/ad_groups/" + line.budget_id, json={"data": fields})

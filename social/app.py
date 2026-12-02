@@ -129,7 +129,9 @@ def create_app(settings=None):
     engine = make_engine(settings.database_dsn)
     factory = sessions(engine)
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
-    templates.env.filters["platform"] = lambda name: {"linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}.get(
+    from .ads.platforms import AD_OAUTH, PAID_ONLY
+
+    templates.env.filters["platform"] = lambda name: {**PAID_ONLY, "linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}.get(
         name, str(name).title()
     )
     from .video_repair import REPAIR_LABELS
@@ -1827,7 +1829,7 @@ def create_app(settings=None):
             name="oauth_handoff.html",
             context={
                 "authorize_url": url,
-                "platform_name": {"x": "X", "linkedin": "LinkedIn", "linkedin_ads": "LinkedIn Advertising", "tiktok": "TikTok"}.get(
+                "platform_name": {**AD_OAUTH, "x": "X", "linkedin": "LinkedIn", "linkedin_ads": "LinkedIn Advertising", "tiktok": "TikTok"}.get(
                     platform, platform.title()
                 ),
             },
@@ -1846,7 +1848,7 @@ def create_app(settings=None):
                 raise
             request.session["notice"] = str(exc)
         return RedirectResponse(
-            "/admin/ads?tab=reporting" if platform == "linkedin_ads" else "/admin/connections", status_code=303,
+            "/admin/ads?tab=reporting" if platform in AD_OAUTH else "/admin/connections", status_code=303,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 

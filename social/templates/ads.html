@@ -7,7 +7,7 @@
 {% macro line_name(line) %}{% if line %}<strong>{{ line.platform|platform }}</strong> · {{ ads.campaign_names.get(line.campaign_id, 'Unknown campaign') }}<small>Reporting ID {{ line.report_id }}{% if line.location %} · {{ line.location }}{% endif %}</small>{% else %}Removed line{% endif %}{% endmacro %}
 {% macro line_picker() %}<label>Advertising line<select name="line_id" required>{% for l in ads.lines %}<option value="{{ l.id }}">{{ l.platform|platform }} · {{ ads.campaign_names.get(l.campaign_id, '') }} · {{ l.report_id }} · {{ l.pool }} pool</option>{% endfor %}</select></label>{% endmacro %}
 {% macro jsonform(action,title,example,help,confirmation=false) %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<label>{{ title }} (JSON)<textarea rows="5" name="data" required placeholder="{{ example }}"></textarea></label><p class="muted">{{ help }}</p>{% if confirmation %}<label class="checkbox"><input type="checkbox" name="confirm" value="yes">I verified the event dates and venue</label>{% endif %}<button>{{ title }}</button></form>{% endmacro %}
-{% set networks = {'meta':'Meta (Facebook + Instagram)','linkedin':'LinkedIn','x':'X','tiktok':'TikTok','pinterest':'Pinterest','account':'Whole account'} %}
+{% set networks = ads.network_labels %}
 {% set decision_states = {'pending':('Proposed','awaiting_review'),'hold':('No change',''),'approved':('Approved','approved'),'applied':('Applied','approved'),'declined':('Declined',''),'sending':('Sending to provider','scheduled'),'uncertain':('Check provider budget','held')} %}
 {% set health_states = {'ok':('Healthy','approved'),'degraded':('Degraded','held'),'frozen':('On hold','failed')} %}
 {% set modes = {'recommend':'Recommend only','decreases':'Decreases allowed','managed':'Managed'} %}

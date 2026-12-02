@@ -105,7 +105,8 @@ def fresh(db, lines, state, today):
         return False
     start = min(today.replace(day=1), today - timedelta(days=state.lag_days + 28))
     return all(
-        line.through
+        not line.pending_report
+        and line.through
         and line.through >= end
         and db.scalar(
             select(func.count())
@@ -318,7 +319,8 @@ def plan_week(db, today, *, target_cents=None):
                 and marginal["marginal_cpa_cents"] > 1.2 * target_cents
             )
             locked = (
-                stats[line.id]["spend"] < 25000
+                line.platform == "youtube"
+                or stats[line.id]["spend"] < 25000
                 or not all_leads
                 or line.network in frozen
                 or line.id in cooling
@@ -388,6 +390,8 @@ def authorize(db, settings, decision, today, actor, *, human=False, claimed=Fals
         or today < state.started + timedelta(days=14)
     ):
         raise ValueError("Ad writes are disabled or paused.")
+    if line.platform == "youtube":
+        raise ValueError("Manage Video campaign budgets and pauses in Google Ads.")
     before, after = decision.before, decision.after
     if line.id in recently_edited(db):
         raise ValueError("Wait 48 hours after a verified budget edit.")

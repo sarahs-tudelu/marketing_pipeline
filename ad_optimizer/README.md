@@ -12,7 +12,8 @@ Use **Budgets** for allocation and rollout controls, **Reporting** for ad lines 
 | `models.py` | Tables for budget controls, lines, daily results, leads, weekly decisions and reports, experiments, playbook, creatives, signals and the activity log |
 | `data.py` | Budget controls, line registration, daily reporting rows, CRM lead import, UTM tracking links and the activity log |
 | `providers.py` | Each platform's USD reporting (spend, impressions, clicks, conversions) and daily budget reads and writes |
-| `linkedin.py` | LinkedIn Advertising member authorization and token refresh |
+| `authorization.py` | Encrypted advertiser OAuth grants and token refresh |
+| `campaign_providers.py`, `report_providers.py` | Google, YouTube, Microsoft, Amazon, ChatGPT and Reddit reporting and supported daily budget operations |
 | `crm.py` | Qualified-lead import from the Tudelu CRM through the admin session or a service feed |
 | `jobs.py` | The worker's daily run: reporting, CRM, experiment stop rules, events, flight limits, the weekly plan and review, and permitted budget writes |
 | `allocation.py` | The weekly plan: daily pool pacing, health flags, the cost-per-lead model, proposals, write authorization and provider readback |
@@ -67,6 +68,8 @@ For unattended CRM coverage, configure a read-only service export with `ADS_CRM_
 ```
 
 ## Accounts and allocation
+
+For Google Ads, YouTube Ads, Microsoft Advertising, Amazon Ads, ChatGPT Ads and Reddit Ads, follow the [developer console and advertising line setup guide](../docs/ad-platform-setup.md).
 
 | Platform | Advertising authorization |
 | --- | --- |

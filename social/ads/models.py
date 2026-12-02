@@ -61,6 +61,7 @@ class AdLine(Base):
     event_id: Mapped[str | None] = mapped_column(ForeignKey("ad_events.id"))
     location: Mapped[str] = mapped_column(String(200), default="")
     through: Mapped[date | None] = mapped_column(Date)
+    pending_report: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     report_started_at: Mapped[datetime | None]
 
 

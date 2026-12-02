@@ -29,7 +29,16 @@ def li_date(day):
     return f"(year:{day.year},month:{day.month},day:{day.day})"
 
 
-class AdsAPI:
+def AdsAPI(db, settings, line, client):
+    from .campaign_providers import ChatGPTAds, GoogleAds, RedditAds
+    from .report_providers import AmazonAds, MicrosoftAds
+
+    provider = {"google": GoogleAds, "chatgpt": ChatGPTAds, "reddit": RedditAds,
+                "microsoft": MicrosoftAds, "amazon": AmazonAds}.get(line.network, SocialAdsAPI)
+    return provider(db, settings, line, client)
+
+
+class SocialAdsAPI:
     def __init__(self, db, settings, line, client):
         self.client = client
         self.network = line.network

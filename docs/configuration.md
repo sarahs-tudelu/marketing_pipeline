@@ -46,6 +46,18 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `META_ADS_TOKEN` | `(unset secret)` | Dedicated Meta Marketing API access token for paid reporting, budget changes and convention flights. |
 | `LINKEDIN_ADS_CLIENT_ID` | `(unset)` | LinkedIn Advertising app credentials for member consent in Ads optimizer. |
 | `LINKEDIN_ADS_CLIENT_SECRET` | `(unset secret)` | Advertising app secret used to exchange the member authorization code and renew access. |
+| `GOOGLE_ADS_CLIENT_ID` | `(unset)` | Web OAuth client in the Google Cloud project approved for Google Ads and YouTube Ads. |
+| `GOOGLE_ADS_CLIENT_SECRET` | `(unset secret)` | Secret for the Google Ads web OAuth client. |
+| `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | `(unset)` | Optional 10-digit Google Ads manager customer ID, without hyphens. |
+| `MICROSOFT_ADS_CLIENT_ID` | `(unset)` | Microsoft Entra application ID for Microsoft Advertising. |
+| `MICROSOFT_ADS_CLIENT_SECRET` | `(unset secret)` | Microsoft Entra application client secret value. |
+| `MICROSOFT_ADS_DEVELOPER_TOKEN` | `(unset secret)` | Production token from the Microsoft Advertising Developer Portal. |
+| `AMAZON_ADS_CLIENT_ID` | `(unset)` | Login with Amazon client ID approved for the Amazon Ads API. |
+| `AMAZON_ADS_CLIENT_SECRET` | `(unset secret)` | Secret of the approved Amazon Ads security profile. |
+| `REDDIT_ADS_CLIENT_ID` | `(unset)` | Reddit Ads Manager developer application ID. |
+| `REDDIT_ADS_CLIENT_SECRET` | `(unset secret)` | Secret for the Reddit Ads developer application. |
+| `REDDIT_ADS_USER_AGENT` | `(unset)` | Descriptive Reddit application user agent including version and Reddit username. |
+| `OPENAI_ADS_API_KEY` | `(unset secret)` | Account-scoped Advertiser API key generated in OpenAI Ads Manager. |
 | `ADS_WRITES_ENABLED` | `false` | Permit provider mutations that pass the saved budget policy and rollout checks. |
 | `ADS_AGENT_ENABLED` | `false` | Run weekly model review with Studio live AI. The worker requires selected budget proposals. |
 | `ADS_TARGET_CPA_CENTS` | `null` | Optional positive USD cents per CRM-qualified lead. |

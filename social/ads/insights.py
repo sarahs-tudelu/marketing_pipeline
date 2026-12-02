@@ -12,17 +12,20 @@ from sqlalchemy import func, select
 
 from ..models import Account
 from .models import AdAuthorization, AdDay, AdLead, AdLine
+from .platforms import PAID_ONLY
 
 PERIODS = (7, 28, 90)
 DEFAULT_PERIOD = 28
-NETWORKS = ("meta", "linkedin", "x", "tiktok", "pinterest")
 NETWORK_LABELS = {
     "meta": "Meta (Facebook + Instagram)",
     "linkedin": "LinkedIn",
     "x": "X",
     "tiktok": "TikTok",
     "pinterest": "Pinterest",
+    **{n: label for n, label in PAID_ONLY.items() if n != "youtube"},
+    "google": "Google Ads (including YouTube)",
 }
+NETWORKS = tuple(NETWORK_LABELS)
 ROLLING_DAYS = 7
 
 
@@ -285,6 +288,14 @@ def pacing(state, today, month_start, month_days, budgeted, events):
 
 def credentials_ready(db, settings, network):
     """Whether the server has the advertising credential this network's reporting needs."""
+    if network == "chatgpt":
+        return bool(settings.openai_ads_api_key.get_secret_value())
+    if network in {"google", "amazon", "microsoft", "reddit"}:
+        from ..connections import ready
+
+        key = network + "_ads"
+        return bool(ready(settings, key) and db.get(AdAuthorization, key)
+                    and (network != "microsoft" or settings.microsoft_ads_developer_token.get_secret_value()))
     if network == "meta":
         return bool(settings.paid_meta_token())
     if network == "x":

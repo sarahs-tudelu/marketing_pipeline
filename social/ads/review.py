@@ -9,12 +9,12 @@ from pydantic import Field, field_validator
 from sqlalchemy import func, select
 
 from .. import convention_sources, conventions
-from ..config import PLATFORMS
 from ..db import now
 from ..models import ConventionFlight
 from .allocation import fresh, monday, recently_edited, tracking_flags
 from .data import Input, audit, locked_policy, policy
 from .models import AdDay, AdDecision, AdExperiment, AdLine, AdReport
+from .platforms import AD_PLATFORMS
 
 Note = Annotated[str, Field(min_length=1, max_length=600)]
 
@@ -236,7 +236,7 @@ def allocation_plan(db, today):
     return {
         "cycle_id": monday(today).isoformat(),
         "policy": limits,
-        "platforms": list(PLATFORMS),
+        "platforms": list(AD_PLATFORMS),
         "observed_pacing": {
             "month_to_date_core_test_spend_cents": spent,
             "fraction_of_planned_spend": pacing,

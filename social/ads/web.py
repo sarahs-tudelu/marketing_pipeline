@@ -35,6 +35,7 @@ from .models import (
     AdPlaybook,
     AdReport,
 )
+from .platforms import AD_OAUTH, AD_PLATFORMS
 from .providers import AdsAPI
 
 TABS = {
@@ -150,6 +151,13 @@ def dashboard(db, settings, tab="overview", days=None):
         "results": mature_results(report, state.lag_days),
         "campaign_names": {c.id: c.name for c in campaigns},
         "conventions": convention_calendar(db, today) if tab == "events" else {},
+        "ad_platforms": AD_PLATFORMS,
+        "network_labels": insights.NETWORK_LABELS | {"account": "Whole account"},
+        "ad_connections": [
+            (key, label, ready(settings, key), db.get(AdAuthorization, key))
+            for key, label in AD_OAUTH.items() if key != "linkedin_ads"
+        ],
+        "chatgpt_key_set": bool(settings.openai_ads_api_key.get_secret_value()),
         "linkedin_ready": ready(settings, "linkedin_ads"),
         "linkedin_auth": db.get(AdAuthorization, "linkedin_ads"),
         "linkedin_static": bool(settings.ads_linkedin_token.get_secret_value()),
@@ -173,6 +181,30 @@ def dashboard(db, settings, tab="overview", days=None):
 
 
 def install(app, settings, db_session, csrf):
+    @app.get("/api/ads/advertisers/{network}")
+    def advertiser_ids(network: str, db=Depends(db_session)):
+        from .authorization import advertiser_token
+        from .campaign_providers import ChatGPTAds
+        from .report_providers import AmazonAds
+
+        if network not in {"amazon", "chatgpt"}:
+            raise HTTPException(404, "Unknown advertiser lookup.")
+        with crm.client() as client:
+            headers = {"Authorization": "Bearer " + advertiser_token(db, settings, client, network)}
+            if network == "amazon":
+                headers["Amazon-Advertising-API-ClientId"] = settings.amazon_ads_client_id
+                response = client.get(AmazonAds.base + "/v2/profiles", headers=headers)
+                if response.is_success:
+                    return [{"account": str(p["profileId"]), "country": p["countryCode"],
+                             "name": p["accountInfo"].get("name", "")}
+                            for p in response.json() if p["currencyCode"] == "USD"]
+            else:
+                response = client.get(ChatGPTAds.base + "/ad_account", headers=headers)
+                if response.is_success:
+                    row = response.json()
+                    return [{"account": row["id"], "name": row["name"], "currency": row["currency_code"]}]
+        raise HTTPException(502, f"Advertiser lookup returned HTTP {response.status_code}.")
+
     @app.get("/api/ads/lines/{key}/tracking")
     def tracking_link(key: str, url: str, creative_id: str = "", db=Depends(db_session)):
         return {"url": tracking(required(db, AdLine, key), url, creative_id)}
@@ -307,7 +339,9 @@ def perform(db, settings, action, f, request):
                 raise ValueError("Enable ads reporting before connecting provider accounts.")
             errors = jobs.run_daily(db, settings, client, today)
             return (
-                "Daily reporting complete."
+                ("Advertiser reports queued. The worker checks every five minutes." if db.scalar(
+                    select(AdLine.id).where(AdLine.pending_report.is_not(None)).limit(1)
+                ) else "Daily reporting complete.")
                 if not errors
                 else "Check the activity log for " + ", ".join(errors)
             )
@@ -349,6 +383,8 @@ def perform(db, settings, action, f, request):
                 db.refresh(d)
                 if d.status not in {"pending", "hold"} or d.week != allocation.monday(today):
                     raise ValueError("Only the current open weekly decision can be paused.")
+                if required(db, AdLine, d.line_id).platform == "youtube":
+                    raise ValueError("Manage Video campaign pauses in Google Ads.")
                 d.after, d.status = 0, "pending"
                 audit(db, actor, "pause_proposed", key)
             else:

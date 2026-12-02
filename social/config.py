@@ -12,7 +12,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PLATFORMS = ("linkedin", "instagram", "facebook", "x", "tiktok", "pinterest")
 # Real photos and videos imported from Google Drive only; never generated media.
 REAL_MEDIA_ONLY = frozenset({"pinterest"})
-OAUTH_CLIENT_ID_FIELDS = frozenset({"linkedin_client_id", "linkedin_ads_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id"})
+OAUTH_CLIENT_ID_FIELDS = frozenset({
+    "linkedin_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id",
+    "linkedin_ads_client_id", "google_ads_client_id", "microsoft_ads_client_id", "amazon_ads_client_id",
+    "reddit_ads_client_id",
+})
 
 
 def validate_crm_access(endpoint: str, cookie_name: str):
@@ -64,6 +68,18 @@ class Settings(BaseSettings):
     meta_ads_token: SecretStr = SecretStr("")
     linkedin_ads_client_id: str = ""
     linkedin_ads_client_secret: SecretStr = SecretStr("")
+    google_ads_client_id: str = ""
+    google_ads_client_secret: SecretStr = SecretStr("")
+    google_ads_login_customer_id: str = Field("", pattern=r"^(?:[0-9]{10})?$")
+    microsoft_ads_client_id: str = ""
+    microsoft_ads_client_secret: SecretStr = SecretStr("")
+    microsoft_ads_developer_token: SecretStr = SecretStr("")
+    amazon_ads_client_id: str = ""
+    amazon_ads_client_secret: SecretStr = SecretStr("")
+    reddit_ads_client_id: str = ""
+    reddit_ads_client_secret: SecretStr = SecretStr("")
+    reddit_ads_user_agent: str = ""
+    openai_ads_api_key: SecretStr = SecretStr("")
     ads_writes_enabled: bool = False
     ads_agent_enabled: bool = False
     ads_target_cpa_cents: int | None = Field(default=None, gt=0)

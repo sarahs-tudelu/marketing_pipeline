@@ -106,7 +106,7 @@ def post_revision(db, post_id):
 def _connection_states(db, settings):
     states = []
     live_available = connections.live_controls_available(settings)
-    for account in db.scalars(select(Account)):
+    for account in db.scalars(select(Account).where(Account.platform.in_(PLATFORMS))):
         connected = connections.account_connected(settings, account)
         live_enabled = settings.wants_live(account.platform, account)
         states.append(
