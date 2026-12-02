@@ -1,5 +1,82 @@
+{% import "charts.html" as charts %}
 {% set synced = ads.lines|map(attribute='through')|reject('none')|list %}
 {% set pending = this_week|selectattr('status','equalto','pending')|list %}
+{% set ins = ads.insights %}
+{% set pc = ins.pacing %}
+{% set setup_states = {'done': ('Done', 'ok'), 'todo': ('To do', 'wait'), 'optional': ('Optional', ''), 'later': ('After 14 days of recommendations', '')} %}
+{% macro setup_steps() %}<ol class="setup-list">{% for s in ads.setup.steps %}{% set st = setup_states[s.state] %}
+  <li class="{{ s.state }}"><span class="step-number" aria-hidden="true">{{ '✓' if s.done else loop.index }}</span><b>{{ s.title }}</b><span class="ads-state {{ st[1] }}">{{ st[0] }}</span><p>{{ s.detail }}</p>{% if not s.done %}<a href="{{ s.link }}">{{ s.action }} →</a>{% endif %}</li>{% endfor %}
+</ol>{% endmacro %}
+
+{% if not ads.setup.complete %}
+<section id="ads-setup" aria-labelledby="ads-setup-title">
+  <div class="setup-head"><h2 id="ads-setup-title">Get the optimizer ready</h2><span class="muted">{{ ads.setup.done }} of {{ ads.setup.required }} required steps done</span></div>
+  <p class="ads-lead">Work through these in order. Until the last step, the optimizer only recommends budgets and nothing is sent to ad platforms. Optional steps improve the recommendations.</p>
+  {{ setup_steps() }}
+</section>
+{% endif %}
+
+<div class="dash-toolbar">
+  {{ charts.period_filter('/admin/ads?tab=overview', ins.periods, ins.days) }}
+  <p>{{ ins.start }} to {{ ins.end }} · every advertising line · UTC days</p>
+</div>
+
+{% set period_name = ins.days ~ ' days' %}
+<div class="stat-tiles" aria-label="Results for the last {{ period_name }}">
+  {% for k in ins.kpis %}
+    {% set value = money(k.value) if k.format == 'money' else pct(k.value, 2) if k.format == 'percent' else '{:,}'.format(k.value) %}
+    {% set note = {'spend': ins.current.impressions|compact ~ ' impressions · ' ~ ins.current.clicks|compact ~ ' clicks',
+                   'leads': 'CRM-qualified, counted on the paid touch date',
+                   'cpl': ('Target ' ~ money(settings.ads_target_cpa_cents)) if settings.ads_target_cpa_cents else 'Spend ÷ qualified leads; no target set',
+                   'ctr': 'Clicks ÷ impressions'}[k.key] %}
+    {{ charts.tile(k.label, value, k.change, k.better, period_name, k.spark, note) }}
+  {% endfor %}
+</div>
+
+<section id="ads-performance" aria-labelledby="ads-performance-title">
+  <div class="section-head"><div><h2 id="ads-performance-title">Spend and results</h2>
+    <details class="inline-help"><summary>Reading these charts</summary><p>Point at a chart, or select it and use the arrow keys, to read each day. <b>Show as table</b> lists every value. Leads touched in the last {{ p.lag_days }} days may still reach a qualified stage in the CRM, so those days are shaded and read low until they mature.</p></details></div></div>
+  <div class="chart-grid">
+    {{ charts.chart('chart-spend', 'Daily spend by network', ins.spend_chart, subtitle='Core, testing and event lines together.', empty='No ad spend reported in this period. Register advertising lines and turn on daily reporting.', tall=true, wide=true) }}
+    {{ charts.chart('chart-leads', 'Qualified leads', ins.leads_chart, subtitle='By the date of the paid touch, matched to a line by its UTM tags.', empty='No qualified leads are attributed to an advertising line in this period yet.') }}
+    {{ charts.chart('chart-cpl', 'Cost per qualified lead', ins.cpl_chart, subtitle='7-day rolling: spend ÷ qualified leads over the 7 days ending each day.', empty='Appears once spend and a qualified lead fall in the same week.') }}
+  </div>
+</section>
+
+<section id="ads-pacing" aria-labelledby="ads-pacing-title">
+  <div class="section-head"><div><h2 id="ads-pacing-title">Monthly budget</h2>
+    <details class="inline-help"><summary>How pacing is measured</summary><p>Core and testing spend this month against the monthly budget. The even plan spreads the budget evenly over the month. The projection continues the last 7 days' average daily spend to the end of the month. Convention flights are paid from the separate event budget.</p></details></div>
+    <a class="button" href="/admin/ads?tab=budgets#ads-controls">Edit budget</a></div>
+  {% if p.monthly_cents %}
+  {% set used = [pc.used or 0, 1]|min %}{% set planned = ([pc.planned_to_date / pc.budget, 1]|min) if pc.budget else 0 %}
+  <div class="pacing-grid">
+    <div>
+      <div class="meter-row"><strong>{{ money(pc.spent) }}</strong><span>of {{ money(pc.budget) }} · {{ pct(pc.used) }} used</span>
+        <svg class="meter" height="10" role="img" aria-label="{{ pct(pc.used) }} of the monthly budget used; {{ pct(planned) }} planned to date"><rect class="meter-track" width="100%" height="10" rx="5"/>{% if used > 0 %}<rect class="meter-fill{{ ' over' if (pc.used or 0) > 1 }}" width="{{ ([used * 100, 1.5]|max)|round(2) }}%" height="10" rx="5"/>{% endif %}<line class="meter-plan" x1="{{ (planned * 100)|round(2) }}%" x2="{{ (planned * 100)|round(2) }}%" y1="-3" y2="13"/></svg>
+      </div>
+      <dl class="pacing-facts">
+        <div><dt>Planned to date</dt><dd>{{ money(pc.planned_to_date) }}</dd></div>
+        <div><dt>Pace against plan</dt><dd>{{ pct(pc.vs_plan) }}{% if pc.vs_plan is not none and (pc.vs_plan - 1)|abs > 0.15 %} <span class="status held">outside ±15%</span>{% endif %}</dd></div>
+        <div><dt>Projected month end</dt><dd>{{ money(pc.projected) }}{% if pc.projected_share is not none %} · {{ pct(pc.projected_share) }}{% endif %}</dd></div>
+        <div><dt>Average daily spend, last 7 days</dt><dd>{{ money(pc.run_rate) }}</dd></div>
+        <div><dt>Left this month</dt><dd>{{ money(pc.remaining) }} · {{ pc.days_left }} day{{ 's' if pc.days_left != 1 }}</dd></div>
+        <div><dt>Testing reserve</dt><dd>{{ money(p.monthly_cents * p.reserve_percent // 100) }} · {{ p.reserve_percent }}%</dd></div>
+        <div><dt>Event budget used</dt><dd>{{ money(pc.event_spent) }} of {{ money(pc.event_budget) }}</dd></div>
+        <div><dt>Rollout</dt><dd>{{ modes[p.mode] }}{{ ' · changes stopped' if p.killed else (' · provider writes on' if writes_on else ' · provider writes off') }}</dd></div>
+      </dl>
+    </div>
+    {{ charts.chart('chart-pacing', 'Spend this month', pc.chart, subtitle='Cumulative core and testing spend through yesterday.', empty='No spend reported this month yet.', tall=true) }}
+  </div>
+  {% else %}<p class="chart-empty">Set a monthly budget to see pacing and projections. <a href="/admin/ads?tab=budgets#ads-controls">Open budget controls</a></p>{% endif %}
+</section>
+
+<section id="ads-networks" aria-labelledby="ads-networks-title">
+  <h2 id="ads-networks-title">By network</h2>
+  <p class="ads-lead">Last {{ period_name }}. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
+  {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th></tr></thead><tbody>
+  {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
+</section>
 
 
 <section id="ads-review" aria-labelledby="ads-review-title">
@@ -20,7 +97,7 @@
   </ul>{% endif %}
   {% if ads.report and ads.report.narrative %}<details><summary>Weekly analysis</summary><p class="idea-quote">{{ ads.report.narrative }}</p></details>{% endif %}
   {% if review and review.allocation_summary %}
-  <h3>By network</h3>
+  <h3>Budget shares by network · 28 mature days</h3>
   <div class="ads-table"><table><thead><tr><th>Network</th><th>Share of spend</th><th>Share of qualified leads</th><th>Budget share now</th><th>{{ 'Share after selected changes' if review.review_mode == 'agent' else 'Proposed budget share' }}</th><th>CRM leads per platform conversion</th></tr></thead><tbody>
   {% for n in review.allocation_summary %}<tr><td>{{ networks.get(n.network, n.network|platform) }}</td><td class="num">{{ pct(n.spend_share, 1) }}</td><td class="num">{{ pct(n.qualified_lead_share, 1) }}</td><td class="num">{{ pct(n.budget_share_before, 1) }}</td><td class="num">{{ pct(n.get('reviewed_budget_share') if review.review_mode == 'agent' else n.proposed_budget_share, 1) }}</td><td class="num">{{ "%.2f"|format(n.crm_to_reported_ratio) if n.crm_to_reported_ratio is not none else '—' }}</td></tr>{% endfor %}
   </tbody></table></div>
@@ -114,3 +191,8 @@
   </dl>
 </details>
 </section>
+{% if ads.setup.complete %}
+<section aria-labelledby="ads-setup-done-title">
+  <details class="ads-guide"><summary id="ads-setup-done-title">Setup checklist <small>all required steps done</small></summary>{{ setup_steps() }}</details>
+</section>
+{% endif %}

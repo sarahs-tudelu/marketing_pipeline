@@ -22,7 +22,7 @@
 <nav class="optimizer-tabs" aria-label="Optimizer tabs">
   {% for key, title in ads.tabs.items() %}<a href="/admin/ads?tab={{ key }}" {{ 'aria-current=page' if ads.tab == key }}>{{ title }}</a>{% endfor %}
 </nav>
-{% if ads.tab in ['overview', 'budgets'] %}
+{% if ads.tab == 'budgets' %}
 
 <div class="metrics ads-metrics">
   <div><strong>{{ money(p.monthly_cents) }}</strong><span>Monthly media budget (core and testing)</span></div>

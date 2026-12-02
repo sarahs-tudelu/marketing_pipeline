@@ -1,0 +1,57 @@
+{% import "charts.html" as charts %}
+{% set pf = performance %}
+{% set period_name = pf.days ~ ' days' %}
+{% macro post_row(r) %}<tr>
+      <td><a href="/posts/{{ r.post.id }}{{ source_query(view) }}">{{ r.post.campaign }}</a><small>{{ r.post.platform|platform }}{% if r.post.live_url %} · <a href="{{ r.post.live_url }}" target="_blank" rel="noopener noreferrer">View post ↗</a>{% endif %}</small></td>
+      <td class="num">{{ r.post.published_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td class="num">{{ r.views|compact if r.measured else '—' }}</td>
+      <td class="num">{{ r.interactions|compact if r.measured else '—' }}</td>
+      <td class="num">{{ r.rate|percent }}</td>
+      <td>{% if r.measured %}{{ r.fetched_at.strftime('%Y-%m-%d') }}<details class="inline-details"><summary><small>Platform metrics</small></summary><pre>{{ json.dumps(r.metrics, indent=2) }}</pre></details>{% elif r.note %}<span class="muted">{{ r.note }}</span>{% else %}<span class="muted">Not measured yet</span>{% endif %}</td>
+    </tr>{% endmacro %}
+<div class="dash-toolbar">
+  {{ charts.period_filter('/admin/analytics', pf.periods, pf.days) }}
+  <p>Posts published {{ pf.start }} to {{ pf.end }} (UTC){{ ' · ' ~ pf.simulated ~ ' simulated post' ~ ('s' if pf.simulated != 1) ~ ' left out' if pf.simulated }}</p>
+</div>
+{% if not settings.analytics_enabled %}<div class="banner" role="status"><b>Metrics collection is off</b><span>Set <code>ANALYTICS_ENABLED=true</code> on the server so the worker reads views and interactions for live posts once a day. Until then, published posts show as not measured.</span></div>{% endif %}
+
+<div class="stat-tiles" aria-label="Results for posts published in the last {{ period_name }}">
+  {% for k in pf.kpis %}
+    {% set value = k.value|percent if k.format == 'percent' else k.value|compact %}
+    {% set note = {'posts': pf.totals.measured ~ ' of ' ~ pf.totals.posts ~ ' measured',
+                   'views': 'Latest count for each post',
+                   'interactions': 'Likes, comments, shares and similar',
+                   'rate': 'Interactions ÷ views'}[k.key] %}
+    {{ charts.tile(k.label, value, k.change, k.better, period_name, k.spark, note) }}
+  {% endfor %}
+</div>
+
+<section id="performance-charts" aria-labelledby="performance-charts-title">
+  <div class="section-head"><div><h2 id="performance-charts-title">Reach and cadence</h2>
+    <details class="inline-help"><summary>How these numbers work</summary><p>Each live post counts its latest views and interactions on the day it was published, so recent days grow as their posts collect more views. Metrics are read for 90 days after publication. Platforms report views differently (Instagram and Facebook views, LinkedIn and X impressions, TikTok video views), so compare a platform with itself over time. Pinterest metrics aren't collected yet. Simulated posts are left out.</p></details></div></div>
+  <div class="chart-grid">
+    {{ charts.chart('chart-views', 'Views by publish day', pf.views_chart, subtitle='Latest views of the posts published each day, by platform.', empty='No measured live posts in this period yet. Views appear a day after a live post is published, once metrics collection is on.', tall=true, wide=true) }}
+    {{ charts.chart('chart-posts', 'Posts published', pf.posts_chart, subtitle='Live posts per day, by platform.', empty='No live posts were published in this period.') }}
+    <figure class="chart" aria-labelledby="chart-rate-title">
+      <figcaption><h3 id="chart-rate-title">Engagement rate by platform</h3><p>Interactions ÷ views for measured posts.</p></figcaption>
+      {% if pf.by_platform|selectattr('measured')|list %}<ul class="hbars rate-bars">{% for b in pf.by_platform|sort(attribute='rate_share', reverse=true) %}
+        <li><span class="hbar-label"><span class="key k-{{ b.platform }}" aria-hidden="true"></span> {{ b.name }} <small>{{ b.measured }} of {{ b.posts }} measured</small></span><span class="hbar-value">{{ b.rate|percent }}</span>{{ charts.share_bar(b.rate_share, b.platform) }}</li>{% endfor %}
+      </ul>{% else %}<p class="chart-empty">Appears once a live post has views.</p>{% endif %}
+    </figure>
+  </div>
+</section>
+
+<section id="performance-posts" aria-labelledby="performance-posts-title">
+  <h2 id="performance-posts-title">Posts</h2>
+  <div class="table-scroll"><table class="usage-table">
+    <thead><tr><th>Post</th><th>Published (UTC)</th><th class="num">Views</th><th class="num">Interactions</th><th class="num">Engagement</th><th>Last measured</th></tr></thead>
+    <tbody>{% for r in pf.posts[:25] %}{{ post_row(r) }}{% else %}<tr><td colspan="6" class="empty">No live posts were published in the last {{ period_name }}.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if pf.posts|length > 25 %}<details><summary>Show {{ pf.posts|length - 25 }} earlier posts</summary><div class="table-scroll"><table class="usage-table"><thead><tr><th>Post</th><th>Published (UTC)</th><th class="num">Views</th><th class="num">Interactions</th><th class="num">Engagement</th><th>Last measured</th></tr></thead><tbody>{% for r in pf.posts[25:] %}{{ post_row(r) }}{% endfor %}</tbody></table></div></details>{% endif %}
+</section>
+
+<section aria-labelledby="cadence-title">
+  <h2 id="cadence-title">Cadence suggestions</h2>
+  <p class="ads-lead">Based on the latest ten measured live posts on each platform. Suggestions never change posting caps automatically.</p>
+  <div class="cadence-grid">{% for r in analytics.recommendations %}<article class="cadence-card"><h3><span class="key k-{{ r.platform }}" aria-hidden="true"></span> {{ r.platform|platform }}</h3><p>{{ r.suggestion }}</p><small>{{ r.measured_posts }} measured live post{{ 's' if r.measured_posts != 1 }} · current cap {{ r.hard_cap }} per 24 hours</small></article>{% endfor %}</div>
+</section>

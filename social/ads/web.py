@@ -107,7 +107,8 @@ def mature_results(report, lag_days):
     }
 
 
-def dashboard(db, settings, tab="overview"):
+def dashboard(db, settings, tab="overview", days=None):
+    from . import insights
     from .allocation import monday
     from .review import allocation_plan, convention_calendar
 
@@ -133,6 +134,12 @@ def dashboard(db, settings, tab="overview"):
     return {
         "tabs": TABS,
         "tab": tab,
+        "insights": insights.overview(
+            db, state, today, insights.period(days), target_cpa_cents=settings.ads_target_cpa_cents
+        )
+        if tab == "overview"
+        else None,
+        "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
         "studio_ads": studio_ads,
         "today": today,
         "yesterday": today - timedelta(days=1),

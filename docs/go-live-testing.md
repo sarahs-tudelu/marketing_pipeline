@@ -1,0 +1,82 @@
+# Testing the live site after deployment
+
+Turn things on in four stages. Each stage is safe on its own, and you can stop after any of them. In the Ads Optimizer, the **Get the optimizer ready** checklist on **Overview** shows which advertising steps are done.
+
+The Droplet reads `.env` only when the containers are recreated: `docker compose -f compose.droplet.yaml --env-file .env up -d --no-deps --force-recreate web worker`. A plain `restart` keeps the old values. Every secret value must be a `gsm://projects/…/secrets/…/versions/N` reference; `scripts/check_droplet_config.py` rejects pasted keys.
+
+## Stage 1: the site runs, nothing is published or spent
+
+Keep these defaults: `LIVE_PLATFORMS=` (empty, so every platform is simulated), `AI_MODE=fixture`, `ANALYTICS_ENABLED=false`, and `ADS_ENABLED`, `ADS_WRITES_ENABLED` and `ADS_AGENT_ENABLED` all `false`.
+
+1. Check the configuration inside the container: `docker compose -f compose.droplet.yaml --env-file .env run --rm --no-deps web python scripts/check_droplet_config.py --environment --check-adc-file --check-ca-files`. It checks the HTTPS origins, sign-in mode, database TLS, `gsm://` references and file permissions. It does not check that the secrets exist, OAuth callbacks, `LIVE_PLATFORMS` or the `ADS_*` flags.
+2. Run the migrations (`run --rm --no-deps migrate`), then `up -d`.
+3. The template `deploy/droplet.env.example` prefills `gsm://` references for the Anthropic, OpenAI and OpenAI admin keys. Every non-empty reference is read at startup, so create those secrets first or blank the lines.
+4. Sign in. With `AUTH_MODE=basic`, the site only answers from `ADMIN_ALLOWED_CIDRS`, including the OAuth callbacks.
+5. **Automation & connections → Automatic posts**: turn automatic posts off while you test.
+6. **Approved facts**: save a `demo_only: false` sheet. In `tudelu-2026-11-17-builder-v2`, five facts expired on 2026-11-24, two expire on 2026-12-04 and the other 33 expire on 2026-12-17. Posts that cite expired facts are held when they're delivered, so save a version with new dates before testing.
+7. **Asset library**: upload the Tudelu logo (tick **This is the Tudelu logo**) and the ambient tracks, then set up **Automatic Google Drive imports**.
+8. Create a post with **New post from an idea**, approve it and check that it appears under **Published posts → Simulated posts**.
+
+## Stage 2: real posting
+
+1. Set `AI_MODE=live`, `EMBEDDING_PROVIDER=openai` and the `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `RUNWAY_API_KEY` secrets. Live AI costs money; **Usage & costs** tracks it.
+2. Register these callback URLs on each platform's developer app, using `APP_BASE_URL` plus the path:
+
+   | Platform | Callback | Notes |
+   | --- | --- | --- |
+   | LinkedIn | `/oauth/linkedin/callback` | Without Marketing Developer Platform approval, LinkedIn issues no refresh token, so you'll be asked to reconnect. |
+   | X | `/oauth/x/callback` | Needs prepaid API credits. |
+   | TikTok | `/oauth/tiktok/callback` | Studio also asks for `video.list` while `POST_AVAILABILITY_ENABLED` or `ANALYTICS_ENABLED` is on; the app must be granted it. Posts go to the TikTok inbox for someone to finish. |
+   | Pinterest | `/oauth/pinterest/callback` | Real Google Drive media only. Trial-access Pins are visible only to you. |
+   | Meta | none | Use **Connect with System User** with `META_SYSTEM_USER_TOKEN`, `META_PAGE_ID` and `INSTAGRAM_USER_ID`. |
+
+   The Droplet template has no `PINTEREST_*` lines, so copy them from `.env.example`.
+3. **Automation & connections**: connect each account. Connecting doesn't publish anything.
+4. Choose **Enable live posting** for one platform. Posts that were already scheduled stay simulated, so create a new post. **Stop all publishing** stops everything.
+5. Set `ANALYTICS_ENABLED=true` so **Post performance** collects views and interactions once a day.
+
+## Stage 3: the Ads Optimizer reads spend and leads
+
+The Optimizer only recommends at this stage. Nothing changes on the ad platforms.
+
+1. Set `ADS_ENABLED=true` and the advertising credentials for each network you'll register:
+   - Meta: `META_ADS_TOKEN` with `ads_management`.
+   - LinkedIn: `LINKEDIN_ADS_CLIENT_ID` and `LINKEDIN_ADS_CLIENT_SECRET`. Register `/oauth/linkedin_ads/callback`, then choose **Authorize LinkedIn Advertising**.
+   - X: the four `ADS_X_*` keys.
+   - TikTok: `ADS_TIKTOK_TOKEN` and `ADS_TIKTOK_IDENTITY_ID`.
+   - Pinterest: `ADS_PINTEREST_TOKEN`. The organic login has no ads scopes.
+
+   Copy the variables the Droplet template is missing (`ADS_X_*`, `ADS_TIKTOK_*`, `ADS_PINTEREST_TOKEN`, `ADS_CRM_FEED_*`, `ADS_PREDICTHQ_TOKEN`) from `.env.example`.
+2. Create a Studio campaign. Each advertising line belongs to one.
+3. **Ads Optimizer → Reporting → Register an advertising line**: enter each existing ad set, campaign or line item with its current daily budget. On X, enter the line item for reporting and its campaign for budgeting. On every other network, the two IDs are the same.
+4. **Reporting → Qualified leads from Tudelu CRM**: choose the stages Sales counts as qualified. A session import covers through yesterday. Weekly runs without anyone signed in need `ADS_CRM_FEED_URL` and `ADS_CRM_FEED_TOKEN`.
+5. **Budgets → Edit budget and rollout**: set the amounts (see [Choosing the budget](#choosing-the-budget)) and keep **Recommend only**.
+6. Choose **Refresh provider metrics**, then **Calculate allocation**, then **Run weekly analysis**. **Overview** now draws spend, leads, cost per lead and month pacing. For two weeks, enter **Your daily budget** beside each proposal so you can compare your choices with the Optimizer's.
+7. Optional: `ADS_TARGET_CPA_CENTS`, and `ADS_AGENT_ENABLED=true` (needs `AI_MODE=live`) for the Claude weekly review.
+
+## Stage 4: allow budget changes
+
+Rollout can advance 14 days after the first complete weekly plan, not 14 days after you turn reporting on.
+
+1. Set `ADS_WRITES_ENABLED=true`, then change **Rollout** to **Decreases allowed**. Move to **Managed** once the decreases look right.
+2. If `ADS_AGENT_ENABLED` is `false`, the worker applies every eligible decrease each day (and, in Managed, increases under the approval threshold) without a Claude review. Turn the agent on first if you want each change selected. Pauses always need a person.
+3. Keep native spending limits in each ad account. **Stop ad changes** halts the Optimizer's writes; campaigns already running keep their settings.
+4. Convention venue flights (**Convention ads → Schedule … in Meta**) don't check `ADS_WRITES_ENABLED`. They spend from their lifetime budget once you schedule them. Only **Stop all publishing** or paused Meta accounts block them.
+
+## Choosing the budget
+
+All amounts are entered in dollars under **Budgets → Edit budget and rollout**.
+
+1. **Price a qualified lead.** Target cost per lead = average gross profit per won job × the share of qualified leads that close × the share of that profit you'll spend to acquire it. For example, $8,000 × 20% × 25% = **$400**. Set `ADS_TARGET_CPA_CENTS=40000`.
+2. **Size the month from the leads you want.** Monthly core budget ≈ qualified leads Sales can handle × target cost per lead. Then add the testing reserve: monthly budget = core ÷ (1 − reserve%). For example, 8 leads × $400 = $3,200 core, ÷ 0.88 = **about $3,650**.
+3. **Give every line enough to be measured.** A line's budget doesn't move until it has $250 of spend in the 28-day mature window, about **$9 a day**. To compare lines on cost per lead, each needs a few qualified leads a month, so plan roughly 3 × target cost per lead per line per month. If the budget can't cover that for every line, register fewer lines rather than spreading it thin.
+4. **Respect platform minimums.** Set **Minimum daily line budget** to at least the highest minimum among your networks. LinkedIn and TikTok minimums are higher than Meta's; confirm the current figures in each Ads Manager.
+5. **Set the guardrails.**
+   - Approval threshold: the default $0 sends every increase to you. $50–$100 a week lets small increases through in Managed.
+   - Testing reserve: 10–15%. Experiments use two equal arms from it, and at most three can start each week.
+   - Maximum network share: 60% by default. Facebook and Instagram count as one network.
+6. **Set the event budget separately** if you want convention flights. A flight covers the three days before a show through its last day, and its budget is split by attendance, relevance and past results.
+7. **Watch the first month on Overview.**
+   - **Monthly budget** shows spend against an even plan and projects the month end from the last seven days. Pace outside ±15% is flagged.
+   - **Cost per qualified lead** shows the seven-day rolling figure against your target. The shaded days at the end read high until their leads qualify in the CRM.
+   - Line budgets move at most 20% a week, so judge the starting budget after three to four weeks.

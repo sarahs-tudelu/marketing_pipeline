@@ -1,0 +1,59 @@
+{# Chart building blocks. A chart is a JSON spec drawn by static/charts.js; its legend, caption and
+   table are plain HTML so every value stays readable without the script or the hover layer.
+   Money values are USD cents. Series keys pick a fixed colour (studio.css, "Charts"). #}
+
+{% macro chart(id, title, spec, subtitle='', empty='', tall=false, wide=false) -%}
+{#- A chart of only zeros and gaps shows its empty message instead. -#}
+{%- set has_values = spec.series|map(attribute='values')|map('select')|map('list')|map('length')|sum > 0 -%}
+<figure class="chart{{ ' chart-tall' if tall }}{{ ' chart-wide' if wide }}" id="{{ id }}" aria-labelledby="{{ id }}-title">
+  <figcaption><h3 id="{{ id }}-title">{{ title }}</h3>{% if subtitle %}<p>{{ subtitle }}</p>{% endif %}</figcaption>
+  {% if has_values %}
+  {% if spec.series|length > 1 or spec.refs %}<ul class="chart-legend">
+    {% for s in spec.series %}<li><span class="key k-{{ s.key }}{{ ' key-line' if spec.kind == 'lines' }}{{ ' key-dashed' if s.dashed }}" aria-hidden="true"></span>{{ s.name }}</li>{% endfor %}
+    {% for r in spec.refs %}<li><span class="key key-ref" aria-hidden="true"></span>{{ r.label }} {{ r.value|chart_value(spec.format) }}</li>{% endfor %}
+    {% if spec.band %}<li><span class="key key-band" aria-hidden="true"></span>{{ spec.band.label }}</li>{% endif %}
+  </ul>{% elif spec.band %}<ul class="chart-legend"><li><span class="key key-band" aria-hidden="true"></span>{{ spec.band.label }}</li></ul>{% endif %}
+  <div class="chart-plot" data-chart tabindex="0" role="img" aria-label="{{ title }}. Use the left and right arrow keys to read each day; the table below lists every value.">
+    <p class="muted chart-fallback">Turn on JavaScript to see this chart. The table below lists every value.</p>
+    <script type="application/json">{{ spec|tojson }}</script>
+  </div>
+  <details class="chart-table"><summary>Show as table</summary>
+    <div class="table-scroll"><table class="usage-table"><thead><tr><th>Day</th>{% for s in spec.series %}<th class="num">{{ s.name }}</th>{% endfor %}{% if spec.stacked and spec.series|length > 1 %}<th class="num">Total</th>{% endif %}</tr></thead>
+    <tbody>{% for label in spec.labels|reverse %}{% set i = spec.labels|length - loop.index %}{% set row = spec.series|map(attribute='values')|map(attribute=i)|list %}{% if row|reject('none')|list %}<tr><td class="num">{{ label }}</td>{% for v in row %}<td class="num">{{ v|chart_value(spec.format) }}</td>{% endfor %}{% if spec.stacked and spec.series|length > 1 %}<td class="num">{{ row|reject('none')|sum|chart_value(spec.format) }}</td>{% endif %}</tr>{% endif %}{% endfor %}</tbody></table></div>
+  </details>
+  {% else %}<p class="chart-empty">{{ empty or 'No data in this period yet.' }}</p>{% endif %}
+</figure>
+{%- endmacro %}
+
+{% macro sparkline(values) -%}
+{%- set s = values|spark -%}
+{%- if s %}<svg class="spark" viewBox="0 0 {{ s.width }} {{ s.height }}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="spark-area" d="{{ s.area }}"/><path class="spark-line" d="{{ s.line }}" vector-effect="non-scaling-stroke"/></svg>{% endif -%}
+{%- endmacro %}
+
+{# A stat tile's change against the previous period. `better` is 'up', 'down' or none (neutral). #}
+{% macro delta(change, better, period) -%}
+{%- if change is none -%}<span class="delta muted">No complete previous {{ period }} to compare</span>
+{%- else -%}{%- set up = change > 0 -%}{%- set flat = change|abs < 0.005 -%}
+<span class="delta {{ '' if flat or not better else ('good' if (up and better == 'up') or (not up and better == 'down') else 'bad') }}"><span aria-hidden="true">{{ '→' if flat else ('▲' if up else '▼') }}</span> {{ 'No change' if flat else ('%.0f%%'|format(change|abs * 100) if change < 2 else '%.1f×'|format(change + 1)) }} <span class="muted">vs previous {{ period }}</span></span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro tile(label, value, change=none, better=none, period='', spark=none, note='') -%}
+<div class="stat-tile">
+  <span class="tile-label">{{ label }}</span>
+  <strong>{{ value }}</strong>
+  {% if period %}{{ delta(change, better, period) }}{% endif %}
+  {% if note %}<span class="tile-note">{{ note }}</span>{% endif %}
+  {% if spark %}{{ sparkline(spark) }}{% endif %}
+</div>
+{%- endmacro %}
+
+{# A thin bar for a share of a whole, inside a table cell or list row. #}
+{% macro share_bar(share, key='accent') -%}
+{%- set w = ([share * 100, 0.8]|max if share and share > 0 else 0)|round(2) -%}
+<svg class="share-bar" width="100%" height="8" aria-hidden="true" focusable="false"><rect class="share-track" width="100%" height="8" rx="4"/>{% if w %}<rect class="share-fill k-{{ key }}" width="{{ w }}%" height="8" rx="4"/>{% endif %}</svg>
+{%- endmacro %}
+
+{% macro period_filter(base, periods, current, unit='days') -%}
+<div class="period" role="group" aria-label="Period">{% for d in periods %}<a href="{{ base }}{{ '&' if '?' in base else '?' }}days={{ d }}" {% if d == current %}aria-current="true"{% endif %}>Last {{ d }} {{ unit }}</a>{% endfor %}</div>
+{%- endmacro %}

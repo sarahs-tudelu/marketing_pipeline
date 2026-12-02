@@ -23,6 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import caption_editing, connections, crm_access, published
 from .attention import attention_query
 from .campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
+from .charts import chart_value, spark
 from .clip_replace import needs_runway_music, replace_part
 from .config import PLATFORMS, REAL_MEDIA_ONLY, get_settings, profiles
 from .db import make_engine, now, schema_gaps, sessions
@@ -137,9 +138,11 @@ def create_app(settings=None):
     templates.env.filters["money"] = money
     templates.env.filters["compact"] = compact
     templates.env.filters["percent"] = percent
+    templates.env.filters["spark"] = spark
+    templates.env.filters["chart_value"] = chart_value
     static_dir = Path(__file__).parent / "static"
     static_version = hashlib.sha256(
-        (static_dir / "studio.js").read_bytes() + (static_dir / "studio.css").read_bytes()
+        b"".join((static_dir / name).read_bytes() for name in ("studio.js", "studio.css", "charts.js"))
     ).hexdigest()[:12]
     settings.media_dir.mkdir(parents=True, exist_ok=True)
 

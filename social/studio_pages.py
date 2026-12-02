@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from . import caption_editing, connections, crm_access, published, reposts
+from .analytics import dashboard as performance_dashboard
 from .analytics import report
 from .asset_edit import form_values as asset_edit_values
 from .attention import attention_details, attention_query
@@ -303,7 +304,9 @@ def page_context(
         from .ads.web import dashboard as ads_dashboard
 
         tab = request.query_params.get("tab", "reporting" if request.query_params.get("crm_stages") else "overview")
-        context["ads"] = ads_dashboard(db, settings, tab if tab in TABS else "overview")
+        context["ads"] = ads_dashboard(
+            db, settings, tab if tab in TABS else "overview", days=request.query_params.get("days")
+        )
         if tab == "activity":
             context["alerts"] = recent_alerts(db, paid=True)
         if request.query_params.get("crm_stages") == "1":
@@ -443,7 +446,9 @@ def page_context(
             ).all(),
         )
     elif view == "analytics":
+        days = request.query_params.get("days", "")
         context["analytics"] = report(db, settings)
+        context["performance"] = performance_dashboard(db, int(days) if days.isdigit() else 30)
     elif view == "usage":
         days = request.query_params.get("days", "30")
         context["usage"] = usage_dashboard(db, settings, int(days) if days.isdigit() else 30)

@@ -20,7 +20,7 @@ For production media, [enable private DigitalOcean Spaces storage](docs/digitalo
 
 **Social Studio** at `/` owns ideas, campaigns, media and the **All posts** library. Choose **Ad creative only** on an idea or campaign, or **Create ad from post** to make a linked draft. The source post keeps its original schedule and publishing history.
 
-**Ads Optimizer** at `/admin/ads` reviews weekly budget changes against CRM-qualified leads, the saved monthly cap and upcoming construction and design conventions. The review shows each proposed daily amount, the evidence behind it and any required approval. [Ads optimizer setup](ad_optimizer/README.md)
+**Ads Optimizer** at `/admin/ads` reviews weekly budget changes against CRM-qualified leads, the saved monthly cap and upcoming construction and design conventions. Its Overview charts spend, leads, cost per lead and monthly pacing, and a setup checklist shows what is left to configure. The review shows each proposed daily amount, the evidence behind it and any required approval. **Post performance** charts views, posts and engagement by platform. [Ads optimizer setup](ad_optimizer/README.md) · [Testing the live site after deployment](docs/go-live-testing.md)
 
 Use Python 3.12 or newer; the Docker image uses Python 3.12. This minimum accommodates the current PyAV and NumPy wheels. The supplied dependency lock reflects the verified development environment. On Windows:
 

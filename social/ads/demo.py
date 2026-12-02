@@ -57,6 +57,9 @@ def seed(db, settings, today):
             "sample",
         )
         first = today - timedelta(days=42)
+        # Deterministic day-to-day variation (weekday rhythm and a slow drift) so the preview's charts
+        # look like real delivery. Spend stays within 15% of the daily budget.
+        rhythm = (0.92, 1.04, 1.08, 1.06, 1.0, 0.9, 0.88)
         replace_days(
             db,
             line,
@@ -64,17 +67,18 @@ def seed(db, settings, today):
             today - timedelta(days=1),
             [
                 {
-                    "day": first + timedelta(days=j),
-                    "spend": daily,
-                    "impressions": 1000 + i * 50,
-                    "clicks": 30 - i * 5,
+                    "day": (d := first + timedelta(days=j)),
+                    "spend": round(daily * rhythm[d.weekday()] * (0.97 + 0.06 * ((j * 7 + i * 3) % 11) / 10)),
+                    "impressions": round((1000 + i * 50) * rhythm[d.weekday()]),
+                    "clicks": round((30 - i * 5) * rhythm[(d.weekday() + i) % 7]),
                     "conversions": 1 if j % 3 == 0 else 0,
                 }
                 for j in range(42)
             ],
         )
         for j in range(count):
-            day = today - timedelta(days=9 + j)
+            # Spread the leads over the mature weeks rather than one run of days.
+            day = today - timedelta(days=9 + (j * 29 // max(count, 1)) + i)
             leads.append(
                 dict(
                     id=f"sample-{platform}-{j}",

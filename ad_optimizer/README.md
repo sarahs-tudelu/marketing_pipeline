@@ -1,6 +1,6 @@
 # Tudelu Ads optimizer
 
-Open **Ads Optimizer** in the workspace switcher. **Overview** shows spend, qualified leads and weekly data health. Open **How the optimizer works** or **How the numbers are calculated** for the workflow and metric definitions.
+Open **Ads Optimizer** in the workspace switcher. **Overview** starts with **Get the optimizer ready**, a checklist of the go-live steps that shows which are done. Below it, choose the last 7, 28 or 90 days to see spend, qualified leads, cost per qualified lead and click-through rate against the previous period, daily charts of spend by network, leads and seven-day rolling cost per lead, and **Monthly budget** pacing with a month-end projection. Point at a chart or use the arrow keys to read each day; **Show as table** lists every value. Weekly data health follows. Open **How the optimizer works** or **How the numbers are calculated** for the workflow and metric definitions. [Testing the live site](../docs/go-live-testing.md) covers turning it on in stages and choosing the budget.
 
 Use **Budgets** for allocation and rollout controls, **Reporting** for ad lines and CRM coverage, **Events** for convention flights, **Experiments** for style tests and **Activity** for the audit log. **Ad creative** links each proposal to its Social Studio post. Create ad-only ideas or campaigns in Studio, or open an existing post and select **Create ad from post**. After content checks, assign the draft to a matching core line and review it for paid use. Budget amounts are entered in dollars and stored as USD cents.
 
@@ -42,7 +42,7 @@ In an existing development Studio database, upgrade to Alembic head through the 
 
 ## Tudelu CRM
 
-Sign in to Studio through Tudelu's Google-backed CRM as an administrator. Open **Campaigns and reporting → Qualified leads from Tudelu CRM**. Choose **Load my CRM lead stages** and select the stages Sales considers qualified, including downstream stages that should still count. The import reads the admin `GET /api/leads` endpoint through the configured Studio CRM origin and paginates the full selected pipeline. Each import replaces the prior Tudelu snapshot with the selected qualification scope. The personal session cookie is used only during that request.
+Sign in to Studio through Tudelu's Google-backed CRM as an administrator. Open **Reporting → Qualified leads from Tudelu CRM**. Choose **Load my CRM lead stages** and select the stages Sales considers qualified, including downstream stages that should still count. The import reads the admin `GET /api/leads` endpoint through the configured Studio CRM origin and paginates the full selected pipeline. Each import replaces the prior Tudelu snapshot with the selected qualification scope. The personal session cookie is used only during that request.
 
 The join uses the CRM's opaque intake receipt, original touch date and consented UTM attribution. A lead counts once when its current CRM stage qualifies and its `utm_medium=paid_social`, platform and line ID match. Leads with a shared organic link stay unattributed unless the paid touch is distinguishable. Studio stores the receipt identity, date, qualification and matching line. Contact names, email addresses, notes and Google credentials stay out of the optimizer database.
 

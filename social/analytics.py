@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict, deque
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from sqlalchemy import select
 
@@ -178,6 +178,137 @@ def report(db, settings):
             }
         )
     return {"posts": rows, "recommendations": recommendations}
+
+
+PERIODS = (7, 30, 90)
+DEFAULT_PERIOD = 30
+# Fixed chart order; each platform keeps its colour across the app (studio.css, "Charts").
+PLATFORM_ORDER = ("facebook", "instagram", "linkedin", "x", "tiktok", "pinterest")
+PLATFORM_LABELS = {"linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}
+
+
+def dashboard(db, days=DEFAULT_PERIOD):
+    """Views, interactions and cadence for posts published in the period ending today (UTC).
+
+    Each post counts its latest collected metrics on the day it was published. Simulated posts are
+    left out of the figures and counted separately.
+    """
+    days = days if days in PERIODS else DEFAULT_PERIOD
+    today = now().date()
+    start = today - timedelta(days=days - 1)
+    prev_start = start - timedelta(days=days)
+    rows = db.execute(
+        published_with_metrics()
+        .where(Post.published_at >= datetime.combine(prev_start, time.min))
+        .order_by(Post.published_at.desc())
+    ).all()
+    current, previous, simulated = [], [], 0
+    for post, engagement in rows:
+        metrics = engagement.metrics if engagement else None
+        measured = bool(metrics) and not metrics.get("unavailable") and not metrics.get("simulated")
+        views, interactions = reach(metrics) if measured else (None, None)
+        row = {
+            "post": post,
+            "day": post.published_at.date(),
+            "measured": measured,
+            "views": views,
+            "interactions": interactions,
+            "rate": interactions / views if measured and views else None,
+            "fetched_at": engagement.fetched_at if engagement else None,
+            "metrics": metrics,
+            "note": (metrics or {}).get("reason", "Not available from the platform")
+            if metrics and metrics.get("unavailable")
+            else "",
+        }
+        if row["day"] < start:
+            if not post.dry_run:
+                previous.append(row)
+        elif post.dry_run:
+            simulated += 1
+        else:
+            current.append(row)
+
+    def totals(group):
+        measured = [r for r in group if r["measured"]]
+        views = sum(r["views"] for r in measured)
+        interactions = sum(r["interactions"] for r in measured)
+        return {
+            "posts": len(group),
+            "measured": len(measured),
+            "views": views,
+            "interactions": interactions,
+            "rate": interactions / views if views else None,
+        }
+
+    now_totals, before = totals(current), totals(previous)
+    span = [start + timedelta(days=i) for i in range(days)]
+    by_day = defaultdict(list)
+    for r in current:
+        by_day[r["day"]].append(r)
+    platforms = [p for p in PLATFORM_ORDER if any(r["post"].platform == p for r in current)]
+    platforms += sorted({r["post"].platform for r in current} - set(PLATFORM_ORDER))
+
+    def change(key):
+        # Compare only with a period that had posts of its own.
+        if not before["posts"] or now_totals[key] is None or not before[key]:
+            return None
+        return (now_totals[key] - before[key]) / before[key]
+
+    def daily(key):
+        return [sum(r[key] for r in by_day[d] if r["measured"]) for d in span]
+
+    labels = [d.isoformat() for d in span]
+    kpis = [
+        {"key": "posts", "label": "Posts published", "value": now_totals["posts"], "format": "count",
+         "change": change("posts"), "better": None, "spark": [len(by_day[d]) for d in span]},
+        {"key": "views", "label": "Views", "value": now_totals["views"], "format": "count",
+         "change": change("views"), "better": "up", "spark": daily("views")},
+        {"key": "interactions", "label": "Interactions", "value": now_totals["interactions"], "format": "count",
+         "change": change("interactions"), "better": "up", "spark": daily("interactions")},
+        {"key": "rate", "label": "Engagement rate", "value": now_totals["rate"], "format": "percent",
+         "change": change("rate"), "better": "up",
+         "spark": [(i / v if v else None) for i, v in zip(daily("interactions"), daily("views"))]},
+    ]
+
+    def stacked(key):
+        return {
+            "kind": "columns",
+            "format": "count",
+            "stacked": True,
+            "labels": labels,
+            "series": [
+                {
+                    "key": p,
+                    "name": PLATFORM_LABELS.get(p, p.title()),
+                    "values": [
+                        sum((1 if key == "posts" else r[key] or 0) for r in by_day[d] if r["post"].platform == p and (key == "posts" or r["measured"]))
+                        for d in span
+                    ],
+                }
+                for p in platforms
+            ],
+        }
+
+    by_platform = []
+    for p in platforms:
+        group = totals([r for r in current if r["post"].platform == p])
+        by_platform.append(group | {"platform": p, "name": PLATFORM_LABELS.get(p, p.title())})
+    top_rate = max((b["rate"] or 0 for b in by_platform), default=0)
+    for b in by_platform:
+        b["rate_share"] = (b["rate"] or 0) / top_rate if top_rate else 0
+    return {
+        "days": days,
+        "periods": PERIODS,
+        "start": start,
+        "end": today,
+        "simulated": simulated,
+        "totals": now_totals,
+        "kpis": kpis,
+        "views_chart": stacked("views"),
+        "posts_chart": stacked("posts"),
+        "by_platform": by_platform,
+        "posts": current,
+    }
 
 
 def engagement_rate(metrics):
