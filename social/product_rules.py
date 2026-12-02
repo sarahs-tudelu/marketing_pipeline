@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-PRODUCT_CONSTRAINTS_VERSION = "tudelu-owner-visual-2026-12-01-v6"
+PRODUCT_CONSTRAINTS_VERSION = "tudelu-owner-visual-2026-12-02-v7"
 HANGER_ROD_RULE = "canopy.hanger_rods_above"
 HANGER_ROD_CUE = (
     "Any hanger rods rise above the canopy roof from its outer fascia to higher wall anchors, "
@@ -33,6 +33,11 @@ SCALE_GUIDANCE = (
     "Use dimensions from the selected drawing when available, otherwise use proportions visible in the "
     "product reference. Check hanger rod diameter and length, deck thickness, projection and clearance "
     "against doorways and windows visible in the same scene, accounting for perspective and depth. "
+    "For canopies and pergolas record one shot-specific comparison: which member, which opening or "
+    "other architectural feature, and what source establishes their relationship. Compare parallel "
+    "dimensions at the same depth. Use the wall end of the roof beside the jamb rather than measuring "
+    "its front edge against a distant window. Distinguish the deck edge from the deeper fascia face. "
+    "Ground the head clearance at the doorway and the roof projection along receding lines. "
     "Keep those proportions consistent during camera motion. Flag visibly implausible proportions and "
     "identify the opening and member used for comparison. A view without an opening needs no invented "
     "window, door or universal dimension."
@@ -291,26 +296,33 @@ def strip_finish_cues(prompt):
     return " ".join(prompt.split())
 
 
-def update_canopy_prompt(prompt, system):
+def update_canopy_prompt(prompt, system, *, scale_cue="", rods=None):
     """Apply current finish and scale to archived motion prompts and targeted edits."""
     from .prompting import PROMPT_LIMIT, utf16_trim
 
-    cue = finish_and_scale_cue(system)
+    cue = finish_and_scale_cue(system, rods=rods is not False)
     if not cue:
         return utf16_trim(prompt)
     prompt = strip_finish_cues(prompt)
-    if HANGER_ROD_CUE in prompt:
-        prompt = prompt.replace(HANGER_ROD_CUE, "").strip()
+    if scale_cue:
+        prompt = prompt.replace(scale_cue, "").strip()
+        cue = scale_cue + " " + cue
+    keep_rods = HANGER_ROD_CUE in prompt if rods is None else rods
+    prompt = prompt.replace(HANGER_ROD_CUE, "").strip()
+    if keep_rods:
         cue += " " + HANGER_ROD_CUE
-    return (utf16_trim(prompt, PROMPT_LIMIT - len(cue) - 1) + " " + cue).strip()
+    return (utf16_trim(prompt, PROMPT_LIMIT - len(cue.encode("utf-16-le")) // 2 - 1) + " " + cue).strip()
 
 
-def constrain_prompt(prompt, profile, system=""):
+def constrain_prompt(prompt, profile, system="", *, scale_cue=""):
     """Reserve space for product identity; never truncate away its physical cues."""
     from .prompting import PROMPT_LIMIT, utf16_trim
 
     prompt = " ".join(prompt.split())
     cues = [profile.generation_cue] if profile else []
+    if scale_cue:
+        prompt = prompt.replace(scale_cue, "").strip()
+        cues.append(scale_cue)
     if finish := finish_and_scale_cue(profile.product_id if profile else system):
         prompt = strip_finish_cues(prompt)
         cues.append(finish)

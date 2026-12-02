@@ -202,8 +202,10 @@ def apply_repairs(db, job, brief, sources, repairs):
         ]
         if route == "scene":
             target.pop("reference_plan", None)
+            anchor = (s.get("reference_plan") or {}).get("scale_anchor")
             target["scene_retry"] = {
                 **target.get("scene_retry", brief.get("scene_retry", {})),
+                **({"scale_anchor": anchor} if anchor else {}),
                 "failed_clip_id": r["source_id"],
                 "failed_second": r["second"],
             }
@@ -277,7 +279,7 @@ def repair_payload(db, settings, job, runway):
     """Build only motion/keyframe/edit tasks here. Normal submissions keep their existing checkpoints."""
     from types import SimpleNamespace
 
-    from .product_rules import update_canopy_prompt
+    from .product_rules import HANGER_ROD_CUE, update_canopy_prompt
     from .real_edit import _picture
     from .reference_grounding import validate_record
     from .runway import payload_for
@@ -315,7 +317,9 @@ def repair_payload(db, settings, job, runway):
     original = source_for_repair(db, job, repair)
     brief = segment_brief(job)
     system = plan.get("system") or shot.get("system") or job.brief["product"]
-    brief["generation_prompt"] = update_canopy_prompt(brief["generation_prompt"], system)
+    scale_cue = plan.get("scale_cue", "")
+    rods = HANGER_ROD_CUE in plan.get("scene_prompt", "") if scale_cue else None
+    brief["generation_prompt"] = update_canopy_prompt(brief["generation_prompt"], system, scale_cue=scale_cue, rods=rods)
     if repair["route"] == "motion":
         endpoint, payload = payload_for(
             settings, brief, job.platform, [runway.reference(SimpleNamespace(**scene))]
@@ -359,7 +363,8 @@ def repair_payload(db, settings, job, runway):
     )
     endpoint, payload = payload_for(
         settings,
-        brief | {"operation": "image", "generation_prompt": update_canopy_prompt(prompt, system), "video_scene": True},
+        brief | {"operation": "image", "generation_prompt": update_canopy_prompt(prompt, system, scale_cue=scale_cue, rods=rods),
+                 "video_scene": True},
         job.platform,
         [ref],
     )

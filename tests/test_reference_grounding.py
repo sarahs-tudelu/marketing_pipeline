@@ -75,6 +75,11 @@ def choice(record, prompt="The existing fixed pergola remains stationary; a slow
         scene_prompt="New white aluminum pergola in a courtyard, warm soft light, using @ref0 construction.",
         creative_changes="New courtyard and white finish.",
         reason="The photographed roof and supports match the Builder.",
+        scale_anchor=refs.ScaleAnchor(
+            basis="photo", member="louver face depth", landmark="fascia face depth",
+            member_span=12, landmark_span=36, member_source="Top to bottom at the connected louver end.",
+            landmark_source="Top to bottom of the fascia at that joint.", relationship="",
+        ),
         problem="",
     )
 
@@ -116,6 +121,43 @@ def test_image_uses_the_builder_design_when_no_image_shows_the_product(db, setti
     plan = output.tags["reference_plan"]
     assert plan["references"] == [] and "design_permission" not in plan
     assert plan["design_rules"]["canopy.frame"].startswith("Use modular prefinished aluminum")
+
+
+def test_dimensioned_canopy_reaches_image_provider_and_saved_asset(db, settings, reference_job, photo, monkeypatch):
+    reference_job.brief = reference_job.brief | {"prompt": "8-inch fascia beside an 80-inch clear doorway.",
+                                                "depicted_system": "Canopies"}
+    db.commit()
+    monkeypatch.setattr(refs, "candidates", lambda *args: [])
+    anchor = refs.ScaleAnchor(basis="specified", member="fascia face height", landmark="clear doorway height",
+                              member_span=8, landmark_span=80, member_source="8-inch fascia", landmark_source="80-inch clear doorway",
+                              relationship="")
+    choice = canopy_design().model_copy(update={"scale_anchor": anchor})
+    seen = []
+
+    def select(self, endpoint, payload):
+        seen.append(payload)
+        # An unsupported measurement is corrected before the media provider receives any request.
+        answer = choice.model_dump()
+        if len(seen) == 1:
+            answer["scale_anchor"]["member_span"] = 12
+        return {"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps(answer)}]}]}
+
+    monkeypatch.setattr(OpenAI, "call", select)
+    settings.ai_mode, settings.runway_api_key = "live", SecretStr("test")
+
+    class Provider:
+        def submit(self, endpoint, payload):
+            assert endpoint == "text_to_image"
+            assert "fascia face height (8 in) is about 10% of clear doorway height (80 in)" in payload["promptText"]
+            return "scaled-image"
+
+    process_jobs(db, settings, Provider())
+    assert reference_job.state == "running", reference_job.error
+    assert len(seen) == 2 and "scale_correction" in seen[1]["input"][0]["content"][0]["text"]
+    _save_output(db, settings, reference_job, storage(settings).read(photo.storage_key))
+    plan = db.get(Asset, reference_job.source_asset_ids[-1]).tags["reference_plan"]
+    assert plan["scale_anchor"] == anchor.model_dump() and anchor.cue() in plan["scene_prompt"]
 
 
 @pytest.mark.parametrize("update,error", [
@@ -315,6 +357,8 @@ def test_every_clip_uses_the_actual_drive_photo_and_cached_selection(
         assert endpoint == "image_to_video" and payload["promptImage"][0]["uri"].startswith("runway://")
         assert len(observed) == index + 1
         assert len(observed[-1]["prior_scene_references"]) == index
+        if index:
+            assert observed[-1]["prior_scene_references"][-1]["scale_anchor"] == choice(selected[0]).scale_anchor.model_dump()
         job.brief = job.brief | {
             "video_segments": [
                 s | {"output_asset_id": "saved"} if s["index"] == index else s
@@ -698,6 +742,8 @@ def test_final_visual_review_gets_reference_images_separately(
     content = seen[0]["input"][0]["content"]
     context = json.loads(content[0]["text"].split("Context: ")[1])
     assert context["media_inputs"][0]["image_numbers"] == [1]
+    assert context["scale_anchors"][0]["cue"] == reference_job.brief["reference_plan"]["scale_cue"]
+    assert context["scale_anchors"][2]["shot"] == {"index": 2}
     assert context["reference_inputs"][0]["image_number"] == 2
     assert context["reference_inputs"][0]["creative_changes"] == "New courtyard and white finish."
     assert context["reference_inputs"][1]["image_number"] == 2

@@ -212,6 +212,21 @@ through camera movement. The rules are `canopy.outer_fascia` and
 `canopy.architectural_scale`.
 [Tudelu canopy roof examples](https://tudelu.com/canopies)
 
+Each new canopy or pergola scene records a member and a landmark that establish
+its scale. A dimensioned drawing or approved brief can supply both spans. For
+example, an 8-inch fascia next to an 80-inch clear door opening reads as about
+one tenth of the opening height where the fascia meets the wall. A window uses
+its own dimensions. For a Builder concept with an undimensioned doorway, the
+planner may stage an 80-inch opening and records that assumption. Builder
+sections only apply when the selected design uses them.
+
+When the same member and opening appear in a construction photo and the new
+scene, the planner can carry over their relative image spans. A close-up or
+different viewpoint can use a qualitative relationship between visible members.
+The still and motion prompts retain the comparison. Review checks the original
+reference and perspective before sending a visible discrepancy through correction.
+The dimensions apply to the render only.
+
 ### Updating the Builder snapshot
 
 Review changed Builder sources before changing the curated rules. Preserve the original

@@ -11,6 +11,7 @@ import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
+from .architectural_scale import REVIEW as SCALE_REVIEW
 from .facts import composed, hashtag_part, part_fact_ids, product_index
 from .product_rules import (
     FRAMING_GUIDANCE,
@@ -543,6 +544,7 @@ class OpenAI:
         # These are comparison inputs, not frames of the output under review. Keep their
         # numbering separate so an original logo/person is never attributed to a generated clip.
         reference_inputs, reference_seen, design_plans, accepted = [], {}, [], []
+        scale_anchors = []
         for asset in assets:
             plans = [(asset.tags.get("reference_plan"), {})]
             plans.extend((s.get("reference_plan"), {k: s[k] for k in ("index", "start", "duration") if k in s})
@@ -550,6 +552,9 @@ class OpenAI:
             for plan, interval in plans:
                 if not plan:
                     continue
+                if plan.get("scale_anchor"):
+                    scale_anchors.append({"output_asset_id": asset.id, "shot": interval, "system": plan["system"],
+                                          "anchor": plan["scale_anchor"], "cue": plan.get("scale_cue", "")})
                 if approval := (plan.get("scene_check") or {}).get("admin_approval"):
                     # An admin animated this scene after reading these findings; another take isn't wanted.
                     accepted.append({"output_asset_id": asset.id, "shot": interval,
@@ -580,6 +585,12 @@ class OpenAI:
                                              "origin": record["origin"], "source_url": record.get("source_url", ""),
                                              "physical_description": plan["physical_description"]})
         has_video = any(item["input_kind"] == "sampled_video_frames" for item in media_inputs)
+        scale_review = (
+            SCALE_REVIEW + " Use scale_anchors for each matching image or clip. Report a visible scale defect "
+            "in product_mismatches under canopy.architectural_scale with the member, landmark and correction. "
+            "For video include the affected frame times in problem_seconds. "
+            if scale_anchors else ""
+        )
         media_guidance = (
             "The media_inputs records map each source asset to its one-based input image numbers. "
             "Only assets marked sampled_video_frames are videos, sampled approximately once per second "
@@ -629,7 +640,7 @@ class OpenAI:
                 "reference_inputs are comparison images, not output video frames. product_construction images "
                 "guide product identity and connections, not a locked background or finish. generated_scene "
                 "images show the intended starting scene, but remain AI output, not proof of product accuracy. "
-                "For design_plans, evaluate visible geometry against the cited Builder rules and owner constraints. "
+                + scale_review + "For design_plans, evaluate visible geometry against the cited Builder rules and owner constraints. "
                 "These are AI concepts generated without a product photograph. "
                 "accepted_scene_findings lists shots whose generated scene an admin approved for animation "
                 "after reading these scene-review findings and judging them acceptable for this post. Do not "
@@ -709,6 +720,7 @@ class OpenAI:
                 + "Context: "
                 + json.dumps(vision_context(context) | {"media_inputs": media_inputs, "reference_inputs": reference_inputs,
                                                         "design_plans": design_plans,
+                                                        "scale_anchors": scale_anchors,
                                                         "accepted_scene_findings": accepted}, default=str),
             }
         ]

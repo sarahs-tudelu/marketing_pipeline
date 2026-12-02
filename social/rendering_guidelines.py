@@ -2,7 +2,7 @@
 
 from .product_rules import FASCIA_GUIDANCE, SCALE_GUIDANCE
 
-VERSION = "tudelu-reference-rendering-2026-12-01-v10"
+VERSION = "tudelu-reference-rendering-2026-12-02-v11"
 
 DEFAULT_VISUAL_DIRECTION = (
     "Photorealistic architectural film, natural soft light, balanced exposure, restrained contrast and "
@@ -12,7 +12,7 @@ DEFAULT_VISUAL_DIRECTION = (
 
 # Prompt guidance is separate from the persisted rendering-policy digest: changing the writer
 # must not invalidate a paid scene or an in-flight task that uses an older saved plan.
-SELECTION_VERSION = "fascia-and-scale-2026-12-01-v8"
+SELECTION_VERSION = "architectural-scale-2026-12-02-v9"
 STRUCTURE_SELECTION = (
     "Use the matching reference as the starting point for construction details the approved shot leaves "
     "open, and adapt it where the shot's configuration or the situation reasonably calls for a supported "

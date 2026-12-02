@@ -579,7 +579,8 @@ def test_scene_metadata_change_blocks_animation(db, settings, video_job):
     assert len(provider.submitted) == 1
 
 
-def test_scene_review_receives_actual_pixels_and_creative_intent(db, settings, video_job, monkeypatch):
+@pytest.mark.parametrize("verdict", ["consistent", "mismatch", "not_comparable"])
+def test_scene_review_receives_actual_pixels_and_creative_intent(db, settings, video_job, monkeypatch, verdict):
     # Capture the real reviewer before replacing only its network call.
     monkeypatch.setattr(scenes, "review_scene", REAL_REVIEW)
     seen = []
@@ -596,20 +597,34 @@ def test_scene_review_receives_actual_pixels_and_creative_intent(db, settings, v
             "output": [
                 {
                     "type": "message",
-                    "content": [{"type": "output_text", "text": json.dumps({"passed": True, "reasons": []})}],
+                    "content": [{"type": "output_text", "text": json.dumps({
+                        "passed": True, "reasons": [], "scale_verdict": verdict,
+                        "scale_observation": "At the same joint the louver is twice the fascia depth. Reduce it.",
+                    })}],
                 }
             ],
         }
 
     monkeypatch.setattr(OpenAI, "call", response)
     process_jobs(db, settings, provider)
-    assert video_job.state == "running", video_job.error
+    plan = refs.current_plan(video_job)
+    if verdict == "mismatch":
+        assert video_job.state == "failed" and len(provider.submitted) == 1
+        assert "canopy.architectural_scale" in plan["scene_check"]["reasons"][0]
+        assert "Reduce it" in video_job.error
+        retry_step(db, video_job, retry_option(video_job)["prompt"])
+        assert video_job.brief["scene_retry"]["scale_anchor"] == plan["scale_anchor"]
+        assert video_job.brief["scene_retry"]["review"]["scale_verdict"] == "mismatch"
+    else:
+        assert video_job.state == "running", video_job.error
+        assert plan["scale_cue"] in provider.submitted[-1][1]["promptText"]
     content = seen[0]["input"][0]["content"]
     assert len([p for p in content if p["type"] == "input_image"]) == 2
     context = json.loads(content[0]["text"].split("Context: ")[1])
     assert "courtyard" in context["creative_changes"]
     assert context["visual_direction"] == video_job.brief["visual_direction"]
     assert context["builder"]["products"]
+    assert context["scale_anchor"] == plan["scale_anchor"]
 
 
 def test_edit_scope_and_original_request_survive_a_failed_correction(
@@ -728,7 +743,9 @@ def test_scene_review_receives_authored_intent_and_keeps_real_defects(db, settin
     assert {"canopy.outer_fascia", "canopy.architectural_scale"} <= {rule["id"] for rule in context["owner"]["rules"]}
     assert "Use real panel seams" not in instructions
     assert "partial overlap by people, furniture or plants is not a defect" in instructions
-    assert seen[0]["text"]["format"]["schema"]["required"] == ["passed", "reasons", "request_conflict", "defect_components"]
+    assert seen[0]["text"]["format"]["schema"]["required"] == [
+        "passed", "reasons", "request_conflict", "defect_components", "scale_verdict", "scale_observation",
+    ]
     assert context["reference_description"] == plan["physical_description"]
     assert video_job.state == "failed" and len(provider.submitted) == 1
     assert refs.current_plan(video_job)["scene_check"]["passed"] is False

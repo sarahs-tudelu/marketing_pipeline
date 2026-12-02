@@ -476,6 +476,7 @@ def retry_step(db, job, prompt, *, automatic=False, audio_model=""):
                     "previous_prompt": plan.get("scene_prompt", ""),
                     "creative_changes": plan.get("creative_changes", ""),
                     "scene_requirements": plan.get("scene_requirements", []),
+                    **({"scale_anchor": plan["scale_anchor"]} if plan.get("scale_anchor") else {}),
                 }
             )
             if plan.get("scene_check", {}).get("passed") is False:

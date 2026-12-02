@@ -141,6 +141,7 @@ def correction(job, part, prompt, vision, plan):
         "previous_prompt": part["base"],
         "creative_changes": plan.get("creative_changes", ""),
         "scene_requirements": plan.get("scene_requirements", []),
+        **({"scale_anchor": plan["scale_anchor"]} if plan.get("scale_anchor") else {}),
         "requested_prompt": prompt,
         "prompt_edited": edited,
         **({
