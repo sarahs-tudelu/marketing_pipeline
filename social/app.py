@@ -519,7 +519,8 @@ def create_app(settings=None):
     def create_media_job(payload: CreativeBrief, request: Request, db: DB):
         jobs = queue_prompt(db, payload, request.state.prompt_account)
         db.commit()
-        return {"jobs": [{"id": j.id, "platform": j.platform, "state": j.state} for j in jobs]}
+        return {"jobs": [{"id": j.id, "platform": j.platform, "platforms": list(j.brief.get("media_destinations", [j.platform])),
+                          "state": j.state} for j in jobs if j.state != "waiting_media"]}
 
     @app.get("/api/media-jobs")
     def list_media_jobs(db: DB, campaign_id: str = "", queue_revision: bool = False):
@@ -1117,6 +1118,9 @@ def create_app(settings=None):
                 )
                 if not changed.rowcount:
                     raise PostConflict("This media job has changed. Refresh before cancelling.")
+                db.execute(update(MediaJob).where(
+                    MediaJob.brief["media_owner_id"].as_string() == job.id, MediaJob.state == "waiting_media"
+                ).values(state="cancelled"))
             elif action == "dismiss" and job.state == "complete":
                 dismiss_completed(db, job, form.get("post_id") or None)
             else:

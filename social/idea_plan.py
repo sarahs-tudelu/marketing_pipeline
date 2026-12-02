@@ -714,7 +714,7 @@ def work_summary(plan, platforms, video_model="veo3.1"):
             f"your media with standard tools ({tools}); a vision model chose the media and the edit settings. "
             "Clips you trim or leave out stay as you set them; added files, another format or another length are "
             "edited in when the job runs. "
-            "AI writes the caption, and the usual checks run."
+            "Each selected platform gets its own caption and checks."
         )
     if plan.as_uploaded:
         ending = (
@@ -724,14 +724,12 @@ def work_summary(plan, platforms, video_model="veo3.1"):
             else ""
         )
         return (
-            f"Nothing is sent to Runway. Compatible platforms share a publishing copy of your media.{ending} "
+            f"Nothing is sent to Runway. All selected platforms use the same uploaded media, fitted as needed.{ending} "
             "AI writes each platform's caption, and the usual checks run."
         )
-    count = max(1, len(platforms))
-    each = "per shared render" if count > 1 else "in total"
-    sharing = " Compatible platforms use the same media and get separate captions." if count > 1 else ""
+    sharing = " One media job serves all selected platforms. Each platform gets its own caption." if len(platforms) > 1 else ""
     if plan.operation == "image":
-        return f"1 Runway image {each}.{sharing}"
+        return f"1 Runway image in total.{sharing}"
     if plan.operation == "video_edit":
         work = "Runway edits your uploaded video in segments of up to 30 seconds"
     else:
@@ -742,11 +740,11 @@ def work_summary(plan, platforms, video_model="veo3.1"):
         )
     # Every video has sound: the described music, or calm ambient music in a style not used recently.
     work += f" and 1 {'instrumental' if plan.soundtrack else 'ambient'} music track ({plan.duration} seconds)"
-    summary = f"{work} {each}."
+    summary = f"{work} in total."
     if plan.operation == "video" and video_model.startswith("veo"):
         generated = sum(next(d for d in (4, 6, 8) if d >= seconds) for seconds in clips)
         if generated > footage:
-            summary += f" Veo generates {generated} seconds {each}; extra footage is trimmed to your chosen length."
+            summary += f" Veo generates {generated} seconds in total; extra footage is trimmed to your chosen length."
     summary += sharing
     if plan.end_card:
         summary += " The logo end card is made from your uploaded logo, with no Runway cost."

@@ -33,9 +33,13 @@ from .runway import Runway, job_settings, payload_for, video_clip_limit
 from .shared_media import (
     VISUAL_DIRECTION,
     SharedMediaUnavailable,
+    bind_destinations,
+    check_shared_source,
     compatible_render,
-    group_renders,
+    has_live_destination,
     independent_brief,
+    media_enabled,
+    render_platform,
     runnable_jobs,
 )
 from .storage import ingest, source_files, storage
@@ -100,7 +104,7 @@ class CreativeBrief(BaseModel):
     # real: the company's own photos and videos of completed projects, edited with standard tools only
     # (social/real_edit.py). mixed (recurring only) alternates real projects with AI inspiration.
     operation: Literal["image", "video", "video_edit", "audio", "real", "mixed"] = "image"
-    platforms: list[str] = Field(min_length=1, max_length=5)
+    platforms: list[str] = Field(min_length=1, max_length=len(PLATFORMS))
     facts_id: str
     product: str = Field(default="company", min_length=1, max_length=200)
     kind: Literal["promotional", "non_promotional", "mixed"] = "promotional"
@@ -418,14 +422,34 @@ def queue_jobs(db, settings, brief, *, campaign=None, sequence=0, snapshot=None)
     if brief.as_uploaded:
         return _queue_uploaded(db, settings, brief, snapshot, live=live)
     batch = f"{campaign.id}:{sequence}" if campaign else uid()
-    jobs = [
-        _add_job(db, brief, campaign, batch, platform, values)
-        for platform, values in _platform_briefs(db, settings, brief, sources, live, batch, campaign, sequence, snapshot)
-    ]
-    return group_renders(db, settings, jobs, profiles(settings))
+    platform_profiles = profiles(settings)
+    video = brief.operation in {"video", "video_edit"} or brief.real_format == "video" or "tiktok" in brief.platforms
+    platform = render_platform(brief.platforms, platform_profiles, video=video)
+    values = _media_brief(db, settings, brief, sources, live, batch, platform, campaign, sequence, snapshot)
+    jobs = []
+    for destination in brief.platforms:
+        profile = platform_profiles[destination]
+        if (values["operation"] in {"video", "video_edit"} or values.get("real_format") == "video") and values["duration"] > profile.max_duration:
+            raise ValueError(f"{destination}: choose a duration of at most {profile.max_duration:g} seconds")
+        kind = values["kind"]
+        if brief.kind == "mixed" and destination != platform:
+            kind = _content_kind(db, destination, profile)
+        jobs.append(_add_job(db, brief, campaign, batch, destination, values | {"kind": kind, "platforms": [destination]}))
+    bind_destinations(db, next(j for j in jobs if j.platform == platform), jobs)
+    return jobs
 
 
-def _platform_briefs(db, settings, brief, sources, live, batch, campaign=None, sequence=0, snapshot=None):
+def _content_kind(db, platform, profile):
+    history = db.scalars(select(Post.kind).where(
+        Post.platform == platform, Post.status != "deleted", Post.created_at >= now() - timedelta(days=7),
+    )).all()
+    recent = db.scalars(select(MediaJob).where(MediaJob.platform == platform)
+                        .order_by(MediaJob.created_at.desc()).limit(16)).all()
+    kinds = history + [j.brief["kind"] for j in recent if not j.post_id]
+    return "promotional" if kinds.count("promotional") + 1 <= math.ceil((len(kinds) + 1) * profile.promotional_ratio) else "non_promotional"
+
+
+def _media_brief(db, settings, brief, sources, live, batch, platform, campaign=None, sequence=0, snapshot=None):
     # Real project edits never call Runway; every other format may.
     generated = brief.operation != "real"
     if generated and settings.ai_mode == "live" and not settings.runway_api_key.get_secret_value():
@@ -461,169 +485,153 @@ def _platform_briefs(db, settings, brief, sources, live, batch, campaign=None, s
     edit_sources = [a for a in campaign_media if a.media["mime"].startswith("video/")
                     and a.media["duration"] >= footage and scores[a.id] == best_score]
     signals = campaign_video_signals(brief.prompt) if brief.operation == "mixed" else {}
-    video_requested = signals.get("video")
+    video_requested = signals.get("video") or ("tiktok" in brief.platforms and brief.operation in {"mixed", "real"})
     platform_profiles = profiles(settings)
-    for platform in brief.platforms:
-        profile = platform_profiles[platform]
-        recent = db.scalars(
-            select(MediaJob)
-            .where(MediaJob.platform == platform)
-            .order_by(MediaJob.created_at.desc())
-            .limit(16)
-        ).all()
-        # Real project posts have no creative direction, so only AI posts count towards the rotation.
-        used = [j.brief["concept"] for j in recent if j.brief.get("concept")][: len(CONCEPTS) - 1]
-        concept, direction = next(
-            (c for c in CONCEPTS if c[0] not in used), CONCEPTS[sequence % len(CONCEPTS)]
+    profile = platform_profiles[platform]
+    recent = db.scalars(
+        select(MediaJob)
+        .where(MediaJob.platform == platform)
+        .order_by(MediaJob.created_at.desc())
+        .limit(16)
+    ).all()
+    # Real project posts have no creative direction, so only AI posts count towards the rotation.
+    used = [j.brief["concept"] for j in recent if j.brief.get("concept")][: len(CONCEPTS) - 1]
+    concept, direction = next(
+        (c for c in CONCEPTS if c[0] not in used), CONCEPTS[sequence % len(CONCEPTS)]
+    )
+    # The renderer uses this profile for the master. Destination bindings retain the full audience.
+    values = brief.model_dump() | {"platforms": [platform]}
+    operation = brief.operation
+    repeat = sequence  # Earlier batches of this campaign with the same format, for reference rotation.
+    real = None
+    # Pinterest takes only real media imported from Google Drive, so it gets a real project every batch.
+    drive_only = platform in REAL_MEDIA_ONLY
+    if operation in {"real", "mixed"}:
+        # A mixed campaign alternates real projects with AI inspiration, so each kind has its own turn.
+        turn = sequence // 2 if operation == "mixed" and not drive_only else sequence
+        real = real_choice(
+            db, brief.model_copy(update={"real_format": "video"}) if video_requested else brief,
+            sources, profile, platform, turn, live=live, drive_only=drive_only, keep_order=not campaign,
+            library=campaign_media if discover else None, scores=scores,
         )
-        # Each job is rechecked on its own when it runs, so it lists only its platform: an image job for
-        # Instagram mustn't fail TikTok's video rule or Pinterest's real-media rule.
-        values = brief.model_dump() | {"platforms": [platform]}
-        operation = brief.operation
-        repeat = sequence  # Earlier batches of this campaign with the same format, for reference rotation.
-        real = None
-        # Pinterest takes only real media imported from Google Drive, so it gets a real project every batch.
-        drive_only = platform in REAL_MEDIA_ONLY
-        if operation in {"real", "mixed"}:
-            # A mixed campaign alternates real projects with AI inspiration, so each kind has its own turn.
-            turn = sequence // 2 if operation == "mixed" and not drive_only else sequence
-            real = real_choice(
-                db, brief.model_copy(update={"real_format": "video"}) if video_requested else brief,
-                sources, profile, platform, turn, live=live, drive_only=drive_only, keep_order=not campaign,
-                library=campaign_media if discover else None, scores=scores,
-            )
-            if (operation == "real" or drive_only) and not real:
-                if not campaign and len(brief.platforms) == 1:
-                    raise ValueError(no_real_media(platform))
-                # The worker can search again after imports. Keep this destination independent of its siblings.
-                real = ("video" if video_requested or not profile.image_formats else brief.real_format or "photo", [], [])
-        if operation == "mixed":
-            options = ["image", "video"]
-            if edit_sources and (not video_requested or signals["edit"]):
-                # A Runway re-render of an uploaded video is AI media too.
-                options.append("video_edit")
-            if platform == "tiktok" or video_requested:
-                options = [v for v in options if v != "image"]
-            if real and (drive_only or sequence % 2 == 0):
-                operation = "real"
-            else:
-                turn = sequence // 2 if real else sequence
-                operation = options[turn % len(options)]
-                repeat = turn // len(options)
-        content_kind = brief.kind
-        if content_kind == "mixed":
-            history = db.scalars(
-                select(Post).where(
-                    Post.platform == platform,
-                    Post.status != "deleted",
-                    Post.created_at >= now() - timedelta(days=7),
-                )
-            ).all()
-            recent_kinds = [p.kind for p in history] + [j.brief["kind"] for j in recent if not j.post_id]
-            promotions = recent_kinds.count("promotional")
-            content_kind = (
-                "promotional"
-                if promotions + 1 <= math.ceil((len(recent_kinds) + 1) * profile.promotional_ratio)
-                else "non_promotional"
-            )
-        if operation == "real":
-            values = _real_values(db, settings, brief, values, real, platform, profile, batch, style, live=live)
-            values["kind"] = content_kind
-            values["real_library_scope"] = list(brief.reference_ids)
-            values["allow_generated_fallback"] = brief.operation == "mixed" and not drive_only
-            if values["allow_generated_fallback"]:
-                values["website_snapshot"] = snapshot
-                values["fallback_audio"] = {"audio_prompt": brief.audio_prompt, "audio_reference_ids": brief.audio_reference_ids}
-            yield platform, values
-            continue
-        mime = REFERENCE_TYPES[operation]
-        refs = [a.id for a in sources if a.id in brief.reference_ids and a.media["mime"].startswith(mime)]
-        if discover:
-            if operation in {"video", "video_edit"}:
-                # Preserve the campaign's actual library scope for a later repair. Its generation
-                # shortlist can be mostly stills even when matching recorded footage exists.
-                values["repair_library_scope"] = list(brief.reference_ids)
-            if operation == "video_edit":
-                refs = [a.id for a in campaign_references(edit_sources, scores, repeat)]
-            else:
-                refs, originals = campaign_visuals(campaign_media, scores, repeat)
-                if refs:
-                    values["campaign_reference_ids"] = refs
-                if operation == "video" and not brief.shots:
-                    values["original_candidates"] = originals
-        elif campaign and refs:
-            offset = repeat % len(refs)
-            refs = refs[offset:] + refs[:offset]
-        refs = refs[: 3 if operation in {"image", "audio"} else 1]
-        intent = (
-            "Invite exploration of the system."
-            if content_kind == "promotional"
-            else "Editorial design inspiration rather than a sales pitch."
-        )
-        use_case = ""
-        if campaign:
-            shown = [j.brief["use_case"] for j in recent if j.brief.get("use_case")][: len(USE_CASES) - 1]
-            use_case = next((u for u in USE_CASES if u not in shown), USE_CASES[sequence % len(USE_CASES)])
-        values.update(
-            operation=operation,
-            kind=content_kind,
-            reference_ids=refs,
-            concept=concept,
-            use_case=use_case,
-            direction=f"{direction} {intent}"
-            + (f" Suggested use case, unless the campaign idea names a setting: {use_case}." if use_case else ""),
-            # Visual prompts are written by the worker just before submission (social/prompting.py).
-            generation_prompt=utf16_trim(brief.prompt) if operation == "audio" else "",
-            website_snapshot=snapshot,
-            seed=int(hashlib.sha256((batch + platform).encode()).hexdigest()[:8], 16),
-            execution_mode=settings.ai_mode,
-            runway_image_model=settings.runway_image_model,
-            runway_video_model=settings.runway_video_model,
-            runway_music_model=settings.runway_music_model,
-            runway_audio_model=settings.runway_audio_model,
-        )
+        if (operation == "real" or drive_only) and not real:
+            if not campaign and len(brief.platforms) == 1:
+                raise ValueError(no_real_media(platform))
+            # The worker can search again after Drive imports, using this occurrence's source policy.
+            real = ("video" if video_requested or not profile.image_formats else brief.real_format or "photo", [], [])
+    if operation == "mixed":
+        options = ["image", "video"]
+        if edit_sources and (not video_requested or signals["edit"]):
+            # A Runway re-render of an uploaded video is AI media too.
+            options.append("video_edit")
+        if platform == "tiktok" or video_requested:
+            options = [v for v in options if v != "image"]
+        if real and (drive_only or sequence % 2 == 0):
+            operation = "real"
+        else:
+            turn = sequence // 2 if real else sequence
+            operation = options[turn % len(options)]
+            repeat = turn // len(options)
+    content_kind = brief.kind
+    if content_kind == "mixed":
+        content_kind = _content_kind(db, platform, profile)
+    if operation == "real":
+        values = _real_values(db, settings, brief, values, real, platform, profile, batch, style, live=live)
+        values["kind"] = content_kind
+        values["real_library_scope"] = list(brief.reference_ids)
+        values["allow_generated_fallback"] = brief.operation == "mixed" and not drive_only
+        if values["allow_generated_fallback"]:
+            values["website_snapshot"] = snapshot
+            values["fallback_audio"] = {"audio_prompt": brief.audio_prompt, "audio_reference_ids": brief.audio_reference_ids}
+        return values
+    mime = REFERENCE_TYPES[operation]
+    refs = [a.id for a in sources if a.id in brief.reference_ids and a.media["mime"].startswith(mime)]
+    if discover:
         if operation in {"video", "video_edit"}:
-            if brief.duration > profile.max_duration:
-                raise ValueError(f"{platform}: choose a duration of at most {profile.max_duration:g} seconds")
-            if brief.duration < END_CARD_SECONDS + MIN_CLIP_SECONDS:
-                raise ValueError(
-                    f"Every video ends with the {END_CARD_SECONDS}-second Tudelu logo, so choose a length of at "
-                    f"least {END_CARD_SECONDS + MIN_CLIP_SECONDS} seconds"
-                )
-            # Every video ends with a cut to the logo, and every video has sound: calm ambient music
-            # unless the brief describes other music or reworks uploaded audio.
-            logo = ending_logo(db, brief, live=live)
-            end_card = {"asset_id": logo.id, "seconds": END_CARD_SECONDS}
-            values["end_card_asset_id"] = logo.id
-            if not brief.audio_prompt.strip() and not brief.audio_reference_ids:
-                values.update(audio_prompt=AMBIENT_STYLES[style][1], ambient_style=style)
-            # Generated or edited footage; the logo end card is rendered locally after it.
-            footage = brief.duration - (END_CARD_SECONDS if end_card else 0)
-            maximum = 30 if operation == "video_edit" else video_clip_limit(settings.runway_video_model)
-            shots = brief.shots if operation == "video" else []
-            edit_source = db.get(Asset, refs[0]) if operation == "video_edit" and refs else None
-            if edit_source and footage > 10 and edit_source.media["duration"] + 0.1 < footage:
-                raise ValueError("The requested edit is longer than the selected source video")
-            if (
-                footage > maximum
-                or end_card
-                or len(shots) > 1
-                or (edit_source and edit_source.media["duration"] > 30)
-            ):
-                segments = plan_segments(footage, maximum, len(shots) if len(shots) > 1 else None)
-                if len(shots) > 1:
-                    # Each clip shows its planned setting and system; extra clips continue the nearest shot.
-                    for segment in segments:
-                        segment["shot"] = shots[segment["index"] * len(shots) // len(segments)].model_dump()
-                values["video_segments"] = segments
-            values["end_card"] = end_card
-            # A full-length music track for a plain soundtrack direction; seed_audio reworks uploaded bites.
-            values["soundtrack_model"] = (
-                "music" if values["audio_prompt"].strip() and not brief.audio_reference_ids else "seed_audio"
+            # Preserve the campaign's actual library scope for a later repair. Its generation
+            # shortlist can be mostly stills even when matching recorded footage exists.
+            values["repair_library_scope"] = list(brief.reference_ids)
+        if operation == "video_edit":
+            refs = [a.id for a in campaign_references(edit_sources, scores, repeat)]
+        else:
+            refs, originals = campaign_visuals(campaign_media, scores, repeat)
+            if refs:
+                values["campaign_reference_ids"] = refs
+            if operation == "video" and not brief.shots:
+                values["original_candidates"] = originals
+    elif campaign and refs:
+        offset = repeat % len(refs)
+        refs = refs[offset:] + refs[:offset]
+    refs = refs[: 3 if operation in {"image", "audio"} else 1]
+    intent = (
+        "Invite exploration of the system."
+        if content_kind == "promotional"
+        else "Editorial design inspiration rather than a sales pitch."
+    )
+    use_case = ""
+    if campaign:
+        shown = [j.brief["use_case"] for j in recent if j.brief.get("use_case")][: len(USE_CASES) - 1]
+        use_case = next((u for u in USE_CASES if u not in shown), USE_CASES[sequence % len(USE_CASES)])
+    values.update(
+        operation=operation,
+        kind=content_kind,
+        reference_ids=refs,
+        concept=concept,
+        use_case=use_case,
+        direction=f"{direction} {intent}"
+        + (f" Suggested use case, unless the campaign idea names a setting: {use_case}." if use_case else ""),
+        # Visual prompts are written by the worker just before submission (social/prompting.py).
+        generation_prompt=utf16_trim(brief.prompt) if operation == "audio" else "",
+        website_snapshot=snapshot,
+        seed=int(hashlib.sha256((batch + platform).encode()).hexdigest()[:8], 16),
+        execution_mode=settings.ai_mode,
+        runway_image_model=settings.runway_image_model,
+        runway_video_model=settings.runway_video_model,
+        runway_music_model=settings.runway_music_model,
+        runway_audio_model=settings.runway_audio_model,
+    )
+    if operation in {"video", "video_edit"}:
+        if brief.duration > profile.max_duration:
+            raise ValueError(f"{platform}: choose a duration of at most {profile.max_duration:g} seconds")
+        if brief.duration < END_CARD_SECONDS + MIN_CLIP_SECONDS:
+            raise ValueError(
+                f"Every video ends with the {END_CARD_SECONDS}-second Tudelu logo, so choose a length of at "
+                f"least {END_CARD_SECONDS + MIN_CLIP_SECONDS} seconds"
             )
-        if operation == "image":
-            values.update(audio_prompt="", audio_reference_ids=[], end_card_asset_id="")
-        yield platform, values
+        # Every video ends with a cut to the logo, and every video has sound: calm ambient music
+        # unless the brief describes other music or reworks uploaded audio.
+        logo = ending_logo(db, brief, live=live)
+        end_card = {"asset_id": logo.id, "seconds": END_CARD_SECONDS}
+        values["end_card_asset_id"] = logo.id
+        if not brief.audio_prompt.strip() and not brief.audio_reference_ids:
+            values.update(audio_prompt=AMBIENT_STYLES[style][1], ambient_style=style)
+        # Generated or edited footage; the logo end card is rendered locally after it.
+        footage = brief.duration - (END_CARD_SECONDS if end_card else 0)
+        maximum = 30 if operation == "video_edit" else video_clip_limit(settings.runway_video_model)
+        shots = brief.shots if operation == "video" else []
+        edit_source = db.get(Asset, refs[0]) if operation == "video_edit" and refs else None
+        if edit_source and footage > 10 and edit_source.media["duration"] + 0.1 < footage:
+            raise ValueError("The requested edit is longer than the selected source video")
+        if (
+            footage > maximum
+            or end_card
+            or len(shots) > 1
+            or (edit_source and edit_source.media["duration"] > 30)
+        ):
+            segments = plan_segments(footage, maximum, len(shots) if len(shots) > 1 else None)
+            if len(shots) > 1:
+                # Each clip shows its planned setting and system; extra clips continue the nearest shot.
+                for segment in segments:
+                    segment["shot"] = shots[segment["index"] * len(shots) // len(segments)].model_dump()
+            values["video_segments"] = segments
+        values["end_card"] = end_card
+        # A full-length music track for a plain soundtrack direction; seed_audio reworks uploaded bites.
+        values["soundtrack_model"] = (
+            "music" if values["audio_prompt"].strip() and not brief.audio_reference_ids else "seed_audio"
+        )
+    if operation == "image":
+        values.update(audio_prompt="", audio_reference_ids=[], end_card_asset_id="")
+    return values
 
 
 def check_real_media(db, settings, brief, sources):
@@ -712,7 +720,7 @@ def _real_values(db, settings, brief, values, real, platform, profile, batch, st
 
 
 def _queue_uploaded(db, settings, brief, snapshot, *, live=False):
-    """One job per platform that fits the admin's own media to the platform; Runway is never called."""
+    """Prepare the uploaded master once, keeping a binding for each destination."""
     batch = uid()
     # A video ends on the logo. The app's ambient music replaces its sound when chosen, and is
     # added anyway when the video turns out to be silent.
@@ -750,7 +758,9 @@ def _queue_uploaded(db, settings, brief, snapshot, *, live=False):
         )
         db.add(job)
         result.append(job)
-    return group_renders(db, settings, result, platform_profiles)
+    platform = render_platform(brief.platforms, platform_profiles, video=brief.operation == "video")
+    bind_destinations(db, next(j for j in result if j.platform == platform), result)
+    return result
 
 
 def activate_planned_jobs(db, settings):
@@ -759,27 +769,31 @@ def activate_planned_jobs(db, settings):
     if not can_automate(db, settings):
         return
     activated = set()
-    for job in db.scalars(select(MediaJob).where(MediaJob.state == "planned").order_by(MediaJob.created_at)).all():
+    for job in db.scalars(select(MediaJob).where(
+        MediaJob.state == "planned", MediaJob.brief["media_owner_id"].as_string().is_(None)
+    ).order_by(MediaJob.created_at)).all():
         if not can_automate(db, settings):
             return
-        account = db.get(Account, job.platform)
-        if account.paused or job.platform in activated:
+        destinations = set(job.brief.get("media_destinations", [job.platform]))
+        if not media_enabled(db, job) or destinations & activated:
             continue
+        running = select(MediaJob.id).where(MediaJob.state.in_(["queued", "submitting", "running", "rendering"]))
         busy = db.scalar(select(MediaJob.id).where(
-            MediaJob.platform == job.platform, MediaJob.state.in_(["queued", "submitting", "running", "rendering"])
+            MediaJob.platform.in_(destinations),
+            MediaJob.id.in_(running) | MediaJob.brief["media_owner_id"].as_string().in_(running),
         ).limit(1))
         if busy:
             continue
         changed = db.execute(update(MediaJob).where(MediaJob.id == job.id, MediaJob.state == "planned").values(state="queued"))
         db.commit()
         if changed.rowcount:
-            activated.add(job.platform)
+            activated.update(destinations)
 
 
 def replenish_campaigns(db, settings):
     from .automation import can_automate
     from .campaigns import lock_campaign
-    from .media_queue import campaign_wait_reason, producing_platforms
+    from .media_queue import campaign_wait_reason
 
     if not can_automate(db, settings) or settings.ai_mode != "live":
         return
@@ -794,12 +808,10 @@ def replenish_campaigns(db, settings):
             db.commit()
             continue
         brief = CreativeBrief.model_validate(campaign.brief, context={"stored": True})
-        platforms = producing_platforms(db, campaign)
-        if reason := campaign_wait_reason(db, campaign, platforms):
+        if reason := campaign_wait_reason(db, campaign):
             campaign.error = reason
             db.commit()
             continue
-        brief = brief.model_copy(update={"platforms": platforms})
         from .adapters import ADAPTERS
 
         accounts = [db.get(Account, p) for p in brief.platforms]
@@ -953,7 +965,7 @@ def _uploaded_copy(db, settings, job, first, originals):
     if end_card and not logo:
         raise ValueError("The end-card logo is missing from the asset library; upload it and create the post again")
     duration = brief["duration"]
-    live = settings.wants_live(job.platform, db.get(Account, job.platform))
+    live = has_live_destination(db, settings, job)
     if video and not logo:
         # Planned before every video ended on the logo: the card follows the planned footage.
         logo = default_logo(db, live=live)
@@ -1065,7 +1077,7 @@ def _finish(db, settings, job):
                 soundtrack = storage(settings).read(sound_asset.storage_key) if sound_asset else None
                 if not logo:
                     # Planned before every video ended on the logo: the card is added after the footage.
-                    logo = default_logo(db, live=settings.wants_live(job.platform, db.get(Account, job.platform)))
+                    logo = default_logo(db, live=has_live_destination(db, settings, job))
                     if not logo:
                         raise ValueError(NO_LOGO)
                     end_card = {"asset_id": logo.id, "seconds": END_CARD_SECONDS}
@@ -1177,20 +1189,82 @@ def _finish(db, settings, job):
     db.commit()
     ensure_visual_summary(db, summary_settings, result)
     db.commit()
-    _complete_job(db, job, result)
+    if job.brief.get("media_destinations"):
+        _finish_batch(db, settings, job, result)
+    else:
+        _complete_job(db, job, result)
+
+
+def _finish_batch(db, settings, owner, result):
+    from .gate import media_errors
+    from .human_review import lock_delivery
+    from .provenance import real_drive_media_error
+
+    # Publish the bindings together. A failed fit or a retry reuses the saved master.
+    lock_delivery(db)
+    db.refresh(owner)
+    if owner.state == "complete":
+        return
+    destinations = owner.brief["media_destinations"]
+    db.refresh(result)
+    check_shared_source(
+        db, owner, result, live=has_live_destination(db, settings, owner) or owner.brief["execution_mode"] == "live",
+        public=owner.brief.get("rights") != "not_public",
+    )
+    if REAL_MEDIA_ONLY.intersection(destinations) and (error := real_drive_media_error(db, [result])):
+        raise ValueError(error)
+    renditions = [result]
+    platform_profiles = profiles(settings)
+    for platform, member_id in destinations.items():
+        member = db.get(MediaJob, member_id)
+        if member.id == owner.id:
+            asset = result
+        else:
+            profile = platform_profiles[platform]
+            asset = result if owner.brief["operation"] == "audio" else next(
+                (a for a in renditions if not media_errors([a], profile, platform)), None
+            )
+            if asset is None:
+                data, extension, _ = fitted_copy(settings, result, profile, platform)
+                asset = ingest(
+                    db, settings, data, f"{platform}-{owner.id}.{extension}", source=result.source,
+                    generator=result.generator, prompt=result.prompt, rights=result.rights, owner=result.owner,
+                    rights_expire_at=result.rights_expire_at, customer_permission=result.customer_permission,
+                    permission_reference=result.permission_reference, demo_only=result.demo_only,
+                    tags=result.tags | {"source_asset_ids": [result.id],
+                                        "rendition": {"platform": platform, "original_asset_id": result.id}},
+                )
+                if errors := media_errors([asset], profile, platform):
+                    raise ValueError(f"Shared media cannot be fitted for {platform}: " + ", ".join(errors))
+                renditions.append(asset)
+            member.brief = {k: v for k, v in owner.brief.items() if k not in {
+                "media_destinations", "replaces", "failed_tasks", "task_history", "active_generation",
+            }} | member.brief
+            member.source_asset_ids = list(owner.source_asset_ids)
+        _bind_post(db, member, asset)
+    db.commit()
 
 
 def _complete_job(db, job, result):
+    from .human_review import lock_delivery
+
+    if job.brief["create_posts"]:
+        lock_delivery(db)
+    _bind_post(db, job, result)
+    db.commit()
+
+
+def _bind_post(db, job, result):
     brief = job.brief
     job.output_asset_id = result.id
     if brief["create_posts"] and not job.post_id:
-        from .human_review import lock_delivery
-
-        # Serialize binding the post and tightening an existing campaign's delivery permissions.
-        lock_delivery(db)
         campaign = db.get(MediaCampaign, job.campaign_id, populate_existing=True) if job.campaign_id else None
         replaced = brief.get("replaces")
         held = db.get(Post, replaced["post_id"], populate_existing=True) if replaced else None
+        if held:
+            # The shared master can belong to another platform with a different caption brief.
+            job.brief = brief = brief | {"kind": held.kind, "campaign": held.campaign,
+                                         "facts_id": held.facts_id, "product": held.product}
         post = draft(
             db,
             job.platform,
@@ -1200,7 +1274,7 @@ def _complete_job(db, job, result):
             brief["product"],
             brief["kind"],
             commit=False,
-            human_review_required=bool(brief.get("ad_only")) or not job.campaign_id,
+            human_review_required=bool(replaced or brief.get("ad_only")) or not job.campaign_id,
             ad_only=bool(brief.get("ad_only") or (held and held.ad_only)),
         )
         if held and held.ad_only:
@@ -1226,7 +1300,6 @@ def _complete_job(db, job, result):
                 )
             transition(db, held, "failed", reason, replaced.get("requested_by") or "admin")
     job.state, job.error = "complete", ""
-    db.commit()
 
 
 def _reuse_render(db, settings, job, source, *, live):
@@ -1477,7 +1550,8 @@ def needs_prompt(job):
 
 def _allows_generated_fallback(db, job):
     brief = job.brief
-    if not job.campaign_id or job.platform in REAL_MEDIA_ONLY or brief.get("revision") or brief.get("prepared_edit"):
+    if (not job.campaign_id or REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [job.platform]))
+            or brief.get("revision") or brief.get("prepared_edit")):
         return False
     if "allow_generated_fallback" in brief:
         return brief["allow_generated_fallback"]
@@ -1497,11 +1571,11 @@ def _generate_after_no_match(db, settings, job, brief, rejection, live):
     sources = validate_sources(db, generated, live=live)
     planning = settings.model_copy(update={"ai_mode": job.brief["execution_mode"]})
     batch = job.batch_key.rsplit(":", 1)[0]
-    _, values = next(_platform_briefs(db, planning, generated, sources, live, batch,
-                                      snapshot=job.brief.get("website_snapshot")))
+    values = _media_brief(db, planning, generated, sources, live, batch, job.platform,
+                          snapshot=job.brief.get("website_snapshot"))
     if video and "real_library_scope" in job.brief:
         values["repair_library_scope"] = job.brief["real_library_scope"]
-    for key in ("prompted_by", "prompted_by_label"):
+    for key in ("prompted_by", "prompted_by_label", "media_destinations"):
         if key in job.brief:
             values[key] = job.brief[key]
     waiting = db.scalars(select(MediaJob).where(
@@ -1531,11 +1605,9 @@ def process_jobs(db, settings, provider=None):
             usage.attribute(media_job_id=job.id, platform=job.platform, post_id=job.post_id)
             settings = job_settings(configured, job.brief)
             db.refresh(control)
-            account = db.get(Account, job.platform)
-            db.refresh(account)
             if control.killed:
                 break
-            if account.paused:
+            if not media_enabled(db, job):
                 continue
             if (
                 job.brief["execution_mode"] == "live"
@@ -1579,7 +1651,7 @@ def process_jobs(db, settings, provider=None):
                     {k: v for k, v in job.brief.items() if k in CreativeBrief.model_fields},
                     context={"stored": True},
                 )
-                live = settings.wants_live(job.platform, account)
+                live = has_live_destination(db, settings, job)
                 # An automatic edit checks candidates individually. A shared real edit checks the
                 # originals it actually used. A rejected or deleted candidate cannot veto either.
                 searching = brief.operation == "real" and not any((
@@ -1676,8 +1748,7 @@ def process_jobs(db, settings, provider=None):
                         settings, generation_brief, job.platform, references, audio=job.stage == "audio", style=style_uri
                     )
                 db.refresh(control)
-                db.refresh(account)
-                if control.killed or account.paused:
+                if control.killed or not media_enabled(db, job):
                     continue
                 job.brief = job.brief | {
                     "active_generation": phase, "active_model": payload.get("model", ""), "active_estimate": None,

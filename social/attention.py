@@ -107,8 +107,8 @@ def attention_details(db, posts, availability):
                 by_post.setdefault(check.post_id, []).append(" ".join([title, *details[:1]]))
             reasons.update({pid: " ".join(lines) for pid, lines in by_post.items()})
         parent = MediaJob.brief[("replaces", "post_id")].as_string()
-        for source, job_id, state, error in db.execute(
-            select(parent, MediaJob.id, MediaJob.state, MediaJob.error)
+        for source, job_id, state, error, owner_id in db.execute(
+            select(parent, MediaJob.id, MediaJob.state, MediaJob.error, MediaJob.brief["media_owner_id"].as_string())
             .where(
                 parent.in_(stopped),
                 MediaJob.post_id.is_(None),
@@ -117,6 +117,8 @@ def attention_details(db, posts, availability):
             )
             .order_by(MediaJob.created_at, MediaJob.id)
         ):
+            if state == "waiting_media" and (owner := db.get(MediaJob, owner_id)):
+                job_id, state, error = owner.id, owner.state, owner.error
             repairs[source] = {"id": job_id, "state": state, "error": error}
     details = {}
     for post in posts:

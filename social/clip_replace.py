@@ -35,8 +35,13 @@ def source_job(db, post):
     """The media job whose finished video or image this post uses, or None."""
     if not post.asset_ids:
         return None
+    bound = db.scalar(select(MediaJob).where(MediaJob.post_id == post.id).order_by(MediaJob.created_at.desc()).limit(1))
+    owner_id = (bound.brief.get("media_owner_id") or bound.brief.get("shared_render_from") or bound.id) if bound else None
+    if bound and bound.output_asset_id in post.asset_ids:
+        return db.get(MediaJob, owner_id)
     jobs = select(MediaJob).where(
-        MediaJob.brief["shared_render_from"].as_string().is_(None)
+        MediaJob.brief["shared_render_from"].as_string().is_(None),
+        MediaJob.brief["media_owner_id"].as_string().is_(None),
     ).order_by(MediaJob.created_at.desc(), MediaJob.id.desc()).limit(1)
     direct = db.scalar(jobs.where(MediaJob.output_asset_id.in_(post.asset_ids)))
     if direct or post.platform != "linkedin":
@@ -57,16 +62,19 @@ def source_job(db, post):
             Asset.media[("embedded_provenance", "derived_from")].as_string() == "urn:sha256:" + original.checksum,
         )
     )
+    if bound and bound.output_asset_id in db.scalars(sources).all():
+        return db.get(MediaJob, owner_id)
     return db.scalar(jobs.where(MediaJob.output_asset_id.in_(sources)))
 
 
 def replacement(db, post):
     """A redo already requested for this post, unless it was removed from the queue."""
-    return db.scalar(
+    job = db.scalar(
         select(MediaJob)
         .where(MediaJob.brief[("replaces", "post_id")].as_string() == post.id, MediaJob.state != "cancelled")
         .order_by(MediaJob.created_at.desc())
     )
+    return db.get(MediaJob, job.brief["media_owner_id"]) if job and job.state == "waiting_media" else job
 
 
 def failed_check(db, post, name):
@@ -354,6 +362,10 @@ def replace_parts(db, post, requests, actor, *, auto_attempt=0, auto_limit=0, re
     """Queue one media job that makes the requested parts again, reusing the rest. Several clips can be
     made again together. The held post is replaced when the new media is ready. `request` is the admin's
     description of the change, when the prompts were written from one (social/media_changes.py)."""
+    from .human_review import lock_delivery
+    from .shared_media import share_revision
+
+    lock_delivery(db)
     lock_post(db, post)
     if post.status not in {"held", "awaiting_review"}:
         raise ValueError("Stop scheduled delivery before changing the media")
@@ -475,6 +487,7 @@ def replace_parts(db, post, requests, actor, *, auto_attempt=0, auto_limit=0, re
         source_asset_ids=sources,
     )
     db.add(created)
+    share_revision(db, post, created, actor)
     post.human_review_required, post.human_approved_digest = True, ""
     post.approved_digest = ""
     if post.status == "awaiting_review":

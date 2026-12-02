@@ -2,6 +2,7 @@
 {% set mc = media_changes %}
 <section id="change-media" class="media-changes"><h2>Change the media</h2>
   {% if mc.kind %}
+  <p>For a multi-platform idea, the change applies to every version still open for editing. Each gets a fresh caption and review.</p>
   {% if mc.kind == 'real' %}
   <p>Describe what to change and the editor makes a new version from the same {{ 'clips' if mc.video else 'photos' }}, keeping everything else. Nothing is generated: it's still your own media, trimmed, reordered, cropped or colour-corrected. The new version comes back here for your review.</p>
   {% else %}

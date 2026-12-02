@@ -1,5 +1,6 @@
 {% if clip_fix %}
 <section id="fix-clip"><h2>{{ 'Changing the media' if clip_fix.pending else 'Regenerate part of the ' ~ clip_fix.noun }}</h2>
+  {% if clip_fix.parts and not clip_fix.pending %}<p>For a multi-platform idea, regenerating a part updates each version still open for editing.</p>{% endif %}
   {% if clip_fix.repair_hold %}<p class="error">{{ clip_fix.repair_hold }}</p>{% endif %}
   {% for shot in clip_fix.evidence %}
   <details><summary>Compare clip {{ shot.clip }} with its references</summary>

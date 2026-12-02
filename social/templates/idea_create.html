@@ -23,7 +23,7 @@
     <fieldset class="choice-row"><legend>Format</legend>
       {% for value, label in formats.items() %}<label class="choice"><input type="radio" name="format" value="{{ value }}" {{ 'checked' if idea_form.get('format', 'auto') == value or (value == 'auto' and idea_form.get('format') not in formats) else '' }}>{{ label }}{{ ' (recommended)' if value == 'auto' else '' }}</label>{% endfor %}
     </fieldset>
-    <fieldset><legend>Platforms</legend><small>Compatible platforms share one media file. Each gets its own caption.</small>
+    <fieldset><legend>Platforms</legend><small>One media job serves all selected platforms. Each gets its own caption.</small>
       {% for c in connections %}<label class="checkbox"><input type="checkbox" name="platforms" value="{{ c.account.platform }}" {{ 'checked' if c.account.platform in idea_form.get('platforms', ['instagram']) else '' }}>{{ c.account.platform|platform }}<span class="tag">{{ 'Simulated' if c.dry else 'Live' }}</span>{% if c.account.platform in real_media_only %}<span class="tag">Real project only</span>{% endif %}</label>{% endfor %}
     </fieldset>
     {% set needs_options = not idea_form.get('rights', 'public') %}

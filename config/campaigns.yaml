@@ -7,7 +7,7 @@
 # one. Enable each campaign in Campaigns & advanced when it
 # should start. A campaign spends only when AI_MODE=live, Automatic posts is on and every platform it lists
 # is live, connected and unpaused, so remove a platform here before importing if it won't be live soon.
-# Every batch makes one post per listed platform, and AI formats generate separate media for each.
+# Every batch shares one piece of media across the listed platforms and writes a caption for each.
 #
 # Together they cover the content mix: real proof, broad inspiration, non-promotional planning help, an
 # interior product in motion, outdoor living and commercial entrances for architects and contractors.
@@ -40,8 +40,8 @@ campaigns:
       as a completed Tudelü project and describe only what the media shows: no invented location, client,
       size, date or results.
 
-  # Reach: the always-on visual feed. Alternates real projects with AI inspiration that rotates through
-  # ten kinds of setting, eight creative directions and image and video formats (TikTok always gets video).
+  # Reach: the always-on visual feed rotates through settings and creative directions.
+  # With Pinterest and TikTok selected, each run uses a real project video.
   - campaign: Where Tudelü fits
     operation: mixed
     product: company

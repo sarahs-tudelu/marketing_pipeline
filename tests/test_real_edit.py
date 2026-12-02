@@ -374,11 +374,11 @@ def test_mixed_destinations_generate_from_prompt_after_real_editor_rejects_sourc
 
     graphic = from_drive(db, settings, jpeg((70, 80, 90)), "flyer.jpg")
     brief = brief_for(db, settings, operation="mixed", real_format=post_format, rights="not_public",
-                      prompt="A hotel entrance canopy", platforms=["pinterest", "instagram", "facebook"])
+                      prompt="A hotel entrance canopy", platforms=["instagram", "facebook"])
     campaign = MediaCampaign(name="Hotel entrance", brief=brief.model_dump())
     db.add(campaign)
     db.flush()
-    pin, instagram, facebook = queue_jobs(db, settings, brief, campaign=campaign)
+    instagram, facebook = queue_jobs(db, settings, brief, campaign=campaign)
     db.commit()
 
     def reject(*args):
@@ -389,7 +389,6 @@ def test_mixed_destinations_generate_from_prompt_after_real_editor_rejects_sourc
         process_jobs(db, settings)
         if instagram.post_id and facebook.post_id:
             break
-    assert pin.state == "failed" and not pin.post_id
     assert instagram.state == facebook.state == "complete"
     assert instagram.output_asset_id == facebook.output_asset_id
     origin = instagram if instagram.task_history else facebook
@@ -475,8 +474,9 @@ def test_pinterest_gets_a_real_drive_project_in_every_batch_of_a_varied_campaign
     # Never AI media, never media that didn't come from Google Drive; video and photo posts alternate.
     assert [(j.brief["operation"], j.brief["real_format"]) for j in pins] == [("real", "video"), ("real", "photo")] * 2
     assert all(set(j.brief["reference_ids"]) <= {photo.id, clip.id} for j in pins)
-    instagram = [j.brief["operation"] for j in jobs if j.platform == "instagram"]
-    assert instagram[0] == "real" and instagram[2] == "real" and "real" not in (instagram[1], instagram[3])
+    instagram = [j for j in jobs if j.platform == "instagram"]
+    assert all(j.state == "waiting_media" and j.brief["media_owner_id"] == pin.id
+               for j, pin in zip(instagram, pins, strict=True))
     # Each job lists only its own platform, so an AI job for Instagram isn't held to Pinterest's rule.
     assert all(j.brief["platforms"] == [j.platform] for j in jobs)
 
@@ -504,7 +504,7 @@ def test_a_real_pinterest_post_uses_drive_media_and_passes_the_drive_check(db, s
     assert checks["drive_media"].passed and checks["media"].passed and checks["video_finish"].passed
 
 
-def test_missing_drive_media_only_holds_the_pinterest_destination(db, settings):
+def test_missing_drive_media_holds_the_shared_campaign_render(db, settings):
     upload = ingest(db, settings, jpeg((80, 110, 150)), "phone-upload.jpg", rights="public")
     db.commit()
     brief = brief_for(db, settings, operation="mixed", kind="mixed", platforms=["instagram", "pinterest"],
@@ -516,7 +516,7 @@ def test_missing_drive_media_only_holds_the_pinterest_destination(db, settings):
     instagram, pin = queue_jobs(db, settings, brief, campaign=campaign)
     db.commit()
     process_jobs(db, settings)
-    assert instagram.state == "complete" and instagram.post_id
+    assert instagram.state == "waiting_media" and not instagram.post_id
     assert pin.state == "failed" and "Google Drive" in pin.error
     with pytest.raises(ValueError, match="Google Drive"):
         check_real_media(db, settings, brief.model_copy(update={"platforms": ["pinterest"]}), [upload])
@@ -525,7 +525,7 @@ def test_missing_drive_media_only_holds_the_pinterest_destination(db, settings):
         brief_for(db, settings, operation="video", platforms=["pinterest"])
 
 
-def test_an_ai_image_job_in_a_campaign_with_tiktok_still_runs(db, settings, house_logo):
+def test_a_campaign_with_tiktok_uses_one_video_for_both_platforms(db, settings, house_logo):
     photo = ingest(db, settings, jpeg((150, 110, 80)), "terrace.jpg", rights="public")
     db.commit()
     brief = brief_for(db, settings, operation="mixed", platforms=["instagram", "tiktok"], reference_ids=[photo.id])
@@ -534,9 +534,10 @@ def test_an_ai_image_job_in_a_campaign_with_tiktok_still_runs(db, settings, hous
     db.flush()
     jobs = queue_jobs(db, settings, brief, campaign=campaign, sequence=1)
     db.commit()
-    image = next(j for j in jobs if j.platform == "instagram")
-    assert image.brief["operation"] == "image"
-    for _ in range(3):
+    owner = next(j for j in jobs if j.state == "queued")
+    assert owner.brief["operation"] == "video"
+    for _ in range(12):
         process_jobs(db, settings)
-    # Its brief used to list TikTok as well, and failed TikTok's video-only rule when it was rechecked.
-    assert image.state == "complete", image.error
+        if owner.state == "complete":
+            break
+    assert all(j.state == "complete" and j.output_asset_id == owner.output_asset_id for j in jobs), owner.error

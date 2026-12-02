@@ -68,7 +68,7 @@ def standalone_posts():
 
 def in_progress_count(db):
     jobs = current_attempts(func.count(MediaJob.id)).where(
-        unfinished(), Post.status.is_(None) | Post.status.not_in(DELIVERY_STATES)
+        unfinished(), MediaJob.state != "waiting_media", Post.status.is_(None) | Post.status.not_in(DELIVERY_STATES)
     )
     posts = select(func.count(Post.id)).where(
         standalone_posts(), Post.status.not_in(DELIVERY_STATES | {"deleted"})
@@ -91,50 +91,41 @@ def campaign_attempts(campaign_id):
     return MediaJob.id.in_(select(attempts.c.id))
 
 
-def producing_platforms(db, campaign):
-    """Keep a stopped media attempt for recovery while scheduling the other destinations."""
-    platforms = campaign.brief["platforms"]
-    if len(platforms) == 1:
-        return platforms
-    stopped = set(db.scalars(current_attempts(MediaJob.platform).where(
-        campaign_attempts(campaign.id), MediaJob.state.in_(["failed", "uncertain"])
-    )))
-    return [p for p in platforms if p not in stopped]
-
-
 def batch_wait_reason(db, campaign_id, platforms=None):
-    query = current_attempts(MediaJob.platform, MediaJob.state, Post.status).where(
+    query = current_attempts(MediaJob.platform, MediaJob.state, Post.status, MediaJob.brief["media_destinations"]).where(
         campaign_attempts(campaign_id), unfinished(),
         (MediaJob.state != "complete") | Post.ad_only.is_not(True) | Post.status.not_in(["approved", "awaiting_review"])
     )
     if platforms:
         # Skip only stopped renderers on other destinations. Jobs still running under an older
         # campaign configuration, and posts awaiting a delivery decision, keep their usual gates.
-        query = query.where(MediaJob.platform.in_(platforms) | MediaJob.state.not_in(["failed", "uncertain"]))
+        query = query.where(MediaJob.platform.in_(platforms) | MediaJob.state.not_in(["failed", "uncertain"])
+                            | MediaJob.brief["media_destinations"].as_string().is_not(None))
     campaign = db.get(MediaCampaign, campaign_id)
     if campaign and campaign.brief.get("rights") == "not_public":
         # Review and delivery of a simulation can continue independently of the next media batch.
         query = query.where((MediaJob.state != "complete") | Post.simulation_only.is_(False))
-    blocker = db.execute(query.order_by(MediaJob.created_at, MediaJob.id).limit(1)).first()
+    blocker = db.execute(query.where(MediaJob.state != "waiting_media").order_by(MediaJob.created_at, MediaJob.id).limit(1)).first()
     if not blocker:
         return ""
-    platform, state, post_status = blocker
+    platform, state, post_status, destinations = blocker
     name = _platform_names([platform])
     if state != "complete":
+        if destinations:
+            return f"The shared media job for {_platform_names(list(destinations))} in the previous batch is {state}."
         return f"The {name} media job in the previous batch is {state}."
     if post_status == "failed":
         return f"The {name} post in the previous batch failed. Retry it or close the failed attempt."
     return f"The {name} post in the previous batch is {post_status.replace('_', ' ')}."
 
 
-def campaign_wait_reason(db, campaign, platforms=None):
-    if platforms is None:
-        platforms = producing_platforms(db, campaign)
+def campaign_wait_reason(db, campaign):
+    platforms = campaign.brief["platforms"]
     reason = batch_wait_reason(db, campaign.id, platforms)
     if reason:
         return reason
     idea = db.execute(
-        current_attempts(MediaJob.platform, MediaJob.state)
+        current_attempts(MediaJob.platform, MediaJob.state, MediaJob.brief["media_owner_id"].as_string().label("owner_id"))
         .where(
             MediaJob.platform.in_(platforms),
             MediaJob.brief["workflow"].as_string().in_(["next", "immediate"]),
@@ -144,6 +135,9 @@ def campaign_wait_reason(db, campaign, platforms=None):
         .limit(1)
     ).first()
     if idea:
+        if idea.owner_id and (owner := db.get(MediaJob, idea.owner_id)):
+            destinations = _platform_names(list(owner.brief["media_destinations"]))
+            return f"Waiting for the admin's requested post idea on {destinations} ({owner.state})."
         return f"Waiting for the admin's requested post idea on {_platform_names([idea.platform])} ({idea.state})."
     return ""
 
@@ -153,7 +147,8 @@ def recent_media_jobs(db, campaign_id=None, *, include_review=True):
     query = (
         current_attempts(MediaJob, Post, Post.id.in_(possible_delivery_requests()))
         .options(load_only(Post.status, Post.remote_id, Post.published_at, Post.live_url, Post.error))
-        .where(Post.status.is_(None) | Post.status.not_in(excluded))
+        .where(MediaJob.state != "waiting_media", Post.status.is_(None) | Post.status.not_in(excluded),
+               MediaJob.brief["media_owner_id"].as_string().is_(None) | MediaJob.post_id.is_not(None))
     )
     if campaign_id:
         query = query.where(campaign_attempts(campaign_id), unfinished()).order_by(MediaJob.created_at)
@@ -208,6 +203,7 @@ def job_progress(job, post_status, can_delete):
     return {
         "id": job.id,
         "platform": job.platform,
+        "platforms": list(job.brief.get("media_destinations", [job.platform])),
         "state": job.state,
         "stage": job.stage,
         "generation_phase": job.brief.get("active_generation", ""),

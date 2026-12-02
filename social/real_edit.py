@@ -29,11 +29,12 @@ from pydantic import BaseModel, Field, model_validator
 from .db import now
 from .idea_plan import END_CARD_SECONDS
 from .library import drive_search_text
-from .models import Account, Asset
+from .models import Asset
 from .provenance import requires_ai_review
 from .real_sources import candidate_batches, job_batches, no_real_media, real_asset, real_sound, recent_uses
 from .renditions import audio_samples, logo_card, media_input, video_sequence
 from .rights import combined_rights
+from .shared_media import has_live_destination
 from .storage import ingest, load_assets, source_files, storage
 from .video_rules import NO_LOGO, SILENCE_RMS, default_logo, seed_for
 
@@ -389,7 +390,7 @@ def plan_edit(db, settings, job):
         plan = fit_plan(plan, assets, sounds, video, footage, portrait=size[1] > size[0], clip_seconds=clips)
     selected = list(dict.fromkeys(i.asset_id for i in plan.items))
     originals = list(dict.fromkeys(selected + [cue.asset_id for cue in plan.audio]))
-    if job.platform in REAL_MEDIA_ONLY and (error := real_drive_media_error(db, load_assets(db, originals))):
+    if REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [job.platform])) and (error := real_drive_media_error(db, load_assets(db, originals))):
         raise ValueError(error)
     job.brief = job.brief | {
         "reference_ids": brief["reference_ids"] if set(selected) <= set(brief["reference_ids"]) else selected,
@@ -956,7 +957,7 @@ def real_copy(db, settings, job):
     with source_files(settings, originals + sounds) as files:
         media = {a.id: (a, files[a.id]) for a in originals}
         if video:
-            live = settings.wants_live(job.platform, db.get(Account, job.platform))
+            live = has_live_destination(db, settings, job)
             planned = brief.get("end_card") or {}
             logo = db.get(Asset, planned.get("asset_id", "")) or default_logo(db, live=live)
             if not logo:

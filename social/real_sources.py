@@ -8,9 +8,10 @@ from sqlalchemy import select
 from .config import REAL_MEDIA_ONLY
 from .db import now
 from .library import products
-from .models import Account, MediaCampaign, MediaJob
+from .models import MediaCampaign, MediaJob
 from .product_rules import normalize
 from .provenance import requires_ai_review
+from .shared_media import has_live_destination
 from .storage import load_assets
 from .video_rules import MUSIC_TAG
 
@@ -166,9 +167,9 @@ def job_batches(db, settings, job, initial, video):
     from .media_search import campaign_scores, library_media
 
     brief = job.brief
-    live = settings.wants_live(job.platform, db.get(Account, job.platform)) or brief["execution_mode"] == "live"
+    live = has_live_destination(db, settings, job) or brief["execution_mode"] == "live"
     public = brief["rights"] != "not_public"
-    drive_only = job.platform in REAL_MEDIA_ONLY
+    drive_only = bool(REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [job.platform])))
 
     def eligible(a):
         return (a and not a.removed_at and real_asset(a, live=live, public=public)

@@ -230,8 +230,9 @@ def test_live_task_recovery_download_retry_never_resubmits(db, settings, assets,
     assert job.state == "running" and job.task_id == "task-123"
     process_jobs(db, settings, provider)
     assert job.state == "failed" and job.task_id == "task-123"
-    # Recover the known task before another destination needs to take over the render.
-    assert sibling.state == "queued" and not sibling.task_history
+    # A second tick must wait for recovery of the known task, even when another platform is ready.
+    process_jobs(db, settings, provider)
+    assert sibling.state == "waiting_media" and not sibling.task_history and provider.submissions == 1
     resume_job(job)
     db.commit()
     process_jobs(db, settings, provider)

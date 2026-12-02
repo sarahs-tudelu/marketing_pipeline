@@ -101,15 +101,17 @@ def test_imported_campaigns_queue_their_batches(db, settings, facts, house_logo)
         for sequence in range(4):
             jobs = queue_jobs(db, settings, brief, campaign=campaign, sequence=sequence, snapshot={})
             assert sorted(j.platform for j in jobs) == sorted(brief.platforms), campaign.name
-            for job in jobs:
-                operations.add(job.brief["operation"])
-                assert job.brief["kind"] in {"promotional", "non_promotional"}
-                if job.platform == "tiktok":
-                    assert job.brief["operation"] != "image" and job.brief.get("real_format") != "photo"
-                if job.platform == "pinterest":
-                    assert job.brief["operation"] == "real"
+            [owner] = [job for job in jobs if job.state == "queued"]
+            assert all(job.brief["kind"] in {"promotional", "non_promotional"} for job in jobs)
+            operations.add(owner.brief["operation"])
+            if "tiktok" in brief.platforms:
+                assert owner.brief["operation"] != "image" and owner.brief.get("real_format") != "photo"
+            if "pinterest" in brief.platforms:
+                assert owner.brief["operation"] == "real"
             db.commit()
-        if brief.operation == "mixed":
+        if "pinterest" in brief.platforms:
+            assert operations == {"real"}, campaign.name
+        elif brief.operation == "mixed":
             assert {"real", "image", "video"} <= operations, campaign.name
         else:
             assert operations == {brief.operation}, campaign.name

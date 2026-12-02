@@ -92,7 +92,7 @@ def options(db, post, *, allowed=None):
                 db,
                 product=brief.get("product") or "company",
                 public=brief.get("rights") != "not_public",
-                drive_only=post.platform in REAL_MEDIA_ONLY,
+                drive_only=bool(REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [post.platform]))),
                 allowed=allowed,
             )
             if a.id not in used
@@ -104,6 +104,9 @@ def options(db, post, *, allowed=None):
 
 def request_changes(db, settings, post, text, actor, picks=()):
     """Queue the media job that makes the requested changes; the post is replaced when it's ready."""
+    from .human_review import lock_delivery
+
+    lock_delivery(db)
     lock_post(db, post)
     if post.status not in {"held", "awaiting_review"}:
         raise ValueError("Stop scheduled delivery before changing the media")
@@ -130,6 +133,7 @@ def request_changes(db, settings, post, text, actor, picks=()):
 def _revise_real(db, settings, post, job, text, actor, picks):
     from .real_edit import room_for
     from .real_sources import real_asset
+    from .shared_media import share_revision
 
     brief = job.brief
     public = brief.get("rights") != "not_public"
@@ -143,7 +147,7 @@ def _revise_real(db, settings, post, job, text, actor, picks):
             or not real_asset(asset, public=public)
         ):
             raise ValueError("A file you ticked can't be used in this post. Refresh the page and choose again.")
-        if post.platform in REAL_MEDIA_ONLY and not (asset.tags or {}).get("google_drive_file_id"):
+        if REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [post.platform])) and not (asset.tags or {}).get("google_drive_file_id"):
             raise ValueError("Pinterest only posts media imported from Google Drive. Choose a Google Drive file.")
     media = list(dict.fromkeys(list(brief.get("reference_ids", [])) + picks))
     if len(media) > MAX_MEDIA:
@@ -151,11 +155,11 @@ def _revise_real(db, settings, post, job, text, actor, picks):
     duration = brief["duration"]
     asked = read_signals(text)["seconds"]
     if brief.get("real_format") == "video" and asked:
-        longest = profiles(settings)[post.platform].max_duration
+        longest = min(profiles(settings)[p].max_duration for p in brief.get("media_destinations", [post.platform]))
         duration = int(max(END_CARD_SECONDS + MIN_CLIP_SECONDS, min(asked, longest)))
     elif brief.get("real_format") == "video" and picks:
         # The length fitted the media already used; added files get room, up to the idea's length.
-        duration = room_for(settings, brief["prompt"], [post.platform], duration)
+        duration = room_for(settings, brief["prompt"], list(brief.get("media_destinations", [post.platform])), duration)
     previous = brief.get("real_edit") or {}
     revised = {
         k: v
@@ -192,6 +196,7 @@ def _revise_real(db, settings, post, job, text, actor, picks):
         source_asset_ids=media + list(brief.get("audio_reference_ids", [])),
     )
     db.add(created)
+    share_revision(db, post, created, actor)
     _hold(db, post, text, actor)
     db.commit()
     return created

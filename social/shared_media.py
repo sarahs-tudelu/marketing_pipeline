@@ -1,14 +1,13 @@
 """Share a finished rendition within one Studio batch, keeping one post per destination."""
 
-import json
-from collections import Counter, defaultdict
+from collections import Counter
 
 from sqlalchemy import case, or_, select
 from sqlalchemy.orm import aliased
 
-from .config import REAL_MEDIA_ONLY
+from .config import PLATFORMS, REAL_MEDIA_ONLY
 from .db import now
-from .models import Account, Asset, MediaJob
+from .models import Account, Asset, MediaJob, Post
 
 VISUAL_DIRECTION = ("concept", "direction", "use_case", "seed")
 FAILED_SOURCES = ("failed", "uncertain", "cancelled")
@@ -23,55 +22,119 @@ def independent_brief(job):
             if k not in {"render_peers", "shared_render_from", "shared_render_platform"}}
 
 
-def group_renders(db, settings, jobs, profiles):
+def render_platform(platforms, profiles, *, video):
+    """Use the strictest source policy and prefer a framing usable by most destinations."""
+    sizes = {p: (v.video_width, v.video_height) if video else (v.image_width, v.image_height) for p, v in profiles.items()}
+    counts = Counter(sizes[p] for p in platforms)
+    return min(platforms, key=lambda p: (p not in REAL_MEDIA_ONLY, -counts[sizes[p]], not (video and p == "facebook")))
+
+
+def bind_destinations(db, owner, members):
     db.flush()
-    if len(jobs) < 2:
-        return jobs
-    groups = defaultdict(list)
-    for job in jobs:
-        if job.brief["operation"] == "audio":
+    if len(members) == 1:
+        return
+    owner.brief = owner.brief | {"media_destinations": {member.platform: member.id for member in members}}
+    for member in members:
+        if member.id != owner.id:
+            member.state = "waiting_media"
+            member.brief = {k: member.brief[k] for k in (
+                "campaign", "platforms", "kind", "workflow", "ad_only", "replaces", "prompted_by", "prompted_by_label",
+            ) if k in member.brief} | {"media_owner_id": owner.id}
+
+
+def media_enabled(db, job):
+    return any(not db.get(Account, p, populate_existing=True).paused
+               for p in job.brief.get("media_destinations", [job.platform]))
+
+
+def has_live_destination(db, settings, job):
+    return any(settings.wants_live(p, db.get(Account, p)) for p in job.brief.get("media_destinations", [job.platform]))
+
+
+def occurrence_jobs(db, member):
+    """Find this version's siblings, including individually revised posts from older releases."""
+    seen = set()
+    while member.id not in seen:
+        seen.add(member.id)
+        original = (member.brief.get("replaces") or {}).get("post_id")
+        if not original:
+            break
+        previous = db.scalar(select(MediaJob).where(MediaJob.post_id == original).order_by(MediaJob.created_at.desc()).limit(1))
+        if not previous:
+            break
+        member = previous
+    base = MediaJob.id == member.id
+    if member.batch_key and member.batch_key.endswith(":" + member.platform):
+        prefix = member.batch_key.rsplit(":", 1)[0]
+        base = MediaJob.batch_key.in_([f"{prefix}:{p}" for p in PLATFORMS])
+    family = select(MediaJob.id, MediaJob.post_id).where(base).cte(recursive=True)
+    newer = select(MediaJob.id, MediaJob.post_id).join(
+        family, MediaJob.brief[("replaces", "post_id")].as_string() == family.c.post_id
+    ).where(MediaJob.state != "cancelled")
+    return MediaJob.id.in_(select(family.union(newer).c.id))
+
+
+def share_revision(db, post, created, actor):
+    """Hold the current unpublished versions of this occurrence, and bind them to one revision."""
+    from .clip_replace import replacement
+    from .human_review import (
+        UNPUBLISHED_STATES,
+        delivery_reported,
+        possible_delivery_requests,
+        require_unpublished,
+    )
+    from .lifecycle import lock_post, transition
+
+    require_unpublished(db, post)
+    member = db.scalar(select(MediaJob).where(MediaJob.post_id == post.id).order_by(MediaJob.created_at.desc()).limit(1))
+    created.brief = {k: v for k, v in independent_brief(created).items()
+                     if k not in {"media_destinations", "media_owner_id", "rendition_of_job_id"}}
+    if not member:
+        return
+    peers = db.scalars(select(Post).join(MediaJob, MediaJob.post_id == Post.id).where(
+        occurrence_jobs(db, member), Post.id != post.id,
+        Post.status.in_(UNPUBLISHED_STATES), Post.id.not_in(possible_delivery_requests())
+    ).order_by(Post.id)).all()
+    members = [created]
+    for peer in peers:
+        if delivery_reported(peer):
             continue
-        # The batch supplies one idea. Platform history supplies alternative visual directions
-        # and seeds; use the rendering job's direction for the shared asset.
-        ignored = {"platforms", *VISUAL_DIRECTION}
-        if job.brief["operation"] == "real":
-            # These inputs apply only if the editor rejects the originals. A successful real
-            # project edit can also serve destinations that require Drive media.
-            ignored.update(("allow_generated_fallback", "fallback_audio", "website_snapshot"))
-        inputs = {k: v for k, v in job.brief.items() if k not in ignored}
-        key = (
-            json.dumps(inputs, sort_keys=True),
-            settings.wants_live(job.platform, db.get(Account, job.platform)),
+        # An older batch could have assigned different formats to its destinations.
+        if peer.platform in REAL_MEDIA_ONLY and created.brief.get("operation") != "real":
+            raise ValueError("Start this shared revision from the Pinterest real project post so every platform can use its media.")
+        if peer.platform == "tiktok" and (created.brief.get("operation") == "image" or created.brief.get("real_format") == "photo"):
+            raise ValueError("Start this shared revision from the TikTok video so every platform can use its media.")
+        lock_post(db, peer)
+        require_unpublished(db, peer)
+        if replacement(db, peer):
+            raise ValueError("Another revision is already in progress for this idea. Open its current media job.")
+        peer.human_review_required = True
+        peer.human_approved_digest = peer.approved_digest = ""
+        peer.scheduled_at = peer.next_attempt_at = None
+        if peer.status != "held":
+            transition(db, peer, "held", "Waiting for the shared media revision requested for this idea.", actor)
+        destination = MediaJob(
+            platform=peer.platform, campaign_id=created.campaign_id,
+            batch_key=created.batch_key.rsplit(":", 1)[0] + ":" + peer.platform,
+            brief={"platforms": [peer.platform], "campaign": peer.campaign, "kind": peer.kind,
+                   "ad_only": peer.ad_only, "workflow": "immediate",
+                   "replaces": created.brief["replaces"] | {"post_id": peer.id}}, state="waiting_media",
         )
-        groups[key].append(job)
-    for group in groups.values():
-        if len(group) < 2:
-            continue
-        brief = group[0].brief
-        video = brief["operation"] in {"video", "video_edit"} or brief.get("real_format") == "video"
-        sizes = {}
-        for job in group:
-            profile = profiles[job.platform]
-            sizes[job.id] = (
-                (profile.video_width, profile.video_height)
-                if video
-                else (profile.image_width, profile.image_height)
-            )
-        counts = Counter(sizes.values())
-        # Prefer the framing most destinations request. For a tie, Reels' stricter minimum
-        # dimensions make Facebook a good source for uploaded videos as well.
-        ordered = sorted(
-            group, key=lambda j: (-counts[sizes[j.id]], not (video and j.platform == "facebook"))
-        )
-        peers = [j.id for j in ordered]
-        for job in group:
-            job.brief = job.brief | {"render_peers": peers}
-    return jobs
+        db.add(destination)
+        members.append(destination)
+    if len(members) > 1:
+        bind_destinations(db, created, members)
 
 
 def runnable_jobs(db, limit, at):
     """Apply the tick limit only to jobs that can make progress."""
     source = aliased(MediaJob)
+    destination = aliased(MediaJob)
+    account = aliased(Account)
+    active_destination = select(destination.id).join(account, account.platform == destination.platform).where(
+        destination.brief["media_owner_id"].as_string() == MediaJob.id,
+        destination.state == "waiting_media", account.paused.is_(False),
+    ).exists()
     retry_at = MediaJob.brief["runway_retry_at"].as_string()
     priority = case((MediaJob.brief["workflow"].as_string() == "immediate", 0), else_=1)
     query = (
@@ -79,8 +142,9 @@ def runnable_jobs(db, limit, at):
         .join(Account, Account.platform == MediaJob.platform)
         .outerjoin(source, source.id == MediaJob.brief["shared_render_from"].as_string())
         .where(
-            Account.paused.is_(False),
+            or_(Account.paused.is_(False), active_destination),
             MediaJob.state.in_(["queued", "submitting", "running", "rendering"]),
+            MediaJob.brief["media_owner_id"].as_string().is_(None),
             or_(source.id.is_(None), source.state.in_(("complete", *FAILED_SOURCES))),
             or_(MediaJob.state != "queued", retry_at.is_(None), retry_at <= at.isoformat()),
         )
@@ -89,6 +153,8 @@ def runnable_jobs(db, limit, at):
     )
     seen = set()
     for job in db.scalars(query).all():
+        if job.brief.get("media_owner_id"):
+            continue  # An earlier row in this tick adopted the old batch.
         if job.state == "queued" and job.brief.get("render_peers"):
             job = _next_shared_job(db, job)
         if job and job.id not in seen:
@@ -123,6 +189,22 @@ def _next_shared_job(db, job):
     if source is None:
         db.rollback()
         return None
+    # A wholly unstarted batch with one common brief can use the new shared job.
+    # Older partially rendered batches retain their recorded provider work and recovery path.
+    if not source_id and len(members) == len(peers) and all(
+        not (m.task_id or m.task_history or m.submitted_at or m.output_asset_id or m.post_id or m.error)
+        and not any(key in m.brief for key in ("prompt_writer", "failed_tasks", "real_edit", "replaces"))
+        and not m.source_asset_ids for m, _ in members
+    ):
+        prefix = job.batch_key.rsplit(":", 1)[0]
+        all_ids = db.scalars(select(MediaJob.id).where(MediaJob.batch_key.in_([f"{prefix}:{p}" for p in PLATFORMS])))
+        if set(all_ids) == set(peers):
+            source = next((m for m, _ in members if m.platform in REAL_MEDIA_ONLY), source)
+            source.brief = independent_brief(source)
+            source.state = "queued"
+            bind_destinations(db, source, [m for m, _ in members])
+            db.commit()
+            return source
     for member, _ in members:
         if member.id == source.id:
             member.brief = independent_brief(member)
@@ -135,23 +217,27 @@ def _next_shared_job(db, job):
     return source
 
 
+def check_shared_source(db, source, asset, *, live, public):
+    from .real_sources import _cleared
+    from .storage import load_assets
+
+    if not asset or asset.removed_at or (asset.rights_expire_at and asset.rights_expire_at <= now()):
+        raise SharedMediaUnavailable("The shared media is missing, removed, or its usage rights have expired.")
+    if source.brief.get("real_edit"):
+        originals = load_assets(db, source.source_asset_ids)
+        if any(not a or a.removed_at or not _cleared(a, live=live, public=public) for a in originals):
+            raise SharedMediaUnavailable("A source used in the shared edit is no longer eligible.")
+
+
 def compatible_render(db, job, source, profile, *, live=False):
     from .gate import media_errors
     from .provenance import real_drive_media_error
-    from .real_sources import _cleared
-    from .storage import load_assets
 
     if not source or source.state != "complete" or not source.output_asset_id:
         raise SharedMediaUnavailable("The source job has no completed output.")
     asset = db.get(Asset, source.output_asset_id)
-    if not asset or asset.removed_at or (asset.rights_expire_at and asset.rights_expire_at <= now()):
-        raise SharedMediaUnavailable("The shared media is missing, removed, or its usage rights have expired.")
-    if source.brief.get("real_edit"):
-        public = job.brief.get("rights") != "not_public"
-        live = live or job.brief.get("execution_mode") == "live"
-        originals = load_assets(db, source.source_asset_ids)
-        if any(not a or a.removed_at or not _cleared(a, live=live, public=public) for a in originals):
-            raise SharedMediaUnavailable("A source used in the shared edit is no longer eligible.")
+    check_shared_source(db, source, asset, live=live or job.brief.get("execution_mode") == "live",
+                        public=job.brief.get("rights") != "not_public")
     if job.platform in REAL_MEDIA_ONLY and (error := real_drive_media_error(db, [asset])):
         raise SharedMediaUnavailable(error)
     if not media_errors([asset], profile, job.platform):
