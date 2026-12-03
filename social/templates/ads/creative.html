@@ -1,4 +1,31 @@
 <section id="ads-creative" aria-labelledby="ads-creative-title">
+  <h2>Automatic post promotion</h2>
+  <p>Choose a destination once per platform. Studio can promote eligible posts from any Studio campaign using the destination's audience and shared daily budget.</p>
+  {% if not settings.post_promotions_enabled %}<p class="muted">Set POST_PROMOTIONS_ENABLED=true on the web and worker to enable rules across platforms.{% if settings.meta_promotions_enabled %} Facebook and Instagram rules are already available through the Meta promotion setting.{% endif %}</p>{% endif %}
+  {% set selections = {'published':'New posts and current candidates', 'all':'All eligible posts, including older posts', 'candidates':'Measured candidates only'} %}
+  {% set captions = {'optimize':'Write a paid caption', 'original':'Use the published caption', 'compare':'Run both captions as separate ads'} %}
+  {% if ads.promotion_rules %}<div class="ads-table"><table><thead><tr><th>Destination</th><th>Posts and captions</th><th>Rule</th></tr></thead><tbody>
+  {% for rule, issue in ads.promotion_rules %}<tr><td>{{ line_name(lines_by_id.get(rule.line_id)) }}<small>{{ money(rule.daily_cents) }}/day shared</small></td>
+    <td>{{ rule.platform|platform }} posts<small>{{ selections[rule.selection] }}</small><small>{{ captions[rule.caption_mode] }}</small>{% if rule.copy_brief %}<small>{{ rule.copy_brief }}</small>{% endif %}</td>
+    <td>{% if rule.enabled %}{{ issue or 'Enabled' }}{{ button('disable_promotion_rule','Stop future promotions',rule.platform,'compact-button') }}{% else %}Off{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if ads.promotion_lines %}
+  <form method="post" action="/forms/ads/promotion_rule">{{ token() }}<div class="ads-grid">
+    <label>Source platform and paid destination<select name="destination" required>{% for source, line in ads.promotion_lines %}
+      <option value="{{ source }}/{{ line.id }}/{{ line.daily_cents }}">{{ source|platform }} posts → {{ ads.campaign_names.get(line.campaign_id, '') }} · {{ line.report_id }} · {{ money(line.daily_cents) }}/day</option>
+    {% endfor %}</select></label>
+    <label>Posts to promote<select name="selection">{% for value,label in selections.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+    <label>Ad caption<select name="caption_mode">{% for value,label in captions.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+  </div><label>Direction for paid captions (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Try a question about the space and invite people to explore the design."></textarea></label>
+  <p class="muted">Current candidates have measured engagement at 3–7 days old. Paid caption rewrites use a single image or video. Each version goes through paid review and shares the destination budget.</p>
+  <button class="primary">Enable or update automatic promotion</button></form>
+  {% endif %}<a href="/admin/ads?tab=reporting#ads-lines">Register a core advertising line</a>
+  {% if ads.promotions %}<h3>Recent automatic promotions</h3><div class="ads-table"><table><thead><tr><th>Source post</th><th>Ad caption</th><th>Promotion status</th></tr></thead><tbody>
+  {% for job, campaign, remote_id in ads.promotions %}<tr><td><a href="/posts/{{ job.source_id }}">{{ campaign }}</a><small>{{ job.platform|platform }}</small></td>
+    <td>{% if job.post_id %}<a href="/posts/{{ job.post_id }}?source=ad-creative">{{ job.variant|capitalize }}</a>{% else %}{{ job.variant|capitalize }}{% endif %}</td>
+    <td>{{ job.status|capitalize }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
+      {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>{% endif %}
   <div class="section-head"><h2 id="ads-creative-title">Studio ad drafts</h2><div class="ads-buttons"><a class="button" href="/admin/create?destination=ad">New ad from an idea</a><a class="button" href="/admin/media-studio?destination=ad">New ad campaign</a></div></div>
   <details class="inline-help"><summary>How paid review works</summary><p>Social Studio supplies the media, caption and approved facts. Assign a checked ad draft to a core advertising line, then review it for paid use. Published social posts with measured engagement can also qualify for promotion.</p></details>
   {% if ads.studio_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Platform</th><th>Content status</th><th>Paid review</th></tr></thead><tbody>
@@ -27,8 +54,9 @@
     <td><span class="status {{ 'approved' if c.status in ['reviewed','created_paused','active'] else 'held' if c.status == 'held' else '' }}">{{ c.status|replace('_',' ') }}</span>{% if c.evidence.failed %}<small class="error">Failed: {{ c.evidence.failed|join(', ') }}</small>{% endif %}
       {% if meta_core and c.evidence.delivery_state %}<small>Meta delivery · {{ c.evidence.delivery_state|replace('_',' ')|lower }}</small>
       {% elif meta_core and c.status == 'reviewed' and c.evidence.meta_video %}<small>Video uploaded to Meta. Prepare the ad again to check processing.</small>{% endif %}</td>
-    <td><div class="ads-buttons">{% if c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id,'compact-button') }}{% endif %}
-      {% if c.status=='reviewed' %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>
+    <td><div class="ads-buttons">{% if c.evidence.automatic_promotion and c.status in ['pending','held','reviewed'] %}See recent automatic promotions.
+      {% elif c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id,'compact-button') }}{% endif %}
+      {% if c.status=='reviewed' and not c.evidence.automatic_promotion %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>
         {% if meta_core and not manual_meta and not (writes_on and p.mode == 'managed') %}
           <small>Set META_PROMOTIONS_ENABLED=true to prepare and start this ad from Studio.</small>
         {% else %}{{ button('deliver','Prepare paused ad' if meta_core else 'Create paused promotion',c.id,'compact-button primary') }}{% endif %}
@@ -36,7 +64,7 @@
       {% if manual_meta and c.status == 'created_paused' %}
         <form method="post" action="/forms/ads/start_meta">{{ token() }}<input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="daily_cents" value="{{ line.daily_cents }}">
           <button class="compact-button primary">Start Meta ad · {{ money(line.daily_cents) }}/day ad set</button></form>
-      {% elif manual_meta and c.status == 'active' %}{{ button('pause_meta','Pause Meta ad',c.id,'compact-button') }}{% endif %}
+      {% elif c.status == 'active' and (manual_meta or (meta_core and c.evidence.automatic_promotion and settings.post_promotions_enabled and settings.auth_mode != 'dev')) %}{{ button('pause_meta','Pause Meta ad',c.id,'compact-button') }}{% endif %}
       {% if meta_core and c.status in ['sending','uncertain','created_paused','active'] %}{{ button('refresh_meta','Refresh Meta status',c.id,'compact-button') }}{% endif %}
     </div></td></tr>{% endfor %}
   </tbody></table></div>{% endif %}

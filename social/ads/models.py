@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Date, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base, now, uid
@@ -160,3 +160,38 @@ class AdCreative(Base):
     status: Mapped[str] = mapped_column(String(30), default="pending")
     evidence: Mapped[dict] = mapped_column(JSON)
     remote_id: Mapped[str] = mapped_column(String(200), default="")
+
+
+class PromotionRule(Base):
+    __tablename__ = "ad_promotion_rules"
+    platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"), primary_key=True)
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
+    daily_cents: Mapped[int]
+    selection: Mapped[str] = mapped_column(String(20))
+    caption_mode: Mapped[str] = mapped_column(String(20))
+    copy_brief: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool]
+    revision: Mapped[int]
+    since: Mapped[datetime]
+
+
+class PostPromotion(Base):
+    __tablename__ = "ad_post_promotions"
+    __table_args__ = (
+        UniqueConstraint("source_id", "variant"),
+        Index("ix_ad_post_promotions_due", "status", "next_attempt"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    source_id: Mapped[str] = mapped_column(ForeignKey("posts.id"))
+    source_digest: Mapped[str] = mapped_column(String(64))
+    variant: Mapped[str] = mapped_column(String(16))
+    platform: Mapped[str] = mapped_column(ForeignKey("ad_promotion_rules.platform"))
+    revision: Mapped[int]
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
+    post_id: Mapped[str | None] = mapped_column(ForeignKey("posts.id"))
+    creative_id: Mapped[str | None] = mapped_column(ForeignKey("ad_creatives.id"))
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    attempts: Mapped[int] = mapped_column(default=0)
+    next_attempt: Mapped[datetime] = mapped_column(default=now)
+    created_at: Mapped[datetime] = mapped_column(default=now)

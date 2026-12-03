@@ -100,13 +100,14 @@ class SocialAdsAPI:
         else:
             self.headers["Authorization"] = "Bearer " + token
 
-    def request(self, method, path, *, params=None, body=None, form=None, headers=None):
+    def request(self, method, path, *, params=None, body=None, form=None, headers=None, multipart=None):
         req = self.client.build_request(
             method,
             self.base + path,
             params=params,
             json=body,
             data=form,
+            files={key: (None, value) for key, value in multipart.items()} if multipart else None,
             headers=self.headers | (headers or {}),
         )
         if self.signer:
@@ -349,16 +350,21 @@ class SocialAdsAPI:
                 )
         return result
 
-    def budget(self, line, *, include_paused=False):
+    def budget(self, line, *, include_paused=False, require_active=False):
+        def unavailable(record, key="status", active="ACTIVE", paused="PAUSED"):
+            if require_active:
+                return record.get(key) != active
+            return not include_paused and record[key] == paused
+
         self.check_currency()
         if self.network == "meta":
             r = self.request("GET", self.path, params={"fields": "daily_budget,status,account_id"})
             if str(r["account_id"]) != line.account.removeprefix("act_"):
                 raise ValueError("Meta account mismatch.")
-            return 0 if not include_paused and r["status"] == "PAUSED" else int(r["daily_budget"])
+            return 0 if unavailable(r) else int(r["daily_budget"])
         if self.network == "linkedin":
             r = self.request("GET", self.path)
-            if not include_paused and r["status"] == "PAUSED":
+            if unavailable(r):
                 return 0
             if r["dailyBudget"]["currencyCode"] != "USD":
                 raise ValueError("Unsupported LinkedIn currency.")
@@ -375,14 +381,14 @@ class SocialAdsAPI:
             r = next(r for r in rows if str(r["adgroup_id"]) == line.budget_id)
             if r["budget_mode"] != "BUDGET_MODE_DAY":
                 raise ValueError("Expected a daily TikTok budget.")
-            return 0 if not include_paused and r["operation_status"] == "DISABLE" else cents(r["budget"])
+            return 0 if unavailable(r, "operation_status", "ENABLE", "DISABLE") else cents(r["budget"])
         if self.network == "pinterest":
             r = self.request("GET", self.path + "/" + line.budget_id)
             if r["budget_type"] != "DAILY":
                 raise ValueError("Expected a daily Pinterest budget.")
             return (
                 0
-                if not include_paused and r["status"] == "PAUSED"
+                if unavailable(r)
                 else cents(r["budget_in_micro_currency"], True)
             )
         children = self.request(
@@ -393,7 +399,7 @@ class SocialAdsAPI:
         r = self.request("GET", self.path)["data"]
         return (
             0
-            if not include_paused and r["entity_status"] == "PAUSED"
+            if unavailable(r, "entity_status")
             else cents(r["daily_budget_amount_local_micro"], True)
         )
 

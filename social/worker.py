@@ -37,7 +37,11 @@ def advance_queue(db, settings):
     requested.update(retries)
     requested.update(db.scalars(select(PostRepost.repost_post_id).join(Post, Post.id == PostRepost.repost_post_id).where(Post.status.in_(active))))
     # Studio ad drafts get captions and checks here. The optimizer owns their delivery.
-    studio_draft = Post.style_tags["studio_ad"].as_boolean().is_(True) & Post.status.in_(["draft", "generated"])
+    studio_draft = (
+        Post.style_tags["studio_ad"].as_boolean().is_(True)
+        & Post.style_tags["automatic_promotion"].as_string().is_(None)
+        & Post.status.in_(["draft", "generated"])
+    )
     has_media_job = select(MediaJob.id).where(MediaJob.post_id == Post.id).exists()
     requested.update(db.scalars(select(Post.id).where(studio_draft, ~has_media_job)))
     query = select(Post).where(Post.status.in_(active), Post.ad_only.is_(False) | studio_draft)
@@ -142,6 +146,11 @@ def make_scheduler(factory, settings):
         scheduler.add_job(poll_reports, "interval", minutes=5, args=[factory, settings], max_instances=1, coalesce=True)
         scheduler.add_job(ads_tick, "cron", hour=7, minute=15, args=[factory, settings],
                           max_instances=1, coalesce=True, misfire_grace_time=86400)
+    if settings.post_promotions_enabled or settings.meta_promotions_enabled:
+        from .ads.automatic import tick as promotion_tick
+
+        scheduler.add_job(promotion_tick, "interval", minutes=5, args=[factory, settings],
+                          max_instances=1, coalesce=True, next_run_time=now(), executor="media", misfire_grace_time=None)
     return scheduler
 
 

@@ -8,10 +8,11 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy import select
 
+from ..config import PLATFORMS
 from ..connections import ready
 from ..db import now
 from ..models import MediaCampaign, Post
-from . import allocation, creative, crm, events, experiments, flights, jobs, research
+from . import allocation, automatic, creative, crm, events, experiments, flights, jobs, research
 from .data import (
     LeadBatch,
     LineInput,
@@ -34,6 +35,8 @@ from .models import (
     AdLine,
     AdPlaybook,
     AdReport,
+    PostPromotion,
+    PromotionRule,
 )
 from .platforms import AD_OAUTH, AD_PLATFORMS
 from .providers import AdsAPI
@@ -127,7 +130,8 @@ def dashboard(db, settings, tab="overview", days=None):
     if tab == "creative":
         drafts = db.scalars(
             select(Post).where(Post.ad_only.is_(True), Post.status != "deleted",
-                               Post.style_tags["studio_ad"].as_boolean().is_(True))
+                               Post.style_tags["studio_ad"].as_boolean().is_(True),
+                               Post.style_tags["automatic_promotion"].as_string().is_(None))
             .order_by(Post.created_at.desc())
         ).all()
         memberships = creative.campaign_membership(db, drafts)
@@ -144,6 +148,15 @@ def dashboard(db, settings, tab="overview", days=None):
         else None,
         "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
         "studio_ads": studio_ads,
+        "promotion_lines": [(source, line) for line in lines if line.platform in PLATFORMS and line.pool == "core"
+                            and line.active and line.daily_cents > 0 for source in automatic.source_platforms(line)],
+        "promotion_rules": [(rule, automatic.destination_issue(db, settings, state, db.get(AdLine, rule.line_id),
+                                                               rule.daily_cents, rule.platform) if rule.enabled else "")
+                            for rule in db.scalars(select(PromotionRule).order_by(PromotionRule.platform))]
+                           if tab == "creative" else [],
+        "promotions": db.execute(select(PostPromotion, Post.campaign, AdCreative.remote_id).join(Post, Post.id == PostPromotion.source_id)
+                                 .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
+                                 .order_by(PostPromotion.created_at.desc()).limit(50)).all() if tab == "creative" else [],
         "today": today,
         "yesterday": today - timedelta(days=1),
         "spend_start": today - timedelta(days=insights.period(days)),
@@ -228,7 +241,7 @@ def install(app, settings, db_session, csrf):
         assets = load_assets(db, p.asset_ids)
         if (
             content_digest(p, assets) != row.evidence["digest"]
-            or (not p.ad_only and not creative.eligible(db, p, now()))
+            or (not p.ad_only and not creative.eligible(db, p, now(), require_cta=not row.evidence.get("automatic_promotion")))
             or creative.paid_checks(db, p, line, assets)
         ):
             raise ValueError("Review the current post and media.")
@@ -255,7 +268,7 @@ def install(app, settings, db_session, csrf):
                 for a in assets
             ],
             "utm": {
-                "utm_source": p.platform,
+                "utm_source": line.platform,
                 "utm_medium": "paid_social",
                 "utm_campaign": line.id,
                 "utm_content": row.id,
@@ -414,6 +427,15 @@ def perform(db, settings, action, f, request):
                 db, settings, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor
             )
             return "Created ad-only Studio post " + p.id
+        elif action == "promotion_rule":
+            platform, line_id, daily = f["destination"].split("/")
+            rule = automatic.configure(db, settings, required(db, AdLine, line_id), int(daily), f["selection"],
+                                       f["caption_mode"], f.get("copy_brief", ""), actor, platform=platform)
+            return f"Automatic promotion enabled for {rule.platform}."
+        elif action == "disable_promotion_rule":
+            automatic.disable(db, required(db, PromotionRule, key), actor)
+        elif action == "retry_post_promotion":
+            automatic.retry(db, required(db, PostPromotion, key), actor)
         elif action == "promote":
             creative.propose(db, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor)
         elif action in {"creative_review", "deliver", "start_meta", "pause_meta", "refresh_meta"}:

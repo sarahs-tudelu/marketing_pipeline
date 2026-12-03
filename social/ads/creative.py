@@ -29,14 +29,14 @@ def post_id(db, p):
     return p.remote_id or ""
 
 
-def eligible(db, p, at):
+def eligible(db, p, at, *, require_cta=True):
     if p.ad_only or p.dry_run or p.simulation_only or p.status != "published" or not post_id(db, p):
         return False
     facts = Facts.model_validate(db.get(FactSheet, p.facts_id).document)
     selected = [f for f in facts.facts if f.id in p.fact_ids]
     if facts.demo_only or not selected or not all(active(f, at) for f in selected):
         return False
-    if not (
+    if require_cta and not (
         re.search(
             r"https://|\b(contact|request|visit|learn more|book|explore|ask|discover)\b", p.caption, re.I
         )
@@ -93,6 +93,7 @@ def from_studio_post(db, source, actor):
         select(Post).where(
             Post.ad_only.is_(True), Post.status != "deleted",
             Post.style_tags["studio_ad"].as_boolean().is_(True),
+            Post.style_tags["automatic_promotion"].as_string().is_(None),
             Post.style_tags["source_post_id"].as_string() == source.id,
             Post.style_tags["source_version"].as_string() == source_version,
         )
@@ -128,21 +129,24 @@ def campaign_membership(db, posts):
     return {key: owners.get(key, set()) | owners.get(source, set()) for key, source in post_sources.items()}
 
 
-def propose(db, line, p, actor):
+def propose(db, line, p, actor, *, promotion=None):
     locked_policy(db)
-    if p.platform != line.platform:
+    if p.platform != (promotion.platform if promotion else line.platform):
         raise ValueError("Select a post for the line's platform.")
-    jobs = campaign_membership(db, [p])[p.id]
     studio_ad = p.ad_only and (p.style_tags or {}).get("studio_ad")
-    if (jobs and line.campaign_id not in jobs) or (
-        not jobs and not studio_ad and p.campaign != db.get(MediaCampaign, line.campaign_id).name
-    ):
-        raise ValueError("The post belongs to a different Studio campaign.")
-    if (
-        not jobs and not studio_ad
-        and len(db.scalars(select(MediaCampaign.id).where(MediaCampaign.name == p.campaign)).all()) != 1
-    ):
-        raise ValueError("This historical campaign name matches multiple Studio campaigns.")
+    if promotion:
+        if promotion.post_id != p.id or promotion.line_id != line.id:
+            raise ValueError("Automatic promotion destination changed.")
+    else:
+        jobs = campaign_membership(db, [p])[p.id]
+        if (jobs and line.campaign_id not in jobs) or (
+            not jobs and not studio_ad and p.campaign != db.get(MediaCampaign, line.campaign_id).name
+        ):
+            raise ValueError("The post belongs to a different Studio campaign.")
+        if not jobs and not studio_ad and len(db.scalars(
+            select(MediaCampaign.id).where(MediaCampaign.name == p.campaign)
+        ).all()) != 1:
+            raise ValueError("This historical campaign name matches multiple Studio campaigns.")
     if p.ad_only:
         if requires_simulation(db, p):
             raise ValueError("This Studio post is marked for internal use.")
@@ -150,6 +154,9 @@ def propose(db, line, p, actor):
             raise ValueError("Choose a core advertising line for this Studio ad.")
         if (not studio_ad and line.pool not in {"test", "event"}) or p.status not in {"approved", "awaiting_review"}:
             raise ValueError("Complete the ad-only creative checks first.")
+    elif promotion:
+        if not eligible(db, p, now(), require_cta=False):
+            raise ValueError("This published post is no longer eligible for promotion.")
     elif p.id not in {c["post_id"] for c in candidates(db)}:
         raise ValueError("Select an eligible measured post.")
     evidence = {
@@ -157,8 +164,12 @@ def propose(db, line, p, actor):
         "origin": "dark" if p.ad_only else "organic",
         "attribution": "paid UTM or blended",
     }
+    if promotion:
+        evidence["automatic_promotion"] = promotion.id
     existing = db.scalar(select(AdCreative).where(AdCreative.post_id == p.id, AdCreative.line_id == line.id))
     if existing:
+        if promotion and existing.evidence.get("automatic_promotion") != promotion.id:
+            raise ValueError("This post already has a separately managed promotion on the destination.")
         if existing.evidence.get("digest") != evidence["digest"]:
             if existing.status not in {"pending", "held", "reviewed"}:
                 raise ValueError("This creative has a delivery record. Prepare a new Studio ad for changed content.")
@@ -178,7 +189,7 @@ def review(db, settings, row, actor):
     p = db.get(Post, row.post_id)
     if row.status not in ("pending", "held", "reviewed"):
         raise ValueError("This creative already has a delivery attempt.")
-    if not p.ad_only and not eligible(db, p, now()):
+    if not p.ad_only and not eligible(db, p, now(), require_cta=not row.evidence.get("automatic_promotion")):
         raise ValueError("Post rights, offer or availability changed.")
     checks, assets = evaluate(db, settings, p, live=settings.ai_mode == "live")
     failed = [c.name for c in checks if not c.passed]
@@ -263,8 +274,12 @@ def existing_payload(db, api, p, line):
     return {"tiktok_item_id": ext, "identity_type": "TT_USER"}
 
 
-def delivery_access(db, settings, line, state):
-    if not meta_promotions.enabled(settings, line) and not (
+def delivery_access(db, settings, line, state, *, promotion=None):
+    if promotion:
+        from .automatic import authorize
+
+        authorize(db, settings, promotion, line)
+    elif not meta_promotions.enabled(settings, line) and not (
         settings.ads_enabled and settings.ads_writes_enabled and state.mode == "managed"
         and state.started and now().date() >= state.started + timedelta(days=14)
     ):
@@ -282,13 +297,16 @@ def checked_content(db, settings, row, line, p):
     from . import trafficking
 
     if p.ad_only:
-        if p.status not in {"approved", "awaiting_review"}:
+        if p.status not in {"approved", "awaiting_review"} or (
+            row.evidence.get("automatic_promotion") and p.status != "approved"
+        ):
             raise ValueError("The ad draft is no longer eligible for paid review.")
         trafficking.flight(db, p, line)
     if row.evidence.get("review_mode") != "live":
         raise ValueError("Approve the live ad checks first.")
     assets = load_assets(db, p.asset_ids)
-    if (not p.ad_only and not eligible(db, p, now())) or content_digest(p, assets) != row.evidence["digest"]:
+    if (not p.ad_only and not eligible(db, p, now(), require_cta=not row.evidence.get("automatic_promotion"))
+            or content_digest(p, assets) != row.evidence["digest"]):
         raise ValueError("The approved post or its eligibility changed.")
     if p.ad_only:
         if p.simulation_only or any(a.demo_only or a.removed_at for a in assets):
@@ -301,49 +319,66 @@ def checked_content(db, settings, row, line, p):
     return assets
 
 
-def deliver(db, settings, row, api, actor):
-    """Create a paused ad inside the registered provider campaign."""
+def deliver(db, settings, row, api, actor, *, promotion=None):
+    """Manual delivery stages a paused ad. A current automatic rule authorizes an active ad."""
     from . import trafficking
 
     state = locked_policy(db)
     db.refresh(row)
     line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
-    delivery_access(db, settings, line, state)
+    if not promotion and row.evidence.get("automatic_promotion"):
+        raise ValueError("Use the automatic promotion queue to manage this delivery.")
+    if promotion and (row.evidence.get("automatic_promotion") != promotion.id or promotion.creative_id != row.id):
+        raise ValueError("The reviewed creative does not belong to this automatic promotion.")
+    delivery_access(db, settings, line, state, promotion=promotion)
     if row.status != "reviewed" or row.remote_id:
         raise ValueError("Select a reviewed creative without a previous delivery attempt.")
     assets = checked_content(db, settings, row, line, p)
     if p.platform == "tiktok" and not settings.ads_tiktok_identity_id:
         raise ValueError("Select an authorized TikTok ads identity.")
     if p.platform == "x":
-        trafficking.verify_x_parent(api, line)
+        trafficking.verify_x_parent(api, line, active=bool(promotion))
     payload = None if p.ad_only else existing_payload(db, api, p, line)
-    if api.budget(line, include_paused=line.pool == "event") != line.daily_cents:
+    budget = api.budget(line, require_active=True) if promotion else api.budget(line, include_paused=line.pool == "event")
+    if budget != line.daily_cents:
         raise ValueError("Reconcile the destination budget first.")
     video = None
+    media_id = None
+    if promotion and p.ad_only:
+        if len(assets) != 1:
+            raise ValueError("A rewritten paid caption needs a single image or video for this format.")
+        trafficking.destination(db, p, line, row)
+        if line.network not in {"meta", "pinterest"} or (
+            line.network == "pinterest" and assets[0].media["mime"].startswith("video/")
+        ):
+            media_id = trafficking.promotion_media(db, settings, api, line, db.get(Post, promotion.source_id), assets[0])
     if line.network == "meta" and p.ad_only and len(assets) == 1 and assets[0].media["mime"].startswith("video/"):
         video = meta_promotions.video_data(db, settings, api, row, line, assets[0])
     row.status = "sending"
     audit(db, actor, "creative_claim", row.id)
     if line.network != "meta":
         db.commit()
+    attempted = False
     try:
-        # For Meta keep the lock until create_paused checkpoints the creative immediately before POST /ads.
+        # Meta checkpoints the creative immediately before creating the ad.
         state = locked_policy(db)
         db.refresh(line)
-        delivery_access(db, settings, line, state)
+        delivery_access(db, settings, line, state, promotion=promotion)
         if p.ad_only:
             trafficking.flight(db, p, line)
-            payload = trafficking.dark_payload(db, settings, api, row, line, p, meta_video=video)
-        remote = trafficking.create_paused(db, settings, row, api, p, line, payload)
+            attempted = line.network in {"x", "pinterest"}  # These platforms create a paid-only post first.
+            payload = trafficking.dark_payload(db, settings, api, row, line, p, meta_video=video, media_id=media_id)
+        attempted = True
+        remote = trafficking.create_promotion(db, settings, row, api, p, line, payload, promotion=promotion)
         row.remote_id = remote
         db.commit()  # An interrupted readback can be retried by provider ID.
         locked_policy(db)
         db.refresh(row)
         if row.status == "active":  # An admin already reconciled and launched this exact ad.
             return
-        verified, delivery_state = trafficking.read_creative(api, line, remote)
+        verified, delivery_state = trafficking.read_creative(api, line, remote, active=bool(promotion))
         row.evidence = row.evidence | {"delivery_state": delivery_state}
-        row.status = "created_paused" if verified else "uncertain"
+        row.status = ("active" if promotion else "created_paused") if verified else "uncertain"
         audit(db, actor, "creative_readback", row.id, {"remote": remote, "verified": verified})
         alert(
             db,
@@ -356,8 +391,8 @@ def deliver(db, settings, row, api, actor):
         db.rollback()
         locked_policy(db)
         db.refresh(row)
-        if (line.network == "meta" and (row.status == "reviewed" or row.evidence.get("meta_stage") == "rejected")
-                and not row.remote_id):
+        meta_refused = line.network == "meta" and (row.status == "reviewed" or row.evidence.get("meta_stage") in {"rejected", "prepared"})
+        if (not attempted or meta_refused) and not row.remote_id:
             row.status = "reviewed"
             audit(db, actor, "creative_prepare_failed", row.id)
             db.commit()
@@ -378,7 +413,9 @@ def control_meta_ad(db, settings, row, api, actor, action, daily_cents=None):
     line = db.get(AdLine, row.line_id, populate_existing=True)
     if line.network != "meta" or line.pool != "core" or row.status in {"pending", "reviewed", "held"}:
         raise ValueError("Prepare a paused core Meta ad first.")
-    if action != "refresh_meta" and not meta_promotions.enabled(settings, line):
+    auto_pause = (action == "pause_meta" and row.evidence.get("automatic_promotion")
+                  and settings.post_promotions_enabled and settings.auth_mode != "dev")
+    if action != "refresh_meta" and not (meta_promotions.enabled(settings, line) or auto_pause):
         raise ValueError("Enable META_PROMOTIONS_ENABLED for signed-in Studio admins.")
     if action != "refresh_meta" and (not row.remote_id or row.status not in {"active", "created_paused"}):
         raise ValueError("Refresh Meta status to confirm this promotion first.")

@@ -8,8 +8,8 @@ from urllib.parse import quote, urlencode
 from sqlalchemy import select
 
 from ..db import now
-from ..facts import Facts, active, headline
-from ..models import Account, FactSheet
+from ..facts import Facts, active, content_digest, headline
+from ..models import Account, FactSheet, RequestRecord
 from ..storage import load_assets, storage
 from .data import tracking
 from .events import event_flights
@@ -63,7 +63,44 @@ def checked_media(asset, line):
     return str(record["id"])
 
 
-def dark_payload(db, settings, api, row, line, p, *, meta_video=None):
+def promotion_media(db, settings, api, line, source, asset):
+    """Reuse advertiser media or the media actually attached to this live, single-asset post."""
+    linked = (asset.tags.get("ads_media") or {}).get(line.network, {}).get(line.account, {})
+    if linked.get("id") and linked.get("checksum") == asset.checksum:
+        return str(linked["id"])
+    if line.network == "tiktok":
+        url = storage(settings).url(asset.storage_key)
+        if not url.startswith("https://"):
+            raise ValueError("Set MEDIA_BASE_URL to a public HTTPS origin for the TikTok ad upload.")
+        kind = "image" if asset.media["mime"].startswith("image/") else "video"
+        uploaded = api.request("POST", f"/file/{kind}/ad/upload/", multipart={
+            "advertiser_id": line.account, "upload_type": "UPLOAD_BY_URL", kind + "_url": url,
+        })
+        if isinstance(uploaded, list) and len(uploaded) == 1:
+            uploaded = uploaded[0]
+        if isinstance(uploaded, dict) and uploaded.get(kind + "_id"):
+            return str(uploaded[kind + "_id"])
+        raise ValueError("TikTok did not confirm the advertiser media upload.")
+    record = db.scalar(select(RequestRecord).where(RequestRecord.post_id == source.id,
+                       RequestRecord.step == "publish", RequestRecord.state == "done", RequestRecord.dry_run.is_(False)))
+    if record and source.asset_ids == [asset.id] and source.approved_digest == content_digest(source, [asset]):
+        body = record.request.get("json") or {}
+        if line.network == "linkedin":
+            media = body.get("content", {}).get("media", {}).get("id", "")
+            if media.startswith(("urn:li:image:", "urn:li:video:")):
+                return media
+        if line.network == "x":
+            ids = body.get("media", {}).get("media_ids", [])
+            if len(ids) == 1 and str(ids[0]).isdigit():
+                return str(ids[0])
+        if line.network == "pinterest":
+            media = body.get("media_source", {}).get("media_id", "")
+            if str(media).isdigit():
+                return str(media)
+    return checked_media(asset, line)
+
+
+def dark_payload(db, settings, api, row, line, p, *, meta_video=None, media_id=None):
     assets = load_assets(db, p.asset_ids)
     if len(assets) != 1:
         raise ValueError("This ad format needs a single reviewed image or video.")
@@ -110,7 +147,7 @@ def dark_payload(db, settings, api, row, line, p, *, meta_video=None):
                         "dscAdAccount": "urn:li:sponsoredAccount:" + line.account,
                         "dscStatus": "ACTIVE",
                     },
-                    "content": {"media": {"id": checked_media(a, line)}},
+                    "content": {"media": {"id": media_id or checked_media(a, line)}},
                 }
             }
         }
@@ -118,7 +155,7 @@ def dark_payload(db, settings, api, row, line, p, *, meta_video=None):
         tweet = api.request(
             "POST",
             f"/accounts/{line.account}/tweet",
-            params={"text": p.caption + " " + url, "media_ids": checked_media(a, line), "nullcast": "true"},
+            params={"text": p.caption + " " + url, "media_ids": media_id or checked_media(a, line), "nullcast": "true"},
         )
         return {"tweet_ids": str(tweet["data"]["id_str"]), "line_item_id": line.report_id}
     if p.platform == "pinterest":
@@ -129,15 +166,20 @@ def dark_payload(db, settings, api, row, line, p, *, meta_video=None):
                 "data": base64.b64encode(storage(settings).read(a.storage_key)).decode(),
             }
             if image
-            else {"source_type": "video_id", "media_id": checked_media(a, line)}
+            else {"source_type": "video_id", "media_id": media_id or checked_media(a, line), "cover_image_key_frame_time": 0}
         )
         pin = api.request(
             "POST",
             "/pins",
+            params={"ad_account_id": line.account},
             body={"is_removable": True, "description": p.caption, "link": url, "media_source": source}
             | ({"title": title} if title else {}),
         )
         return {"pin_id": str(pin["id"]), "ad_group_id": line.report_id, "destination_url": url}
+    if (p.style_tags or {}).get("automatic_promotion"):
+        return {"ad_text": p.caption, "landing_page_url": url, "identity_type": "TT_USER", "dark_post_status": "ON",
+                "ad_format": "SINGLE_IMAGE" if image else "SINGLE_VIDEO",
+                **({"image_ids": [media_id]} if image else {"video_id": media_id})}
     return (
         {
             "ad_text": p.caption,
@@ -155,18 +197,24 @@ def dark_payload(db, settings, api, row, line, p, *, meta_video=None):
     )
 
 
-def verify_x_parent(api, line):
+def verify_x_parent(api, line, *, active=False):
     r = api.request("GET", f"/accounts/{line.account}/line_items/{line.report_id}")["data"]
-    if r.get("entity_status") != "PAUSED" or str(r.get("campaign_id")) != line.budget_id:
-        raise ValueError("Stage X creative in a paused line item belonging to the registered campaign.")
+    expected = "ACTIVE" if active else "PAUSED"
+    if r.get("entity_status") != expected or str(r.get("campaign_id")) != line.budget_id:
+        raise ValueError(f"The registered X campaign needs a matching {expected.lower()} line item.")
 
 
 def create_paused(db, settings, row, api, p, line, payload):
+    return create_promotion(db, settings, row, api, p, line, payload)
+
+
+def create_promotion(db, settings, row, api, p, line, payload, *, promotion=None):
+    status = "ACTIVE" if promotion else "PAUSED"
     if line.network == "meta":
         path = "/act_" + line.account.removeprefix("act_")
         tags = urlencode(
             {
-                "utm_source": p.platform,
+                "utm_source": line.platform,
                 "utm_medium": "paid_social",
                 "utm_campaign": line.id,
                 "utm_content": row.id,
@@ -180,11 +228,22 @@ def create_paused(db, settings, row, api, p, line, payload):
             creative_id = str(creative["id"])
         row.evidence = row.evidence | {"meta_creative_id": creative_id, "meta_stage": "creating_ad"}
         db.commit()  # Keep the creative ID when a response to ad creation is lost.
+        if promotion:
+            from .automatic import authorize
+
+            try:
+                authorize(db, settings, promotion, line)
+                if api.budget(line, require_active=True) != line.daily_cents:
+                    raise ValueError("Reconcile the destination budget before starting the ad.")
+            except Exception:
+                row.evidence = row.evidence | {"meta_stage": "prepared"}
+                db.commit()  # No ad request was sent. A later attempt can reuse this creative.
+                raise
         try:
             r = api.request(
                 "POST", path + "/ads",
                 form={"name": row.id, "adset_id": line.budget_id,
-                      "creative": json.dumps({"creative_id": creative_id}), "status": "PAUSED"},
+                      "creative": json.dumps({"creative_id": creative_id}), "status": status},
             )
         except MetaRequestRejected:
             row.evidence = row.evidence | {"meta_stage": "rejected"}
@@ -197,24 +256,24 @@ def create_paused(db, settings, row, api, p, line, payload):
         r = api.request(
             "POST",
             f"/ad_accounts/{line.account}/ads",
-            body=[payload | {"name": row.id, "creative_type": kind, "status": "PAUSED"}],
+            body=[payload | {"name": row.id, "creative_type": kind, "status": status}],
         )
         return str(r["items"][0]["data"]["id"])
     if line.network == "linkedin":
         path = f"/adAccounts/{line.account}/creatives"
         body = payload | {
             "campaign": "urn:li:sponsoredCampaign:" + line.budget_id,
-            "intendedStatus": "PAUSED",
+            "intendedStatus": status,
             "name": row.id,
         }
         return api.create_linkedin(path, body)
     if line.network == "x":
-        verify_x_parent(api, line)
+        verify_x_parent(api, line, active=bool(promotion))
         path = f"/accounts/{line.account}/promoted_tweets"
         r = api.request("POST", path, params=payload)
         remote = str(r["data"][0]["id"])
-        if r["data"][0]["entity_status"] != "PAUSED":
-            api.request("PUT", path + "/" + remote, params={"entity_status": "PAUSED"})
+        if r["data"][0]["entity_status"] != status:
+            api.request("PUT", path + "/" + remote, params={"entity_status": status})
         return remote
     identity = settings.ads_tiktok_identity_id
     if not identity:
@@ -226,30 +285,32 @@ def create_paused(db, settings, row, api, p, line, payload):
             "advertiser_id": line.account,
             "adgroup_id": line.report_id,
             "creatives": [
-                payload | {"ad_name": row.id, "identity_id": identity, "operation_status": "DISABLE"}
+                payload | {"ad_name": row.id, "identity_id": identity,
+                           "operation_status": "ENABLE" if promotion else "DISABLE"}
             ],
         },
     )
     return str(r["ad_ids"][0])
 
 
-def read_creative(api, line, remote):
+def read_creative(api, line, remote, *, active=False):
+    expected = "ACTIVE" if active else "PAUSED"
     if line.network == "meta":
         r = api.request("GET", "/" + remote, params={"fields": "id,status,effective_status"})
-        return r["status"] == "PAUSED", r.get("effective_status", r["status"])
+        return r["status"] == expected, r.get("effective_status", r["status"])
     if line.network == "pinterest":
         r = api.request("GET", f"/ad_accounts/{line.account}/ads/{remote}")
-        return r["status"] == "PAUSED", r.get("review_status", r["status"])
+        return r["status"] == expected, r.get("review_status", r["status"])
     if line.network == "linkedin":
         r = api.request("GET", f"/adAccounts/{line.account}/creatives/" + quote(remote, safe=""))
-        return r["intendedStatus"] == "PAUSED", r.get("review", {}).get("status", r["intendedStatus"])
+        return r["intendedStatus"] == expected, r.get("review", {}).get("status", r["intendedStatus"])
     if line.network == "x":
         r = api.request("GET", f"/accounts/{line.account}/promoted_tweets/{remote}")["data"]
-        return r["entity_status"] == "PAUSED", r["entity_status"]
+        return r["entity_status"] == expected, r["entity_status"]
     rows = api.request(
         "GET",
         "/ad/get/",
         params={"advertiser_id": line.account, "filtering": json.dumps({"ad_ids": [remote]})},
     )["list"]
     r = next(x for x in rows if str(x["ad_id"]) == remote)
-    return r["operation_status"] == "DISABLE", r.get("secondary_status", r["operation_status"])
+    return r["operation_status"] == ("ENABLE" if active else "DISABLE"), r.get("secondary_status", r["operation_status"])

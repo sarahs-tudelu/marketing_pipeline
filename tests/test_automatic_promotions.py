@@ -1,0 +1,337 @@
+from datetime import timedelta
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import select
+
+from social import gate, pipeline
+from social.ads import automatic, creative, trafficking
+from social.ads.data import LineInput, policy, register
+from social.ads.models import AdCreative, PostPromotion, PromotionRule
+from social.ads.providers import AdsAPI
+from social.app import create_app
+from social.config import PLATFORMS
+from social.db import now, sessions
+from social.facts import content_digest
+from social.models import (
+    Account,
+    Control,
+    Engagement,
+    FactSheet,
+    MediaCampaign,
+    Post,
+    PostAvailability,
+    RequestRecord,
+)
+
+
+@pytest.fixture
+def setup(db, settings, post, assets, monkeypatch):
+    settings.ai_mode, settings.auth_mode = "live", "basic"
+    settings.post_promotions_enabled = True
+    for key in ("meta_ads_token", "ads_linkedin_token", "ads_pinterest_token", "ads_tiktok_token",
+                "ads_x_consumer_key", "ads_x_consumer_secret", "ads_x_access_token", "ads_x_token_secret"):
+        setattr(settings, key, SecretStr("test"))
+    settings.ads_tiktok_identity_id = "1234"
+    policy(db).monthly_cents = 10000
+    sheet = db.get(FactSheet, post.facts_id)
+    sheet.document = sheet.document | {"demo_only": False, "canonical_urls": ["https://tudelu.com"]}
+    post.dry_run, post.status = False, "published"
+    post.caption, post.fact_ids = "A corner of our showroom.", ["company.name"]
+    campaign = MediaCampaign(name="Different destination campaign", brief={})
+    db.add(campaign)
+    db.flush()
+    monkeypatch.setattr(creative, "evaluate", lambda *args, **kwargs: ([], assets))
+    monkeypatch.setattr(gate, "evaluate", lambda *args, **kwargs: ([], assets))
+    db.get(Account, "facebook").external_id = "12"
+    db.get(Account, "instagram").external_id = "13"
+    db.get(Account, "linkedin").external_id = "urn:li:organization:14"
+
+    def setup_line(platform, mode="original", selection="published"):
+        line = register(db, LineInput(campaign_id=campaign.id, platform=platform, account="10", report_id="20",
+                        budget_id="20", daily_cents=200, currency="USD"), "admin")
+        post.platform = platform
+        post.remote_id = "urn:li:share:43" if platform == "linkedin" else "43"
+        if platform == "tiktok":
+            db.add(PostAvailability(post_id=post.id, public_ids=["43"], state="available"))
+        rule = automatic.configure(db, settings, line, 200, selection, mode, "Try a question.", "admin")
+        post.published_at = now()
+        post.approved_digest = content_digest(post, assets)
+        db.commit()
+        return line, rule
+
+    return setup_line
+
+
+class Advertiser:
+    def __init__(self, platform):
+        self.platform, self.writes, self.daily = platform, [], 200
+        self.creatives = []
+        self.lose_response = False
+
+    def budget(self, line, **kwargs):
+        return self.daily
+
+    def create_linkedin(self, path, body):
+        assert body["intendedStatus"] == "ACTIVE"
+        self.writes.append(body)
+        return "urn:li:sponsoredCreative:" + str(len(self.writes))
+
+    def request(self, method, path, *, params=None, form=None, body=None):
+        if method == "POST":
+            if path.endswith("/adcreatives"):
+                self.creatives.append(form)
+                return {"id": "66"}
+            self.writes.append(form or body or params)
+            if self.lose_response:
+                raise OSError("connection interrupted")
+            return {"facebook": {"id": "99"}, "instagram": {"id": "99"},
+                    "x": {"data": [{"id": "99", "entity_status": "ACTIVE"}]},
+                    "pinterest": {"items": [{"data": {"id": "99"}}]}, "tiktok": {"ad_ids": ["99"]}}[self.platform]
+        if params and params.get("fields") == "boost_eligibility_info":
+            return {"boost_eligibility_info": {"eligible_for_boost": True}}
+        if path.endswith("/ads"):
+            return {"data": [dict(id="99", name=self.writes[0]["name"], account_id="10", adset_id="20",
+                                  creative={"id": "66"}, status="ACTIVE", effective_status="PENDING_REVIEW")]}
+        if self.platform == "x":
+            return {"data": {"entity_status": "ACTIVE", "campaign_id": "20"}}
+        if self.platform == "linkedin":
+            return {"intendedStatus": "ACTIVE", "review": {"status": "PENDING"}}
+        if self.platform == "tiktok":
+            return {"list": [{"ad_id": "99", "operation_status": "ENABLE"}]}
+        return {"status": "ACTIVE", "effective_status": "PENDING_REVIEW"}
+
+
+def worker(db, settings, monkeypatch, api):
+    monkeypatch.setattr(automatic, "AdsAPI", lambda *args: api)
+    automatic.tick(sessions(db.get_bind()), settings)
+    db.expire_all()
+    return db.scalars(select(PostPromotion).order_by(PostPromotion.variant)).all()
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_new_live_post_launches_on_its_own_platform_once(db, settings, post, setup, monkeypatch, platform):
+    line, _ = setup(platform)
+    api = Advertiser(platform)
+    [job] = worker(db, settings, monkeypatch, api)
+    assert (job.status, job.line_id, job.post_id, job.source_id) == ("launched", line.id, post.id, post.id), job.detail
+    assert db.get(AdCreative, job.creative_id).status == "active"
+    assert len(worker(db, settings, monkeypatch, api)) == len(api.writes) == 1
+    payload = api.writes[0]
+    if platform in {"instagram", "facebook"}:
+        assert payload["status"] == "ACTIVE" and payload["adset_id"] == "20"
+    elif platform == "pinterest":
+        assert payload[0]["status"] == "ACTIVE" and payload[0]["pin_id"] == post.remote_id
+    elif platform == "tiktok":
+        assert payload["creatives"][0]["operation_status"] == "ENABLE"
+    elif platform == "x":
+        assert payload["tweet_ids"] == post.remote_id
+    else:
+        assert payload["content"]["reference"] == post.remote_id
+
+
+def test_comparison_uses_own_ad_draft_and_reuses_published_media(db, settings, post, setup, monkeypatch):
+    line, _ = setup("linkedin", "compare")
+    source_caption = post.caption
+    db.add(RequestRecord(post_id=post.id, step="publish", state="done", dry_run=False,
+                         request={"json": {"content": {"media": {"id": "urn:li:image:asset"}}}}))
+    db.commit()
+
+    def caption(db, settings, paid, providers, *, previous_caption, revision_request):
+        assert previous_caption == source_caption and "Try a question" in revision_request
+        assert paid.ad_only and paid.asset_ids == post.asset_ids and paid.facts_id == post.facts_id
+        return [{"kind": "claim", "text": "Tudelu.", "fact_ids": ["company.name"]}], "Planning your space? Explore Tudelu."
+
+    monkeypatch.setattr(pipeline, "caption_proposal", caption)
+    api = Advertiser("linkedin")
+    optimized, original = worker(db, settings, monkeypatch, api)
+    assert [optimized.status, original.status] == ["launched", "launched"], optimized.detail
+    copy = db.get(Post, optimized.post_id)
+    assert copy.caption != source_caption == post.caption and original.post_id == post.id
+    assert copy.status == "approved" and copy.style_tags["source_post_id"] == post.id and not copy.human_approved_digest
+    paid_payload = next(write["inlineContent"]["post"] for write in api.writes if "inlineContent" in write)
+    assert paid_payload["commentary"].startswith(copy.caption) and paid_payload["distribution"]["feedDistribution"] == "NONE"
+    assert paid_payload["content"]["media"]["id"] == "urn:li:image:asset"
+    assert len(worker(db, settings, monkeypatch, api)) == len(api.writes) == 2
+
+
+def test_an_existing_meta_budget_can_serve_both_source_platforms(db, settings, post, setup, monkeypatch):
+    line, facebook = setup("facebook")
+    with pytest.raises(ValueError, match="compatible"):
+        automatic.configure(db, settings, line, 200, "all", "original", "", "admin", platform="x")
+    instagram = automatic.configure(db, settings, line, 200, "all", "original", "", "admin", platform="instagram")
+    post.platform = "instagram"
+    db.commit()
+    api = Advertiser("instagram")
+    [job] = worker(db, settings, monkeypatch, api)
+    assert facebook.line_id == instagram.line_id == job.line_id and job.status == "launched"
+    assert api.creatives[0]["source_instagram_media_id"] == post.remote_id
+    assert parse_qs(api.creatives[0]["url_tags"])["utm_source"] == ["facebook"]  # Registered CRM budget line.
+
+
+def test_explicit_library_backfill_includes_older_unmeasured_posts(db, settings, post, setup, monkeypatch):
+    line, _ = setup("linkedin")
+    post.published_at = now() - timedelta(days=100)
+    db.commit()
+    api = Advertiser("linkedin")
+    assert not worker(db, settings, monkeypatch, api)
+    automatic.configure(db, settings, line, 200, "all", "original", "", "admin")
+    db.commit()
+    [job] = worker(db, settings, monkeypatch, api)
+    assert job.status == "launched" and job.source_id == post.id
+    automatic.configure(db, settings, line, 200, "all", "compare", "Use a new opening.", "admin")
+    automatic.discover(db, settings)
+    optimized, original = db.scalars(select(PostPromotion).order_by(PostPromotion.variant)).all()
+    assert original.id == job.id and original.status == "launched" and optimized.status == "queued"
+
+
+def test_measured_mode_and_manual_promotions(db, settings, post, setup):
+    line, _ = setup("linkedin", selection="candidates")
+    automatic.discover(db, settings)
+    assert not db.scalar(select(PostPromotion))
+    post.published_at, post.caption = now() - timedelta(days=4), "Explore the showroom."
+    measurement = Engagement(post_id=post.id, simulated=True, metrics={"views": 42, "likeCount": 4})
+    db.add(measurement)
+    automatic.discover(db, settings)
+    assert not db.scalar(select(PostPromotion))
+    measurement.simulated = False
+    manual = AdCreative(post_id=post.id, line_id=line.id, evidence={}, status="created_paused", remote_id="432")
+    db.add(manual)
+    automatic.discover(db, settings)
+    assert not db.scalar(select(PostPromotion))
+    db.delete(manual)
+    automatic.discover(db, settings)
+    assert db.scalar(select(PostPromotion)).source_id == post.id
+
+
+@pytest.mark.parametrize("block", ["disabled", "stopped", "budget", "removed", "changed"])
+def test_pending_job_respects_current_content_and_authorization(db, settings, post, assets, setup, monkeypatch, block):
+    _, rule = setup("linkedin")
+    automatic.discover(db, settings)
+    db.commit()
+    api = Advertiser("linkedin")
+    if block == "disabled":
+        automatic.disable(db, rule, "admin")
+    elif block == "stopped":
+        db.get(Control, 1).killed = True
+    elif block == "removed":
+        assets[0].removed_at = now()
+    elif block == "changed":
+        post.caption += " Updated."
+    else:
+        api.daily = 201
+    db.commit()
+    [job] = worker(db, settings, monkeypatch, api)
+    assert job.detail and job.status != "launched" and not api.writes
+    if block == "disabled":
+        assert job.status == "cancelled"
+    if block == "stopped":
+        assert job.attempts == 0
+
+
+def test_worker_recovers_lost_meta_response_without_buying_another_ad(db, settings, setup, monkeypatch):
+    setup("facebook")
+    api = Advertiser("facebook")
+    api.lose_response = True
+    [job] = worker(db, settings, monkeypatch, api)
+    assert db.get(AdCreative, job.creative_id).status == "uncertain" and len(api.writes) == 1
+    job.next_attempt = now()
+    db.commit()
+    [job] = worker(db, settings, monkeypatch, api)
+    assert job.status == "launched" and job.detail == "PENDING_REVIEW" and len(api.writes) == 1
+
+
+def test_meta_budget_change_during_preparation_blocks_launch_and_can_resume(db, settings, setup, monkeypatch):
+    setup("facebook")
+    api = Advertiser("facebook")
+    budgets = iter([200, 250])
+    monkeypatch.setattr(api, "budget", lambda *args, **kwargs: next(budgets, 200))
+    [job] = worker(db, settings, monkeypatch, api)
+    row = db.get(AdCreative, job.creative_id)
+    assert not api.writes and row.status == "reviewed" and row.evidence["meta_creative_id"] == "66"
+    job.next_attempt = now()
+    db.commit()
+    [job] = worker(db, settings, monkeypatch, api)
+    assert job.status == "launched" and len(api.writes) == 1
+
+
+def test_automatic_launch_requires_current_native_destination(db, settings, setup):
+    line, _ = setup("facebook")
+
+    def graph(req):
+        data = {"currency": "USD"} if req.url.path.endswith("act_10") else {
+            "account_id": "10", "status": "ARCHIVED", "daily_budget": "200",
+        }
+        return httpx.Response(200, json=data)
+
+    with httpx.Client(transport=httpx.MockTransport(graph)) as client:
+        api = AdsAPI(db, settings, line, client)
+        assert api.budget(line, include_paused=True) == 200
+        assert api.budget(line, require_active=True) == 0
+
+
+def test_held_rewrite_leaves_organic_source_and_budget_intact(db, settings, post, setup, monkeypatch):
+    setup("facebook", "optimize")
+    caption = post.caption
+    monkeypatch.setattr(pipeline, "caption_proposal", lambda *args, **kwargs: ([], caption))
+    api = Advertiser("facebook")
+    [job] = worker(db, settings, monkeypatch, api)
+    paid = db.get(Post, job.post_id)
+    assert paid.id != post.id and post.status == "published" and post.caption == caption
+    assert job.status == paid.status == "held" and job.attempts == 1 and not api.writes
+
+
+def test_tiktok_rewrite_uploads_reviewed_video_and_uses_ads_only_identity(db, settings, post, assets, setup):
+    line, _ = setup("tiktok", "optimize")
+    assets[0].media = assets[0].media | {"mime": "video/mp4"}
+    settings.media_base_url = "https://media.example.org/media"
+    calls = []
+
+    class API:
+        def request(self, method, path, *, multipart):
+            calls.append((path, multipart))
+            return [{"video_id": "video-123"}]
+
+    media = trafficking.promotion_media(db, settings, API(), line, post, assets[0])
+    assert calls[0][0] == "/file/video/ad/upload/" and calls[0][1]["advertiser_id"] == line.account
+    assert calls[0][1]["video_url"].startswith(settings.media_base_url)
+    post.style_tags = {"automatic_promotion": "job"}
+    payload = trafficking.dark_payload(db, settings, API(), post, line, post, media_id=media)
+    assert payload["video_id"] == media and payload["dark_post_status"] == "ON" and payload["identity_type"] == "TT_USER"
+
+
+def test_missing_rule_and_private_posts_never_queue(db, settings, post, setup):
+    setup("linkedin")
+    for field in ("dry_run", "ad_only", "simulation_only"):
+        setattr(post, field, True)
+        automatic.discover(db, settings)
+        assert not db.scalar(select(PostPromotion))
+        setattr(post, field, False)
+    post.platform = "x"
+    automatic.discover(db, settings)
+    assert not db.scalar(select(PostPromotion))
+
+
+def test_configuration_from_studio_and_flag_scope(db, settings, setup):
+    line, rule = setup("linkedin")
+    automatic.disable(db, rule, "admin")
+    db.commit()
+    settings.admin_username, settings.admin_password = "operator", SecretStr("test-password")
+    with TestClient(create_app(settings)) as client:
+        client.auth = ("operator", "test-password")
+        fields = dict(tab="creative", destination=f"linkedin/{line.id}/200", selection="published", caption_mode="compare")
+        assert client.post("/forms/ads/promotion_rule", data=fields).status_code == 403
+        fields["csrf"] = client.get("/api/session").json()["csrf"]
+        page = client.post("/forms/ads/promotion_rule", data=fields)
+        assert page.status_code == 200 and "Automatic promotion enabled for linkedin" in page.text
+        db.refresh(rule)
+        assert rule.enabled and rule.caption_mode == "compare"
+        client.post("/forms/ads/disable_promotion_rule", data=fields | {"id": "linkedin"})
+        db.refresh(rule)
+        assert not rule.enabled
+        settings.post_promotions_enabled, settings.meta_promotions_enabled = False, True
+        page = client.post("/forms/ads/promotion_rule", data=fields)
+        assert "Enable POST_PROMOTIONS_ENABLED" in page.text and not db.get(PromotionRule, "linkedin").enabled

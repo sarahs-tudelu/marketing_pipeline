@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     openai_ads_api_key: SecretStr = SecretStr("")
     ads_writes_enabled: bool = False
     meta_promotions_enabled: bool = False
+    post_promotions_enabled: bool = False
     ads_agent_enabled: bool = False
     ads_linkedin_token: SecretStr = SecretStr("")
     ads_tiktok_token: SecretStr = SecretStr("")
