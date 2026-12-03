@@ -60,6 +60,10 @@ ACTIONS = {
     "creative_readback": "Creative confirmed",
     "creative_reconciled": "Creative reconciled",
     "creative_review": "Creative reviewed for paid use",
+    "start_meta": "Meta ad started",
+    "pause_meta": "Meta ad paused",
+    "meta_ad_status": "Meta delivery status confirmed",
+    "meta_status_unconfirmed": "Meta delivery change unconfirmed",
     "creative_unverified": "Creative unconfirmed",
     "crm_import": "CRM leads imported",
     "crm_qualification": "CRM qualification updated",
@@ -216,7 +220,7 @@ def install(app, settings, db_session, csrf):
         row = required(db, AdCreative, key)
         p = required(db, Post, row.post_id)
         line = required(db, AdLine, row.line_id)
-        if row.status not in {"reviewed", "created_paused"}:
+        if row.status not in {"reviewed", "created_paused", "active"}:
             raise ValueError("Review this creative before preparing delivery.")
         from ..facts import content_digest
         from ..storage import load_assets
@@ -257,7 +261,7 @@ def install(app, settings, db_session, csrf):
                 "utm_content": row.id,
             },
             "flight": flight,
-            "delivery_status": "paused",
+            "delivery_status": "active" if row.status == "active" else "paused",
             "review": row.evidence,
         }
 
@@ -412,14 +416,22 @@ def perform(db, settings, action, f, request):
             return "Created ad-only Studio post " + p.id
         elif action == "promote":
             creative.propose(db, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor)
-        elif action in {"creative_review", "deliver"}:
+        elif action in {"creative_review", "deliver", "start_meta", "pause_meta", "refresh_meta"}:
             row = required(db, AdCreative, key)
             if action == "creative_review":
                 creative.review(db, settings, row, actor)
-            else:
+            elif action == "deliver":
                 creative.deliver(
                     db, settings, row, AdsAPI(db, settings, required(db, AdLine, row.line_id), client), actor
                 )
+                if row.status == "created_paused":
+                    return "Paused promotion created and confirmed."
+                return "Promotion status: " + row.status
+            else:
+                api = AdsAPI(db, settings, required(db, AdLine, row.line_id), client)
+                creative.control_meta_ad(db, settings, row, api, actor, action,
+                                         int(f["daily_cents"]) if action == "start_meta" else None)
+                return "Meta delivery status: " + str(row.evidence.get("delivery_state") or row.status)
         elif action == "experiment":
             if "data" in f:
                 spec = experiments.ExperimentInput.model_validate_json(f["data"])

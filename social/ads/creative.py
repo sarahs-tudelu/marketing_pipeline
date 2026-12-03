@@ -14,6 +14,7 @@ from ..lifecycle import lock_post
 from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post, PostAvailability
 from ..monitoring import alert
 from ..storage import load_assets
+from . import meta_promotions
 from .data import audit, locked_policy
 from .models import AdCreative, AdEvent, AdLine
 
@@ -262,6 +263,44 @@ def existing_payload(db, api, p, line):
     return {"tiktok_item_id": ext, "identity_type": "TT_USER"}
 
 
+def delivery_access(db, settings, line, state):
+    if not meta_promotions.enabled(settings, line) and not (
+        settings.ads_enabled and settings.ads_writes_enabled and state.mode == "managed"
+        and state.started and now().date() >= state.started + timedelta(days=14)
+    ):
+        raise ValueError("Creative delivery needs approved live ad access and budget.")
+    if (
+        settings.ai_mode != "live" or state.killed or db.get(Control, 1).killed
+        or db.get(Account, line.platform, populate_existing=True).paused
+        or (not line.active and line.pool != "event")
+        or not (state.event_cents if line.pool == "event" else state.monthly_cents)
+    ):
+        raise ValueError("Creative delivery needs approved live ad access and budget.")
+
+
+def checked_content(db, settings, row, line, p):
+    from . import trafficking
+
+    if p.ad_only:
+        if p.status not in {"approved", "awaiting_review"}:
+            raise ValueError("The ad draft is no longer eligible for paid review.")
+        trafficking.flight(db, p, line)
+    if row.evidence.get("review_mode") != "live":
+        raise ValueError("Approve the live ad checks first.")
+    assets = load_assets(db, p.asset_ids)
+    if (not p.ad_only and not eligible(db, p, now())) or content_digest(p, assets) != row.evidence["digest"]:
+        raise ValueError("The approved post or its eligibility changed.")
+    if p.ad_only:
+        if p.simulation_only or any(a.demo_only or a.removed_at for a in assets):
+            raise ValueError("This creative contains simulation or removed media.")
+        checks, _ = evaluate(db, settings, p, live=True)
+        if any(not check.passed for check in checks):
+            raise ValueError("Current live ad checks require correction.")
+    if paid_checks(db, p, line, assets):
+        raise ValueError("Current paid-media rights or event details require review.")
+    return assets
+
+
 def deliver(db, settings, row, api, actor):
     """Create a paused ad inside the registered provider campaign."""
     from . import trafficking
@@ -269,36 +308,10 @@ def deliver(db, settings, row, api, actor):
     state = locked_policy(db)
     db.refresh(row)
     line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
-    if (
-        not settings.ads_enabled
-        or not settings.ads_writes_enabled
-        or settings.ai_mode != "live"
-        or state.mode != "managed"
-        or state.killed
-        or not state.started
-        or now().date() < state.started + timedelta(days=14)
-        or db.get(Control, 1).killed
-        or db.get(Account, line.platform).paused
-        or (not line.active and line.pool != "event")
-        or not (state.event_cents if line.pool == "event" else state.monthly_cents)
-    ):
-        raise ValueError("Creative delivery needs approved live ad access and budget.")
-    if p.ad_only:
-        trafficking.flight(db, p, line)
-    if row.status != "reviewed" or row.evidence.get("review_mode") != "live":
-        raise ValueError("Approve the live ad checks first.")
-    if (not p.ad_only and not eligible(db, p, now())) or content_digest(
-        p, load_assets(db, p.asset_ids)
-    ) != row.evidence["digest"]:
-        raise ValueError("The approved post or its eligibility changed.")
-    if p.ad_only:
-        if p.simulation_only or any(a.demo_only or a.removed_at for a in load_assets(db, p.asset_ids)):
-            raise ValueError("This creative contains simulation or removed media.")
-        checks, _ = evaluate(db, settings, p, live=True)
-        if any(not check.passed for check in checks):
-            raise ValueError("Current live ad checks require correction.")
-    if paid_checks(db, p, line, load_assets(db, p.asset_ids)):
-        raise ValueError("Current paid-media rights or event details require review.")
+    delivery_access(db, settings, line, state)
+    if row.status != "reviewed" or row.remote_id:
+        raise ValueError("Select a reviewed creative without a previous delivery attempt.")
+    assets = checked_content(db, settings, row, line, p)
     if p.platform == "tiktok" and not settings.ads_tiktok_identity_id:
         raise ValueError("Select an authorized TikTok ads identity.")
     if p.platform == "x":
@@ -306,19 +319,28 @@ def deliver(db, settings, row, api, actor):
     payload = None if p.ad_only else existing_payload(db, api, p, line)
     if api.budget(line, include_paused=line.pool == "event") != line.daily_cents:
         raise ValueError("Reconcile the destination budget first.")
+    video = None
+    if line.network == "meta" and p.ad_only and len(assets) == 1 and assets[0].media["mime"].startswith("video/"):
+        video = meta_promotions.video_data(db, settings, api, row, line, assets[0])
     row.status = "sending"
     audit(db, actor, "creative_claim", row.id)
-    db.commit()
+    if line.network != "meta":
+        db.commit()
     try:
+        # For Meta keep the lock until create_paused checkpoints the creative immediately before POST /ads.
         state = locked_policy(db)
-        if state.killed or db.get(Control, 1).killed or state.mode != "managed":
-            raise ValueError("Ad delivery paused.")
+        db.refresh(line)
+        delivery_access(db, settings, line, state)
         if p.ad_only:
             trafficking.flight(db, p, line)
-            payload = trafficking.dark_payload(db, settings, api, row, line, p)
+            payload = trafficking.dark_payload(db, settings, api, row, line, p, meta_video=video)
         remote = trafficking.create_paused(db, settings, row, api, p, line, payload)
         row.remote_id = remote
         db.commit()  # An interrupted readback can be retried by provider ID.
+        locked_policy(db)
+        db.refresh(row)
+        if row.status == "active":  # An admin already reconciled and launched this exact ad.
+            return
         verified, delivery_state = trafficking.read_creative(api, line, remote)
         row.evidence = row.evidence | {"delivery_state": delivery_state}
         row.status = "created_paused" if verified else "uncertain"
@@ -332,10 +354,62 @@ def deliver(db, settings, row, api, actor):
         db.commit()
     except Exception:
         db.rollback()
+        locked_policy(db)
+        db.refresh(row)
+        if (line.network == "meta" and (row.status == "reviewed" or row.evidence.get("meta_stage") == "rejected")
+                and not row.remote_id):
+            row.status = "reviewed"
+            audit(db, actor, "creative_prepare_failed", row.id)
+            db.commit()
+            raise
+        if row.status in {"active", "created_paused"}:
+            return
         row.status = "uncertain"
         audit(db, actor, "creative_unverified", row.id)
         db.commit()
+        if line.network == "meta" and line.pool == "core":
+            raise ValueError("Meta delivery is unconfirmed. Choose Refresh Meta status before retrying.") from None
         raise ValueError("Check the provider for this creative before another delivery attempt.") from None
+
+
+def control_meta_ad(db, settings, row, api, actor, action, daily_cents=None):
+    state = locked_policy(db)
+    db.refresh(row)
+    line = db.get(AdLine, row.line_id, populate_existing=True)
+    if line.network != "meta" or line.pool != "core" or row.status in {"pending", "reviewed", "held"}:
+        raise ValueError("Prepare a paused core Meta ad first.")
+    if action != "refresh_meta" and not meta_promotions.enabled(settings, line):
+        raise ValueError("Enable META_PROMOTIONS_ENABLED for signed-in Studio admins.")
+    if action != "refresh_meta" and (not row.remote_id or row.status not in {"active", "created_paused"}):
+        raise ValueError("Refresh Meta status to confirm this promotion first.")
+    ad = meta_promotions.read_ad(api, row, line)
+    if action == "refresh_meta":
+        meta_promotions.record_status(db, row, ad, actor)
+        return
+    target = {"start_meta": "ACTIVE", "pause_meta": "PAUSED"}[action]
+    if ad["status"] != target:
+        if ad["status"] not in {"PAUSED", "ACTIVE"}:
+            raise ValueError("Meta cannot change delivery for this ad in its current state.")
+        if action == "start_meta":
+            delivery_access(db, settings, line, state)
+            checked_content(db, settings, row, line, db.get(Post, row.post_id))
+            if line.daily_cents <= 0 or daily_cents != line.daily_cents or api.budget(line) != daily_cents:
+                raise ValueError("The ad set budget changed or is paused. Check the line before starting the ad.")
+        # Setting an absolute status on this verified ID is retryable even if the response is lost.
+        row.remote_id = str(ad["id"])
+        try:
+            api.request("POST", "/" + row.remote_id, form={"status": target})
+            ad = meta_promotions.read_ad(api, row, line)
+            if ad["status"] != target:
+                raise ValueError("Status change pending.")
+        except (ValueError, KeyError, TypeError):
+            row.status = "uncertain"
+            row.evidence = row.evidence | {"delivery_state": "UNCONFIRMED"}
+            audit(db, actor, "meta_status_unconfirmed", row.id, {"ad": row.remote_id, "requested": target})
+            db.commit()
+            raise ValueError("Meta has not confirmed the status change. Refresh Meta status in Studio.") from None
+        audit(db, actor, action, row.id, {"ad": row.remote_id, "daily_cents": line.daily_cents})
+    meta_promotions.record_status(db, row, ad, actor)
 
 
 def event_draft(db, settings, line, source, actor):
@@ -381,7 +455,14 @@ def observe_delivery(db, row, api):
     from .trafficking import read_creative
 
     line = db.get(AdLine, row.line_id)
-    paused, provider_state = read_creative(api, line, row.remote_id)
+    if line.network == "meta" and line.pool == "core":
+        locked_policy(db)
+        db.refresh(row)
+        ad = meta_promotions.read_ad(api, row, line)
+        meta_promotions.record_status(db, row, ad, "worker")
+        paused, provider_state = ad["status"] == "PAUSED", row.evidence["delivery_state"]
+    else:
+        paused, provider_state = read_creative(api, line, row.remote_id)
     state = str(provider_state).upper()
     if any(word in state for word in ("REJECT", "DISAPPROV", "DENIED")):
         alert(

@@ -22,9 +22,22 @@
     <datalist id="ads-candidate-posts">{% for c in ads.candidates %}<option value="{{ c.post_id }}">{{ c.platform|platform }} · {{ c.campaign }}</option>{% endfor %}</datalist>
     {% for action,label,help in [('promote','Propose promotion','Promote a candidate above, or an ad-only draft for a test or event line.'),('event_draft','Generate event-only draft','Writes an ad-only copy of the source post for an event line. It goes through the normal checks.')] %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<div class="ads-grid">{{ line_picker() }}<label>Studio source post ID<input name="post_id" list="ads-candidate-posts" required></label></div><p class="muted">{{ help }}</p><button>{{ label }}</button></form>{% endfor %}</details>
   {% if ads.creatives %}<h3>Creatives</h3><div class="ads-table"><table><thead><tr><th>Creative</th><th>Line</th><th>Status</th><th>Next step</th></tr></thead><tbody>
-  {% for c in ads.creatives %}<tr><td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ 'Ad-only draft' if c.evidence.origin == 'dark' else 'Organic post' }}</a><small>{{ c.id }}</small></td><td>{{ line_name(lines_by_id.get(c.line_id)) }}</td>
-    <td><span class="status {{ 'approved' if c.status in ['reviewed','created_paused'] else 'held' if c.status == 'held' else '' }}">{{ c.status|replace('_',' ') }}</span>{% if c.evidence.failed %}<small class="error">Failed: {{ c.evidence.failed|join(', ') }}</small>{% endif %}</td>
+  {% for c in ads.creatives %}{% set line = lines_by_id.get(c.line_id) %}{% set meta_core = line and line.network == 'meta' and line.pool == 'core' %}{% set manual_meta = meta_core and settings.meta_promotions_enabled and settings.auth_mode != 'dev' %}
+  <tr><td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ 'Ad-only draft' if c.evidence.origin == 'dark' else 'Organic post' }}</a><small>{{ c.id }}</small></td><td>{{ line_name(line) }}</td>
+    <td><span class="status {{ 'approved' if c.status in ['reviewed','created_paused','active'] else 'held' if c.status == 'held' else '' }}">{{ c.status|replace('_',' ') }}</span>{% if c.evidence.failed %}<small class="error">Failed: {{ c.evidence.failed|join(', ') }}</small>{% endif %}
+      {% if meta_core and c.evidence.delivery_state %}<small>Meta delivery · {{ c.evidence.delivery_state|replace('_',' ')|lower }}</small>
+      {% elif meta_core and c.status == 'reviewed' and c.evidence.meta_video %}<small>Video uploaded to Meta. Prepare the ad again to check processing.</small>{% endif %}</td>
     <td><div class="ads-buttons">{% if c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id,'compact-button') }}{% endif %}
-      {% if c.status=='reviewed' %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>{{ button('deliver','Create paused promotion',c.id,'compact-button primary') }}{% endif %}</div></td></tr>{% endfor %}
+      {% if c.status=='reviewed' %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>
+        {% if meta_core and not manual_meta and not (writes_on and p.mode == 'managed') %}
+          <small>Set META_PROMOTIONS_ENABLED=true to prepare and start this ad from Studio.</small>
+        {% else %}{{ button('deliver','Prepare paused ad' if meta_core else 'Create paused promotion',c.id,'compact-button primary') }}{% endif %}
+      {% endif %}
+      {% if manual_meta and c.status == 'created_paused' %}
+        <form method="post" action="/forms/ads/start_meta">{{ token() }}<input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="daily_cents" value="{{ line.daily_cents }}">
+          <button class="compact-button primary">Start Meta ad · {{ money(line.daily_cents) }}/day ad set</button></form>
+      {% elif manual_meta and c.status == 'active' %}{{ button('pause_meta','Pause Meta ad',c.id,'compact-button') }}{% endif %}
+      {% if meta_core and c.status in ['sending','uncertain','created_paused','active'] %}{{ button('refresh_meta','Refresh Meta status',c.id,'compact-button') }}{% endif %}
+    </div></td></tr>{% endfor %}
   </tbody></table></div>{% endif %}
 </section>

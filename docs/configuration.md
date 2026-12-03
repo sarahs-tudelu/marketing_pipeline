@@ -57,6 +57,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `REDDIT_ADS_USER_AGENT` | `(unset)` | Descriptive Reddit application user agent including version and Reddit username. |
 | `OPENAI_ADS_API_KEY` | `(unset secret)` | Account-scoped Advertiser API key generated in OpenAI Ads Manager. |
 | `ADS_WRITES_ENABLED` | `false` | Permit provider mutations that pass the saved budget policy and rollout checks. |
+| `META_PROMOTIONS_ENABLED` | `false` | Allow signed-in admins to prepare, start and pause reviewed core Meta ads at the existing ad set budget. |
 | `ADS_AGENT_ENABLED` | `false` | Run weekly model review with Studio live AI. The worker requires selected budget proposals. |
 | `ADS_LINKEDIN_TOKEN` | `(unset secret)` | Optional pre-issued advertising bearer token. Takes precedence over member consent. |
 | `ADS_TIKTOK_TOKEN` | `(unset secret)` | Related configuration in the group above. |

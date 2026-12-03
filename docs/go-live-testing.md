@@ -55,6 +55,16 @@ The Optimizer only recommends at this stage. Nothing changes on the ad platforms
 6. Choose **Refresh provider metrics**, then **Calculate allocation**, then **Run weekly analysis**. **Overview** now draws spend, leads, cost per lead and month pacing. For two weeks, enter **Your daily budget** beside each proposal so you can compare your choices with the Optimizer's.
 7. Optional: a target cost per qualified lead under **Budgets → Edit budget and rollout**, and `ADS_AGENT_ENABLED=true` (needs `AI_MODE=live`) for the Claude weekly review.
 
+## Promote a Facebook or Instagram post from Studio
+
+For an existing core Meta ad set, set `META_PROMOTIONS_ENABLED=true` in the authenticated Studio environment and apply it to web and worker during your release. Use a Meta system-user token in `META_ADS_TOKEN` with `ads_management` and access to the ad account and the Facebook Page or linked Instagram account. Ad-only video uploads use the configured public HTTPS `MEDIA_BASE_URL`. Live paid review requires `AI_MODE=live`, an active line and a funded core budget. The optimizer can stay in **Recommend only** with `ADS_WRITES_ENABLED=false`. Enable `ADS_ENABLED=true` if you also want reporting.
+
+1. Under **Ads Optimizer → Ad creative**, assign the post to the matching line and choose **Review for paid use**. An already reviewed post can go straight to preparation.
+2. Click **Prepare paused ad**. Studio transfers the reviewed image or video for ad-only posts, or uses the published post for an eligible organic promotion. If Meta is processing a video, click the same button again after a moment. Studio saves the video ID between attempts.
+3. Check the ad set and daily budget, then click **Start Meta ad** to authorize delivery. Meta reviews the ad and determines when it serves. **Refresh Meta status** shows its current delivery state. **Pause Meta ad** stops this individual ad.
+
+Studio checks the native ad set budget before preparation and launch. The displayed daily budget is shared by the ads in that set. These controls apply to a registered core line and do not create a new ad set or change its budget. [Meta video uploads](https://developers.facebook.com/docs/marketing-api/reference/ad-account/advideos/) · [Meta ad status](https://developers.facebook.com/docs/marketing-api/reference/adgroup/)
+
 ## Stage 4: allow budget changes
 
 Rollout can advance 14 days after the first complete weekly plan, not 14 days after you turn reporting on.

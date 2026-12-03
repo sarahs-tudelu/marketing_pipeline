@@ -12,6 +12,10 @@ from ..models import Account
 from ..security import Vault
 
 
+class MetaRequestRejected(ValueError):
+    """Graph explicitly refused the request before applying it."""
+
+
 def cents(amount, micros=False):
     value = Decimal(str(amount)) * (Decimal("0.0001") if micros else 100)
     if not value.is_finite() or value < 0:
@@ -113,6 +117,16 @@ class SocialAdsAPI:
         except httpx.HTTPError:
             raise ValueError(f"{self.network} ads connection failed.") from None
         if not response.is_success:
+            if self.network == "meta" and response.status_code in {400, 401, 403}:
+                try:
+                    error = response.json().get("error", {})
+                except (ValueError, AttributeError):
+                    error = {}
+                if (isinstance(error, dict) and not error.get("is_transient")
+                        and error.get("code") in {10, 100, 190, 200, 294}):
+                    raise MetaRequestRejected(
+                        f"Meta rejected the request (code {error['code']}, subcode {error.get('error_subcode', 0)})."
+                    )
             raise ValueError(f"{self.network} ads returned HTTP {response.status_code}.")
         data = response.json() if response.content else {}
         if self.network == "tiktok":

@@ -55,7 +55,7 @@
     <details class="inline-help"><summary>How budget controls work</summary><p>Limits every proposal and write must respect. <b>Stop ad changes</b> freezes new optimizer writes immediately. Campaigns already running keep their platform settings.</p></details></div>
     <form method="post" action="/forms/ads/stop">{{ token() }}<input type="hidden" name="stopped" value="{{ 'false' if p.killed else 'true' }}"><button class="{{ 'primary' if p.killed else 'danger' }}">{{ 'Resume ad changes' if p.killed else 'Stop ad changes' }}</button></form></div>
   <details><summary>Current limits and rollout rules</summary><dl class="ads-terms">
-    <div><dt>Rollout</dt><dd><b>{{ modes[p.mode] }}</b>. Recommend only sends nothing. Decreases allowed lets the worker apply selected decreases. Managed also allows increases. Pauses always need a person.</dd></div>
+    <div><dt>Rollout</dt><dd><b>{{ modes[p.mode] }}</b>. Recommend only records proposed budgets. Decreases allowed lets the worker apply selected decreases. Managed also allows increases. Pauses always need a person.</dd></div>
     <div><dt>Approval threshold</dt><dd>Increases that add more than <b>{{ money(p.approval_cents) }}</b> over 7 days need your approval.</dd></div>
     <div><dt>Change limits</dt><dd>±20% per line per week, at least <b>{{ money(p.daily_floor) }}</b> a day, and no network above <b>{{ p.platform_percent }}%</b> of the core pool.</dd></div>
     <div><dt>Maturity lag</dt><dd>Leads need <b>{{ p.lag_days }} days</b> to qualify, so the latest {{ p.lag_days }} days are left out of the comparison.</dd></div>

@@ -14,6 +14,7 @@ from ..storage import load_assets, storage
 from .data import tracking
 from .events import event_flights
 from .models import AdExperiment, AdLine
+from .providers import MetaRequestRejected
 
 
 def flight(db, p, line):
@@ -62,7 +63,7 @@ def checked_media(asset, line):
     return str(record["id"])
 
 
-def dark_payload(db, settings, api, row, line, p):
+def dark_payload(db, settings, api, row, line, p, *, meta_video=None):
     assets = load_assets(db, p.asset_ids)
     if len(assets) != 1:
         raise ValueError("This ad format needs a single reviewed image or video.")
@@ -89,7 +90,7 @@ def dark_payload(db, settings, api, row, line, p):
             } | ({"name": title} if title else {})
         else:
             story["video_data"] = {
-                "video_id": checked_media(a, line),
+                **(meta_video or {"video_id": checked_media(a, line)}),
                 "message": p.caption,
                 "call_to_action": button,
             } | ({"title": title} if title else {})
@@ -171,20 +172,24 @@ def create_paused(db, settings, row, api, p, line, payload):
                 "utm_content": row.id,
             }
         )
-        creative = api.request(
-            "POST", path + "/adcreatives", form={"name": row.id, "url_tags": tags, **payload}
-        )
-        row.evidence = row.evidence | {"meta_creative_id": str(creative["id"])}
-        r = api.request(
-            "POST",
-            path + "/ads",
-            form={
-                "name": row.id,
-                "adset_id": line.budget_id,
-                "creative": json.dumps({"creative_id": str(creative["id"])}),
-                "status": "PAUSED",
-            },
-        )
+        creative_id = row.evidence.get("meta_creative_id")
+        if not creative_id:
+            creative = api.request(
+                "POST", path + "/adcreatives", form={"name": row.id, "url_tags": tags, **payload}
+            )
+            creative_id = str(creative["id"])
+        row.evidence = row.evidence | {"meta_creative_id": creative_id, "meta_stage": "creating_ad"}
+        db.commit()  # Keep the creative ID when a response to ad creation is lost.
+        try:
+            r = api.request(
+                "POST", path + "/ads",
+                form={"name": row.id, "adset_id": line.budget_id,
+                      "creative": json.dumps({"creative_id": creative_id}), "status": "PAUSED"},
+            )
+        except MetaRequestRejected:
+            row.evidence = row.evidence | {"meta_stage": "rejected"}
+            db.commit()
+            raise
         return str(r["id"])
     if line.network == "pinterest":
         assets = load_assets(db, p.asset_ids)
