@@ -153,7 +153,7 @@ def allocation_plan(db, today):
     for decision, line in db.execute(
         select(AdDecision, AdLine)
         .join(AdLine)
-        .where(AdDecision.week == monday(today))
+        .where(AdDecision.week == monday(today), AdLine.deleted_at.is_(None))
         .order_by(AdDecision.line_id)
     ):
         reason = decision.reason

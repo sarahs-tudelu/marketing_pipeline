@@ -9,7 +9,19 @@ from sqlalchemy import select, update
 
 from ..db import now
 from ..models import Account, Control, MediaCampaign
-from .models import AdAudit, AdDay, AdEvent, AdLead, AdLine, AdPolicy
+from .models import (
+    AdAudit,
+    AdCreative,
+    AdDay,
+    AdDecision,
+    AdEvent,
+    AdExperiment,
+    AdLead,
+    AdLine,
+    AdPolicy,
+    PostPromotion,
+    PromotionRule,
+)
 from .platforms import AD_PLATFORMS, PAID_ONLY
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")]
@@ -131,6 +143,7 @@ def register(db, spec, actor):
         raise ValueError("Budget and reporting IDs must identify the same line.")
     if db.scalar(
         select(AdLine.id).where(
+            AdLine.deleted_at.is_(None),
             AdLine.network == network,
             AdLine.account == spec.account,
             (AdLine.budget_id == spec.budget_id) | (AdLine.report_id == spec.report_id),
@@ -147,6 +160,61 @@ def register(db, spec, actor):
     return row
 
 
+def require_registered(db, line):
+    db.refresh(line)
+    if line.deleted_at is not None:
+        raise ValueError("This advertising line was deleted from Studio.")
+
+
+def delete_line(db, key, actor):
+    locked_policy(db)
+    line = db.get(AdLine, key, populate_existing=True)
+    if not line:
+        raise ValueError("Advertising line not found.")
+    if line.deleted_at is not None:
+        return
+    line.deleted_at, line.active, line.pending_report = now(), False, None
+    db.execute(
+        update(PromotionRule)
+        .where(PromotionRule.line_id == key, PromotionRule.enabled.is_(True))
+        .values(enabled=False, revision=PromotionRule.revision + 1)
+    )
+    for job, creative in db.execute(
+        select(PostPromotion, AdCreative).outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
+        .where(PostPromotion.line_id == key, PostPromotion.status.in_(["queued", "held"]))
+    ):
+        if creative and creative.status in {"sending", "uncertain"}:
+            job.status, job.detail = "unconfirmed", "Line deleted during delivery. Check the advertiser account."
+        elif creative and creative.status == "active":
+            job.status, job.detail = "launched", str(creative.evidence.get("delivery_state") or "active")
+        else:
+            job.status, job.detail = "cancelled", "Advertising line deleted from Studio."
+    today = line.deleted_at.date()
+    db.execute(
+        update(AdDecision).where(
+            AdDecision.line_id == key,
+            AdDecision.week >= today - timedelta(days=today.weekday()),
+            AdDecision.status.in_(["pending", "approved", "hold"]),
+        ).values(status="declined", reviewer=actor)
+    )
+    for experiment in db.scalars(select(AdExperiment).where(
+        AdExperiment.status == "running",
+        (AdExperiment.arms["control_line"].as_string() == key)
+        | (AdExperiment.arms["variant_line"].as_string() == key),
+    )):
+        experiment.status = "interrupted"
+    audit(db, actor, "delete_line", key, {"platform": line.platform, "account": line.account,
+                                          "report_id": line.report_id, "budget_id": line.budget_id})
+
+
+def reported_days(line, start, end):
+    """A native reporting object can have history under earlier Studio registrations."""
+    return select(AdDay.day).join(AdLine).where(
+        AdLine.network == line.network, AdLine.account == line.account, AdLine.report_id == line.report_id,
+        AdDay.day.between(start, end),
+    )
+
+
 def replace_days(db, line, start, end, rows):
     """Replace a complete provider window, including explicit zero-activity dates."""
     values = [DayInput.model_validate(row) for row in rows]
@@ -154,8 +222,11 @@ def replace_days(db, line, start, end, rows):
     if len(dates) != len(values) or any(not start <= day <= end for day in dates):
         raise ValueError("Incomplete or ambiguous provider reporting window.")
     by_day = {row.day: row for row in values}
+    archived = set(db.scalars(reported_days(line, start, end).where(AdLine.deleted_at.is_not(None))))
     for i in range((end - start).days + 1):
         day = start + timedelta(days=i)
+        if day in archived:
+            continue
         value = by_day.get(day) or DayInput(day=day, spend=0, impressions=0, clicks=0, conversions=0)
         db.merge(AdDay(line_id=line.id, **value.model_dump()))
     line.through = max(line.through or end, end)

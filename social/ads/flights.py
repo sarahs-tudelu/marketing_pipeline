@@ -45,7 +45,7 @@ def prepare(db, spec, today):
     # One envelope for the event, divided across its eligible networks.
     days = (end.date() - start.date()).days
     daily = f["budget_cents"] // (days * len(f["targeting"]))
-    existing = sum(db.scalars(select(AdLine.daily_cents).where(AdLine.event_id == event.id)))
+    existing = sum(db.scalars(select(AdLine.daily_cents).where(AdLine.event_id == event.id, AdLine.deleted_at.is_(None))))
     if daily <= 0 or (existing + daily) * days > f["budget_cents"]:
         raise ValueError("This placement would exceed the event's available budget.")
     account = spec.account.removeprefix("act_") if network == "meta" else spec.account

@@ -33,6 +33,8 @@ def source_platforms(line):
 
 
 def destination_issue(db, settings, state, line, daily, platform):
+    if line.deleted_at is not None:
+        return "This advertising line was deleted from Studio."
     if line.platform not in PLATFORMS or line.pool != "core" or not line.active:
         return "Choose an active core advertising line for a Studio social platform."
     if platform not in source_platforms(line):

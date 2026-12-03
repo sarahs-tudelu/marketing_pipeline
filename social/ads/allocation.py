@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from ..db import now
 from ..models import Account, Control
-from .data import audit, locked_policy
+from .data import audit, locked_policy, reported_days, require_registered
 from .models import AdAudit, AdDay, AdDecision, AdExperiment, AdLead, AdLine, AdReport
 
 POSTERIOR_DRAWS = 10_000
@@ -108,12 +108,7 @@ def fresh(db, lines, state, today):
         not line.pending_report
         and line.through
         and line.through >= end
-        and db.scalar(
-            select(func.count())
-            .select_from(AdDay)
-            .where(AdDay.line_id == line.id, AdDay.day.between(start, end))
-        )
-        == (end - start).days + 1
+        and len(set(db.scalars(reported_days(line, start, end)))) == (end - start).days + 1
         for line in lines
     )
 
@@ -427,8 +422,9 @@ def authorize(db, settings, decision, today, actor, *, human=False, claimed=Fals
         ):
             raise ValueError("The current portfolio has insufficient headroom for this increase.")
         if db.scalar(
-            select(AdDecision.id).where(
-                AdDecision.id != decision.id, AdDecision.status.in_(["sending", "uncertain"])
+            select(AdDecision.id).join(AdLine).where(
+                AdLine.deleted_at.is_(None), AdDecision.id != decision.id,
+                AdDecision.status.in_(["sending", "uncertain"]),
             )
         ):
             raise ValueError("Reconcile outstanding provider writes first.")
@@ -471,6 +467,7 @@ def reconcile(db, decision, provider, actor):
     if decision.status not in {"sending", "uncertain"}:
         raise ValueError("There is no outstanding write to reconcile.")
     line = db.get(AdLine, decision.line_id)
+    require_registered(db, line)
     actual = provider.budget(line)
     verified = actual == decision.after
     decision.status = "applied" if verified else "uncertain"

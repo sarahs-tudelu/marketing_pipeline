@@ -273,7 +273,7 @@ def bind(db, row, control_id, variant_id, audience, actor):
     from ..models import MediaCampaign
 
     for arm, key in (("control", control_id), ("variant", variant_id)):
-        line, p = db.get(AdLine, key), db.get(Post, row.arms[arm])
+        line, p = db.get(AdLine, key, populate_existing=True), db.get(Post, row.arms[arm])
         if (
             not line
             or line.pool != "test"

@@ -15,7 +15,7 @@ from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post,
 from ..monitoring import alert
 from ..storage import load_assets
 from . import meta_promotions
-from .data import audit, locked_policy
+from .data import audit, locked_policy, require_registered
 from .models import AdCreative, AdEvent, AdLine
 
 
@@ -131,6 +131,7 @@ def campaign_membership(db, posts):
 
 def propose(db, line, p, actor, *, promotion=None):
     locked_policy(db)
+    require_registered(db, line)
     if p.platform != (promotion.platform if promotion else line.platform):
         raise ValueError("Select a post for the line's platform.")
     studio_ad = p.ad_only and (p.style_tags or {}).get("studio_ad")
@@ -186,6 +187,7 @@ def propose(db, line, p, actor, *, promotion=None):
 def review(db, settings, row, actor):
     locked_policy(db)
     db.refresh(row)
+    require_registered(db, db.get(AdLine, row.line_id))
     p = db.get(Post, row.post_id)
     if row.status not in ("pending", "held", "reviewed"):
         raise ValueError("This creative already has a delivery attempt.")
@@ -275,6 +277,7 @@ def existing_payload(db, api, p, line):
 
 
 def delivery_access(db, settings, line, state, *, promotion=None):
+    require_registered(db, line)
     if promotion:
         from .automatic import authorize
 
@@ -410,7 +413,8 @@ def deliver(db, settings, row, api, actor, *, promotion=None):
 def control_meta_ad(db, settings, row, api, actor, action, daily_cents=None):
     state = locked_policy(db)
     db.refresh(row)
-    line = db.get(AdLine, row.line_id, populate_existing=True)
+    line = db.get(AdLine, row.line_id)
+    require_registered(db, line)
     if line.network != "meta" or line.pool != "core" or row.status in {"pending", "reviewed", "held"}:
         raise ValueError("Prepare a paused core Meta ad first.")
     auto_pause = (action == "pause_meta" and row.evidence.get("automatic_promotion")
@@ -454,6 +458,8 @@ def event_draft(db, settings, line, source, actor):
     from ..pipeline import draft, generate
     from .events import event_flights
 
+    locked_policy(db)
+    require_registered(db, line)
     event = db.get(AdEvent, line.event_id) if line.event_id else None
     flight = next((f for f in event_flights(db, now().date()) if f["id"] == line.event_id), None)
     if not flight or not flight["budget_cents"] or line.network not in flight["targeting"]:
@@ -491,9 +497,11 @@ def observe_delivery(db, row, api):
     from ..models import Engagement
     from .trafficking import read_creative
 
-    line = db.get(AdLine, row.line_id)
+    locked_policy(db)
+    line = db.get(AdLine, row.line_id, populate_existing=True)
+    if line.deleted_at is not None:
+        return
     if line.network == "meta" and line.pool == "core":
-        locked_policy(db)
         db.refresh(row)
         ad = meta_promotions.read_ad(api, row, line)
         meta_promotions.record_status(db, row, ad, "worker")

@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Date, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base, now, uid
@@ -46,8 +46,10 @@ class AdEvent(Base):
 class AdLine(Base):
     __tablename__ = "ad_lines"
     __table_args__ = (
-        UniqueConstraint("network", "account", "budget_id"),
-        UniqueConstraint("network", "account", "report_id"),
+        Index("uq_ad_lines_current_budget", "network", "account", "budget_id", unique=True,
+              sqlite_where=text("deleted_at IS NULL"), postgresql_where=text("deleted_at IS NULL")),
+        Index("uq_ad_lines_current_report", "network", "account", "report_id", unique=True,
+              sqlite_where=text("deleted_at IS NULL"), postgresql_where=text("deleted_at IS NULL")),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("media_campaigns.id"))
@@ -58,6 +60,7 @@ class AdLine(Base):
     budget_id: Mapped[str] = mapped_column(String(100))
     daily_cents: Mapped[int]
     active: Mapped[bool] = mapped_column(default=True)
+    deleted_at: Mapped[datetime | None]
     pool: Mapped[str] = mapped_column(String(20), default="core")
     event_id: Mapped[str | None] = mapped_column(ForeignKey("ad_events.id"))
     location: Mapped[str] = mapped_column(String(200), default="")

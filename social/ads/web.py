@@ -18,6 +18,7 @@ from .data import (
     LineInput,
     PolicyInput,
     audit,
+    delete_line,
     import_leads,
     locked_policy,
     policy,
@@ -48,13 +49,14 @@ TABS = {
 
 def required(db, model, key):
     row = db.get(model, key)
-    if row is None:
+    if row is None or (model is AdLine and row.deleted_at is not None):
         raise ValueError("This Ads workspace record could not be found.")
     return row
 
 
 # Activity log wording for the recorded action codes.
 ACTIONS = {
+    "delete_line": "Advertising line deleted from Studio",
     "allocation_review": "Weekly review saved",
     "budget_claim": "Budget change sent",
     "budget_unverified": "Budget change unconfirmed",
@@ -125,7 +127,8 @@ def dashboard(db, settings, tab="overview", days=None):
     report = db.scalar(select(AdReport).order_by(AdReport.week.desc()).limit(1))
     plan = allocation_plan(db, today) if tab in {"overview", "budgets"} else {}
     campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all()
-    lines = db.scalars(select(AdLine).order_by(AdLine.platform, AdLine.location)).all()
+    lines = db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None)).order_by(AdLine.platform, AdLine.location)).all()
+    registered = select(AdLine.id).where(AdLine.deleted_at.is_(None))
     studio_ads = []
     if tab == "creative":
         drafts = db.scalars(
@@ -152,7 +155,8 @@ def dashboard(db, settings, tab="overview", days=None):
                             and line.active and line.daily_cents > 0 for source in automatic.source_platforms(line)],
         "promotion_rules": [(rule, automatic.destination_issue(db, settings, state, db.get(AdLine, rule.line_id),
                                                                rule.daily_cents, rule.platform) if rule.enabled else "")
-                            for rule in db.scalars(select(PromotionRule).order_by(PromotionRule.platform))]
+                            for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
+                                                   .order_by(PromotionRule.platform))]
                            if tab == "creative" else [],
         "promotions": db.execute(select(PostPromotion, Post.campaign, AdCreative.remote_id).join(Post, Post.id == PostPromotion.source_id)
                                  .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
@@ -180,7 +184,7 @@ def dashboard(db, settings, tab="overview", days=None):
         "policy": state,
         "campaigns": campaigns,
         "lines": lines,
-        "decisions": db.scalars(select(AdDecision).order_by(AdDecision.week.desc()).limit(100)).all(),
+        "decisions": db.scalars(select(AdDecision).where(AdDecision.line_id.in_(registered)).order_by(AdDecision.week.desc()).limit(100)).all(),
         "report": report,
         "events": db.scalars(
             select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
@@ -189,7 +193,7 @@ def dashboard(db, settings, tab="overview", days=None):
         "flights": events.event_flights(db, today) if tab == "events" else [],
         "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"overview", "experiments"} else [],
         "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all() if tab == "experiments" else [],
-        "creatives": db.scalars(select(AdCreative).limit(100)).all() if tab == "creative" else [],
+        "creatives": db.scalars(select(AdCreative).where(AdCreative.line_id.in_(registered)).limit(100)).all() if tab == "creative" else [],
         "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all() if tab == "activity" else [],
         "action_label": action_label,
         "style_tags": sorted(experiments.STYLE_FIELDS),
@@ -346,6 +350,9 @@ def perform(db, settings, action, f, request):
                 actor,
             )
             return "Registered line " + row.id
+        elif action == "delete_line":
+            delete_line(db, key, actor)
+            return "Advertising line deleted from Studio."
         elif action == "plan":
             row = allocation.plan_week(db, today)
             return row.data.get("issue", "Weekly proposals ready.")

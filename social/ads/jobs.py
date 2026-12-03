@@ -9,9 +9,9 @@ from ..db import now
 from ..monitoring import alert
 from . import creative, crm, limits, linkedin, research
 from .allocation import agent_selected, apply_budget, monday, plan_week
-from .data import audit, locked_policy, policy, replace_days
+from .data import audit, locked_policy, policy, replace_days, reported_days
 from .events import discover, official_calendar
-from .models import AdAudit, AdCreative, AdDay, AdDecision, AdExperiment, AdLine
+from .models import AdAudit, AdCreative, AdDecision, AdExperiment, AdLine
 from .providers import AdsAPI
 from .report_providers import ExpiredReport
 
@@ -19,6 +19,8 @@ from .report_providers import ExpiredReport
 def queue_report(db, line, start, end):
     locked_policy(db)
     db.refresh(line)
+    if line.deleted_at is not None:
+        return
     pending = line.pending_report or {"start": str(start), "target": str(end)}
     line.pending_report = pending | {"target": max(pending["target"], str(end))}
     db.commit()  # Retain the window even if the advertiser cannot prepare yesterday's report yet.
@@ -63,17 +65,22 @@ def advance_report(db, api, line):
 
 def sync_line(db, settings, line, client, today):
     started = now()
-    api = AdsAPI(db, settings, line, client)
+    db.refresh(line)
+    if line.deleted_at is not None:
+        return
     end = today - timedelta(days=1)
     # Fill missed days after an outage and restate the most recent seven completed days.
     earliest = min(today.replace(day=1), today - timedelta(days=28 + policy(db).lag_days))
-    known = set(
-        db.scalars(select(AdDay.day).where(AdDay.line_id == line.id, AdDay.day.between(earliest, end)))
-    )
+    api = AdsAPI(db, settings, line, client)
+    restate_from = today - timedelta(days=7)
+    covered = {
+        day for day, deleted_at in db.execute(reported_days(line, earliest, end).add_columns(AdLine.deleted_at))
+        if deleted_at is not None or day < restate_from
+    }
     start = earliest
-    while start < today - timedelta(days=7) and start in known:
+    while start in covered:
         start += timedelta(days=1)
-    if line.network == "microsoft":
+    if line.network == "microsoft" and start <= end:
         queue_report(db, line, start, end)
         advance_report(db, api, line)
         return
@@ -86,11 +93,13 @@ def sync_line(db, settings, line, client, today):
     video_budget = api.budget(line) if line.platform == "youtube" else None
     locked_policy(db)
     db.refresh(line)
-    if line.report_started_at and line.report_started_at > started:
+    if line.deleted_at is not None or (line.report_started_at and line.report_started_at > started):
         db.rollback()
         return
     for start, last, rows in windows:
         replace_days(db, line, start, last, rows)
+    if not windows:
+        line.through = max(line.through or end, end)
     if video_budget is not None:
         line.daily_cents, line.active = video_budget, bool(video_budget)
     line.report_started_at = started
@@ -122,9 +131,10 @@ def run_daily(db, settings, client, today):
     errors = []
     attempt = attempt_with_alerts(db, today, errors)
     attempt("LinkedIn ads authorization", lambda: linkedin.refresh(db, settings, client))
-    for line in db.scalars(select(AdLine).order_by(AdLine.id)).all():
+    registered = select(AdLine).where(AdLine.deleted_at.is_(None))
+    for line in db.scalars(registered.order_by(AdLine.id)).all():
         attempt("metrics " + line.id, lambda: sync_line(db, settings, line, client, today))
-    for row in db.scalars(select(AdCreative).where(AdCreative.remote_id != "")).all():
+    for row in db.scalars(select(AdCreative).join(AdLine).where(AdLine.deleted_at.is_(None), AdCreative.remote_id != "")).all():
 
         def observe():
             line = db.get(AdLine, row.line_id)
@@ -145,7 +155,7 @@ def run_daily(db, settings, client, today):
         attempt("events", lambda: discover(db, settings, client, today))
     if settings.ads_official_sources != "{}" and settings.ai_mode == "live":
         attempt("official events", lambda: official_calendar(db, settings, client, today))
-    for line in db.scalars(select(AdLine).where(AdLine.pool.in_(["event", "test"]))).all():
+    for line in db.scalars(registered.where(AdLine.pool.in_(["event", "test"]))).all():
         if limits.stop_reason(db, line, today):
             attempt(
                 "flight limit " + line.id,

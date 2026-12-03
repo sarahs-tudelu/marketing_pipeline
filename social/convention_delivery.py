@@ -85,7 +85,7 @@ def studio_creatives(settings):
         select(AdCreative, Post, AdLine)
         .join(Post, Post.id == AdCreative.post_id)
         .join(AdLine, AdLine.id == AdCreative.line_id)
-        .where(AdLine.network == "meta", AdLine.pool == "core", AdCreative.status == "created_paused",
+        .where(AdLine.network == "meta", AdLine.pool == "core", AdLine.deleted_at.is_(None), AdCreative.status == "created_paused",
                AdCreative.evidence["review_mode"].as_string() == "live", Post.status != "deleted")
         .order_by(Post.created_at.desc(), AdCreative.id)
     )

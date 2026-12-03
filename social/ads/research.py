@@ -123,7 +123,7 @@ def performance(db, today):
     from .allocation import totals
 
     paid_lines = []
-    for line in db.scalars(select(AdLine)):
+    for line in db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None))):
         observed = totals(db, line, today - timedelta(days=28), today - timedelta(days=1))
         observed.update(
             ctr=observed["clicks"] / observed["impressions"] if observed["impressions"] else None,

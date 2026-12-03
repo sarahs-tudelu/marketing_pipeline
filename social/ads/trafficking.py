@@ -11,7 +11,7 @@ from ..db import now
 from ..facts import Facts, active, content_digest, headline
 from ..models import Account, FactSheet, RequestRecord
 from ..storage import load_assets, storage
-from .data import tracking
+from .data import locked_policy, require_registered, tracking
 from .events import event_flights
 from .models import AdExperiment, AdLine
 from .providers import MetaRequestRejected
@@ -25,7 +25,7 @@ def flight(db, p, line):
         f = next((f for f in event_flights(db, now().date()) if f["id"] == line.event_id), None)
         if not f or line.network not in f["targeting"] or not f["budget_cents"]:
             raise ValueError("The event needs a funded, confirmed flight and verified platform targeting.")
-        lines = db.scalars(select(AdLine).where(AdLine.event_id == line.event_id)).all()
+        lines = db.scalars(select(AdLine).where(AdLine.event_id == line.event_id, AdLine.deleted_at.is_(None))).all()
         from datetime import date
 
         days = (date.fromisoformat(f["end"]) - date.fromisoformat(f["start"])).days + 1
@@ -228,6 +228,8 @@ def create_promotion(db, settings, row, api, p, line, payload, *, promotion=None
             creative_id = str(creative["id"])
         row.evidence = row.evidence | {"meta_creative_id": creative_id, "meta_stage": "creating_ad"}
         db.commit()  # Keep the creative ID when a response to ad creation is lost.
+        locked_policy(db)
+        require_registered(db, line)
         if promotion:
             from .automatic import authorize
 

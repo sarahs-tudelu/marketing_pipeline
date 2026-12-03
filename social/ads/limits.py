@@ -11,6 +11,8 @@ from .models import AdAudit, AdDay, AdEvent, AdExperiment
 
 
 def stop_reason(db, line, today):
+    if line.deleted_at is not None:
+        return ""
     if line.pool == "event":
         event = db.get(AdEvent, line.event_id)
         if not event or event.status != "confirmed" or today > event.ends:
@@ -37,6 +39,7 @@ def stop_reason(db, line, today):
 
 def enforce(db, settings, line, provider, today):
     state = locked_policy(db)
+    db.refresh(line)
     reason = stop_reason(db, line, today)
     if not reason:
         return
@@ -75,6 +78,7 @@ def enforce(db, settings, line, provider, today):
     audit(db, "worker", "flight_pause_claim", line.id, {"reason": reason, "before": before})
     db.commit()
     state = locked_policy(db)
+    db.refresh(line)
     if (
         not stop_reason(db, line, today)
         or state.killed
