@@ -101,6 +101,7 @@ REFERENCE_TYPES = {"image": ("image/", "video/"), "video": ("image/", "video/"),
 class CreativeBrief(BaseModel):
     campaign: str = Field(min_length=1, max_length=200)
     prompt: str = Field(min_length=1, max_length=1000)
+    trend_direction: str = Field(default="", max_length=700)
     # real: the company's own photos and videos of completed projects, edited with standard tools only
     # (social/real_edit.py). mixed (recurring only) alternates real projects with AI inspiration.
     operation: Literal["image", "video", "video_edit", "audio", "real", "mixed"] = "image"
@@ -479,7 +480,7 @@ def _media_brief(db, settings, brief, sources, live, batch, platform, campaign=N
             library_media(db, product=brief.product, public=brief.rights != "not_public",
                           live=live or settings.ai_mode == "live", limit=None)
         )
-        scores = campaign_scores(settings, brief.product + " " + brief.prompt, campaign_media)
+        scores = campaign_scores(settings, f"{brief.product} {brief.prompt} {brief.trend_direction}".strip(), campaign_media)
     footage = brief.duration - END_CARD_SECONDS
     best_score = max(scores.values(), default=0)
     edit_sources = [a for a in campaign_media if a.media["mime"].startswith("video/")
@@ -791,6 +792,7 @@ def activate_planned_jobs(db, settings):
 
 
 def replenish_campaigns(db, settings):
+    from .ads.ideas import direction_current
     from .automation import can_automate
     from .campaigns import lock_campaign
     from .media_queue import campaign_wait_reason
@@ -826,7 +828,17 @@ def replenish_campaigns(db, settings):
         try:
             # Roll back a partial batch on error while keeping the campaign locked until its status is saved.
             with db.begin_nested():
+                pending = campaign.brief.get("next_trend_direction")
+                apply_direction = pending and direction_current(pending, now().date())
+                if apply_direction:
+                    brief = brief.model_copy(update={"trend_direction": pending["direction"]})
                 jobs = queue_jobs(db, settings, brief, campaign=campaign, sequence=campaign.sequence)
+                if pending:
+                    campaign.brief = {k: v for k, v in campaign.brief.items() if k != "next_trend_direction"}
+                if apply_direction:
+                    campaign.brief = campaign.brief | {"last_trend_direction": pending}
+                    for job in jobs:
+                        job.brief = job.brief | {"trend_idea": pending}
             for job in jobs:
                 job.brief = job.brief | {k: campaign.brief[k] for k in ("prompted_by", "prompted_by_label") if k in campaign.brief}
             campaign.sequence += 1

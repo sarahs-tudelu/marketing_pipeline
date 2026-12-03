@@ -59,9 +59,13 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `ADS_WRITES_ENABLED` | `false` | Permit provider mutations that pass the saved budget policy and rollout checks. |
 | `META_PROMOTIONS_ENABLED` | `false` | Allow signed-in admins to prepare, start and pause core Meta ads, and enable automatic rules for Facebook or Instagram. |
 | `POST_PROMOTIONS_ENABLED` | `false` | Allow per-platform rules to promote published Studio posts at the selected line's existing daily budget. Set on web and worker. [Automatic promotion setup](go-live-testing.md#automatically-promote-studio-posts) |
-| `ADS_AGENT_ENABLED` | `false` | Run weekly model review with Studio live AI. The worker requires selected budget proposals. |
+| `ADS_AGENT_ENABLED` | `false` | Enable the weekly live AI review of budget proposals and creative ideas. The agent can commission new media and guide the next campaign batch. |
 | `ADS_LINKEDIN_TOKEN` | `(unset secret)` | Optional pre-issued advertising bearer token. Takes precedence over member consent. |
-| `ADS_TIKTOK_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `ADS_TIKTOK_TOKEN` | `(unset secret)` | Advertiser-authorized TikTok Business API token. Trending hashtags require access to the Discovery endpoint. |
+| `ADS_TIKTOK_TREND_ADVERTISER_ID` | `(unset)` | Advertiser ID for the US trending hashtag feed. Defaults to a registered TikTok line's advertiser. |
+| `META_AD_LIBRARY_TOKEN` | `(unset secret)` | Optional token with Meta Ad Library API access for external headline research. Connected-account ad performance uses the existing Meta Ads credential. |
+| `ADS_META_TREND_COUNTRY` | `IE` | Two-letter market for the Ad Library search. Ireland is the default English-language EU market. |
+| `ADS_META_TREND_TERMS` | `operable partitions,flexible space,pergola` | Comma-separated Ad Library search terms. |
 | `ADS_TIKTOK_IDENTITY_ID` | `(unset)` | Identity authorized on the TikTok advertiser account for approved creative. |
 | `ADS_PINTEREST_TOKEN` | `(unset secret)` | Related configuration in the group above. |
 | `ADS_X_CONSUMER_KEY` | `(unset secret)` | Related configuration in the group above. |

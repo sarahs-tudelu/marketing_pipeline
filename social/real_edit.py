@@ -382,6 +382,8 @@ def plan_edit(db, settings, job):
         planner = "fixture/" + VERSION
     else:
         request = {k: brief[k] for k in ("prompt", "campaign", "product", "kind")} | {"platform": job.platform}
+        if brief.get("trend_direction"):
+            request["prompt"] += "\nFor this batch: " + brief["trend_direction"]
         plan = visual_plan(
             db, settings, request, batches, sounds, video, footage, size, clip_seconds=clips, revision=revision
         )

@@ -190,7 +190,9 @@ def job_batches(db, settings, job, initial, video):
         pool = [a for a in library_media(db, product=brief["product"], public=public, live=live,
                                         drive_only=drive_only, limit=None) if a.id not in seen]
     pool.extend(a for a in first if a.id in reviewed)
-    scores = campaign_scores(settings, brief["product"] + " " + brief["prompt"], pool)
+    scores = campaign_scores(settings, " ".join(filter(None, (
+        brief["product"], brief["prompt"], brief.get("trend_direction"),
+    ))), pool)
     pool.sort(key=lambda a: (reviewed.get(a.id, -1), -scores[a.id]))
     yield from candidate_batches((a for a in pool if a.media["mime"].startswith("image/")),
                                  (a for a in pool if a.media["mime"].startswith("video/")), video)

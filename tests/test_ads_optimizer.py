@@ -534,6 +534,8 @@ def test_reserve_limits_and_paid_only_lifecycle(db, settings, portfolio):
         "get_convention_calendar",
         "get_performance",
         "get_trend_signals",
+        "queue_trend_draft",
+        "direct_next_campaign",
         "get_playbook",
         "propose_experiment",
         "request_variants",

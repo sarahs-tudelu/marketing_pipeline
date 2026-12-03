@@ -14,6 +14,7 @@ from .events import discover, official_calendar
 from .models import AdAudit, AdCreative, AdDecision, AdExperiment, AdLine
 from .providers import AdsAPI
 from .report_providers import ExpiredReport
+from .trends import trends
 
 
 def queue_report(db, line, start, end):
@@ -161,7 +162,7 @@ def run_daily(db, settings, client, today):
                 "flight limit " + line.id,
                 lambda: limits.enforce(db, settings, line, AdsAPI(db, settings, line, client), today),
             )
-    attempt("trends", lambda: research.trends(db, settings, client, today))
+    attempt("trends", lambda: trends(db, settings, client, today))
     if settings.convention_daily_scan:
         from ..conventions import refresh_schedules
 

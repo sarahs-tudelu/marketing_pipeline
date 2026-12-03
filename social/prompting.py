@@ -89,7 +89,9 @@ WRITER_INSTRUCTIONS = (
     "real media), then in the website image descriptions. Use previous_generations only to keep a consistent "
     "look and to choose a different composition, viewpoint and setting from them; they may contain mistakes, "
     "and those with held, failed or deleted posts must never be copied. They are not evidence of what Tudelu sells. "
-    "Follow visual_rules, rules.rendering_guidelines, rules.brand_voice and the direction. Respect rules.banned_phrases. "
+    "Follow visual_rules, rules.rendering_guidelines, rules.brand_voice and the direction. If the next campaign "
+    "scene is specified, use it to choose what to show within the campaign brief and product rules. "
+    "Respect rules.banned_phrases. "
     "Runway models do not support negative prompts: describe only what should appear, using positive "
     "wording such as 'plain unmarked surfaces' or 'an empty terrace', never 'no text' or 'without people'. "
     "Write one coherent scene in plain descriptive sentences: subject, setting, composition, lighting, mood. "
@@ -321,7 +323,9 @@ def gather_sources(db, settings, job):
         "campaign": brief["campaign"],
         "product": brief["product"],
         "content_kind": brief["kind"],
-        "direction": brief.get("direction", ""),
+        "direction": (brief.get("direction", "") + (
+            f" Next campaign scene: {brief['trend_direction']}" if brief.get("trend_direction") else ""
+        )).strip(),
         "operation": brief["operation"],
         "has_start_image": brief["operation"] == "video" and bool(brief["reference_ids"]),
         "duration_seconds": brief["duration"] if brief["operation"] != "image" else None,

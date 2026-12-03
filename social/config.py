@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     ads_agent_enabled: bool = False
     ads_linkedin_token: SecretStr = SecretStr("")
     ads_tiktok_token: SecretStr = SecretStr("")
+    ads_tiktok_trend_advertiser_id: str = ""
+    meta_ad_library_token: SecretStr = SecretStr("")
+    ads_meta_trend_country: str = "IE"
+    ads_meta_trend_terms: str = "operable partitions,flexible space,pergola"
     ads_tiktok_identity_id: str = ""
     ads_pinterest_token: SecretStr = SecretStr("")
     ads_x_consumer_key: SecretStr = SecretStr("")

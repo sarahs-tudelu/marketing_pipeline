@@ -16,6 +16,15 @@
       {% if e.status=='drafted' %}<form method="post" action="/forms/ads/bind">{{ token() }}<input type="hidden" name="id" value="{{ e.id }}"><div class="ads-grid">{% for arm in ['control','variant'] %}<label>{{ arm|title }} test line ID{% if e.arms[arm] %} · <a href="/posts/{{ e.arms[arm] }}">review draft</a>{% endif %}<input name="{{ arm }}_line" required></label>{% endfor %}<label>Shared audience<input name="audience" required></label></div><button class="compact-button">Start matched split</button></form>{% endif %}</td></tr>
   {% endfor %}</tbody></table></div>{% else %}<p class="muted">No experiments yet.</p>{% endif %}
   {% if ads.playbook %}<h3>Style guidance</h3><ul class="ads-list">{% for b in ads.playbook %}<li><b>{{ b.platform|platform }}</b>: {% for k, v in b.tags.items() %}{{ k }} → {{ v }}{{ ', ' if not loop.last }}{% endfor %} <span class="status {{ 'approved' if b.status == 'approved' else 'awaiting_review' }}">{{ b.status }}</span>{% if b.status=='pending' %}{{ button('approve_playbook','Approve style guidance',b.id,'compact-button') }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+  {% if ads.trend_signals %}<details><summary>Recent trend signals</summary>
+    <ul class="ads-list">{% for s in ads.trend_signals %}<li><strong>{{ s.source }}</strong> · {{ s.observed }}<br>{{ s.signal }}</li>{% endfor %}</ul></details>{% endif %}
+  {% for c in ads.campaigns if c.brief.next_trend_direction %}<p><strong>{{ c.name }} · next batch</strong><br>{{ c.brief.next_trend_direction.direction }}
+    <small>{% for s in c.brief.next_trend_direction.signals %}{{ s.source }} · {{ s.observed }} · {{ s.signal }}{% if not loop.last %}<br>{% endif %}{% endfor %}</small></p>{% endfor %}
+  {% if ads.trend_jobs %}<details open><summary>Generation from trends</summary><ul class="ads-list">
+    {% for job in ads.trend_jobs %}<li><strong>{{ job.platform|platform }} · {{ job.state|replace('_',' ') }}</strong> · {{ job.brief.trend_idea.direction }}
+      <small>{% for s in job.brief.trend_idea.signals %}{{ s.source }} · {{ s.observed }} · {{ s.signal }}{% if not loop.last %}<br>{% endif %}{% endfor %}</small>
+      {% if job.error %}<small class="error">{{ job.error }}</small>{% endif %}
+      {% if job.post_id %}<a href="/posts/{{ job.post_id }}">Review post</a>{% else %}<a href="/admin/media-queue#job-{{ job.id }}">View media job</a>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
   <details><summary>Propose an experiment</summary><form method="post" action="/forms/ads/experiment">{{ token() }}
     <div class="ads-grid">
     <label>Source post ID<input name="source_id" required></label>
@@ -26,6 +35,10 @@
     <label>Idea source (optional)<input name="origin" maxlength="150" placeholder="internal"></label>
     </div>
     <label>Hypothesis<textarea name="hypothesis" rows="2" minlength="5" maxlength="600" required placeholder="A question hook attracts more project inquiries."></textarea></label>
+    {% if ads.trend_signals %}<details><summary>Generate new media for a visual or format test</summary>
+      <label>What should the variant show?<textarea name="visual_direction" maxlength="700" rows="2"></textarea></label>
+      <div class="ads-grid"><label>Media format<select name="visual_format"><option value="image">Image</option><option value="video">Video</option></select></label>
+      <label>Trend behind this idea<select name="signal_id"><option value="">Choose a signal</option>{% for s in ads.trend_signals %}<option value="{{ s.id }}">{{ s.source }} · {{ s.observed }} · {{ s.signal|truncate(90) }}</option>{% endfor %}</select></label></div></details>{% endif %}
     <label>Copy direction for the variant (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Open on the scheduling headache a contractor knows, then show the system as the clean answer."></textarea></label>
     <p class="muted">The budget must fit the unreserved testing reserve. At most three experiments can start each week. A retired style can't be retested for 90 days.</p>
     <button>Propose experiment</button></form></details>

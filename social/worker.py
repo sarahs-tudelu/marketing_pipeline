@@ -99,6 +99,9 @@ def tick(factory, settings):
         activate_planned_jobs(db, settings)
         replenish_campaigns(db, settings)
         process_jobs(db, settings)
+        from .ads.experiments import finish_generated_variants
+
+        finish_generated_variants(db, settings)
         advance_queue(db, settings)
         publish_due(db, settings)
         held = db.scalar(select(func.count()).select_from(Post).where(Post.status == "held"))

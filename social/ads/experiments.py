@@ -8,10 +8,12 @@ from pydantic import Field
 from sqlalchemy import func, select
 
 from ..db import now
-from ..models import Post
+from ..lifecycle import PostConflict
+from ..models import Control, FactSheet, MediaJob, Post
 from ..storage import load_assets
 from .allocation import daily_pool, monday, reserved_tests, totals
 from .data import Input, audit, locked_policy
+from .ideas import VisualIdea, queue_visual
 from .models import AdDay, AdExperiment, AdLine, AdPlaybook
 
 STYLE_FIELDS = {"format", "hook", "visual", "tone", "length", "cta", "angle", "audience"}
@@ -143,17 +145,32 @@ class ExperimentInput(Input):
     cap_cents: int = Field(gt=1, le=100000000)
     origin: str = Field("internal", max_length=150)
     variant_asset_ids: list[str] = Field(default_factory=list, max_length=10)
+    generate_visual: VisualIdea | None = None
     # How the variant's ad copy should carry out the changed tag, in the agent's or admin's words.
     copy_brief: str = Field("", max_length=800)
 
 
-def propose_experiment(db, spec, today, actor):
+def propose_experiment(db, spec, today, actor, *, settings=None):
     policy = locked_policy(db)
     source = db.get(Post, spec.source_id)
     if not source or spec.tag not in STYLE_FIELDS or spec.cap_cents % 2:
         raise ValueError("Select a source, a single style tag, and an evenly divisible split budget.")
-    if bool(spec.variant_asset_ids) != (spec.tag in {"format", "visual"}):
-        raise ValueError("Visual or format tests require the variant's Studio assets.")
+    visual_test = spec.tag in {"format", "visual"}
+    has_assets = bool(spec.variant_asset_ids)
+    wants_generation = spec.generate_visual is not None
+    if (has_assets and wants_generation) or visual_test != (has_assets or wants_generation):
+        raise ValueError("For a visual or format test, choose existing assets or request new media.")
+    if spec.generate_visual:
+        if settings is None:
+            raise ValueError("Media generation requires Studio settings.")
+        if settings.ai_mode == "live" and db.get(FactSheet, source.facts_id).document.get("demo_only"):
+            raise ValueError("Use a control with approved live facts for generated media.")
+        # A repeated agent request in the same review must not reserve or render twice.
+        previous = db.scalars(select(AdExperiment).where(
+            AdExperiment.source_id == source.id, AdExperiment.starts.between(monday(today), today)))
+        for old in previous:
+            if old.arms.get("generation_request") == spec.model_dump():
+                return old
     if spec.variant_asset_ids and (
         not all(load_assets(db, spec.variant_asset_ids)) or spec.variant_asset_ids == source.asset_ids
     ):
@@ -216,6 +233,13 @@ def propose_experiment(db, spec, today, actor):
     )
     db.add(row)
     db.flush()
+    if spec.generate_visual:
+        job = queue_visual(db, settings, spec.generate_visual, today, platform=source.platform,
+                           facts_id=source.facts_id, product=source.product, title=source.campaign,
+                           batch="experiment:" + row.id, create_posts=False)
+        row.arms = row.arms | {"media_job_id": job.id, "generation_request": spec.model_dump(),
+                               "trend_idea": job.brief["trend_idea"]}
+        row.status = "generating"
     audit(db, actor, "experiment_proposed", row.id, {"cap_cents": spec.cap_cents})
     return row
 
@@ -228,8 +252,13 @@ def request_variants(db, settings, row):
     locked_policy(db)
     db.refresh(row)
     source = db.get(Post, row.source_id)
-    if row.status not in {"proposed", "drafted"}:
+    if row.status not in {"proposed", "drafted", "generating"}:
         raise ValueError("Experiment is no longer in draft.")
+    if job_id := row.arms.get("media_job_id"):
+        job = db.get(MediaJob, job_id, populate_existing=True)
+        if not job or job.state != "complete" or not job.output_asset_id:
+            return row
+        row.arms = row.arms | {"variant_asset_ids": [job.output_asset_id]}
     for arm, tags in (("control", row.control), ("variant", row.variant)):
         if arm not in row.arms:
             media = (row.arms.get("variant_asset_ids") if arm == "variant" else None) or source.asset_ids
@@ -247,7 +276,8 @@ def request_variants(db, settings, row):
             p.simulation_only = requires_simulation(db, source)
             p.style_tags = tags | {"experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id}
             row.arms = row.arms | {arm: p.id}
-    row.status = "drafted"
+    if not job_id:
+        row.status = "drafted"
     db.commit()
     for arm in ("control", "variant"):
         p = db.get(Post, row.arms[arm])
@@ -262,7 +292,35 @@ def request_variants(db, settings, row):
             )
         if p.status == "generated":
             run_gate(db, settings, p, live=settings.ai_mode == "live")
+    if job_id:
+        locked_policy(db)
+        db.refresh(row)
+        if row.status in {"generating", "proposed"}:
+            row.status = "drafted"
     return row
+
+
+def finish_generated_variants(db, settings):
+    """Resume the matched split after its durable Studio render completes."""
+    if db.get(Control, 1, populate_existing=True).killed:
+        return
+    ready = select(AdExperiment).join(MediaJob, MediaJob.id == AdExperiment.arms["media_job_id"].as_string()).where(
+        AdExperiment.status == "generating", MediaJob.state == "complete",
+    )
+    for row in db.scalars(ready).all():
+        try:
+            request_variants(db, settings, row)
+            db.commit()
+        except PostConflict:
+            db.rollback()  # Another request is advancing this draft.
+        except ValueError as exc:
+            db.rollback()
+            locked_policy(db)
+            db.refresh(row)
+            if row.status == "generating":
+                row.status = "proposed"
+                audit(db, "worker", "experiment_variants_held", row.id, {"reason": str(exc)[:500]})
+            db.commit()
 
 
 def bind(db, row, control_id, variant_id, audience, actor):

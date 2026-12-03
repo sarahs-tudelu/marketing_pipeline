@@ -11,11 +11,10 @@ from .. import usage
 from ..analytics import published_with_metrics
 from ..db import uid
 from ..facts import headline
-from ..models import Account, FactSheet, Post
-from ..security import Vault
+from ..models import Control, FactSheet, MediaCampaign, Post
+from . import ideas
 from .allocation import monday, plan_week
-from .data import audit, locked_policy
-from .events import signal_id
+from .data import locked_policy
 from .experiments import (
     ExperimentInput,
     conclude,
@@ -25,8 +24,9 @@ from .experiments import (
     request_variants,
     style,
 )
-from .models import AdCreative, AdExperiment, AdLine, AdReport, AdSignal
+from .models import AdCreative, AdExperiment, AdLine, AdReport
 from .review import ReviewInput, allocation_plan, convention_calendar, save_review
+from .trends import recent_signals
 
 
 def allocation_instructions():
@@ -64,10 +64,14 @@ TOOLS = [
     tool(
         "get_playbook", "Read human-approved style guidance.", {"platform": {"type": "string"}}, ["platform"]
     ),
+    dict(name="queue_trend_draft", description="Create an original paid-only Studio image or video outside any campaign, "
+         "grounded in recent signal IDs. Returns its durable media job.", input_schema=ideas.IndependentIdea.model_json_schema()),
+    dict(name="direct_next_campaign", description="Specify a scene for the next batch of an enabled campaign using "
+         "recent signal IDs. The reviewed brief and normal cadence still apply.", input_schema=ideas.CampaignDirection.model_json_schema()),
     dict(
         name="propose_experiment",
         description="Reserve two equal test arms with one changed style tag. copy_brief tells the ad "
-        "writer how the variant's copy carries out that change.",
+        "writer how the variant's copy carries out that change. For a visual test, generate_visual can commission new media.",
         input_schema=ExperimentInput.model_json_schema(),
     ),
     *[
@@ -166,35 +170,6 @@ def performance(db, today):
     }
 
 
-def record_signal(db, source, value, day):
-    db.merge(AdSignal(id=signal_id(source, value), source=source, signal=value[:1500], observed=day))
-
-
-def trends(db, settings, client, today):
-    for platform in ("pinterest", "x"):
-        account = db.get(Account, platform)
-        saved = Vault(settings).decrypt(account.credentials) if account and account.credentials else {}
-        token = saved.get("access_token")
-        if platform == "pinterest":
-            token = settings.ads_pinterest_token.get_secret_value() or token
-            url = f"https://api.pinterest.com/{settings.ads_pinterest_version}/trends/keywords/US/top/growing"
-            params = {"limit": 20}
-        else:
-            url = "https://api.x.com/2/trends/by/woeid/23424977"
-            params = {"max_trends": 20}
-        if not token:
-            continue
-        r = client.get(url, params=params, headers={"Authorization": "Bearer " + token})
-        if r.is_success:
-            data = r.json()
-            for v in data.get("trends", data.get("data", [])):
-                title = v.get("keyword") or v.get("trend_name")
-                if title:
-                    record_signal(db, platform, title, today)
-        else:
-            audit(db, "worker", "trend_read_failed", platform, {"http": r.status_code})
-
-
 def dispatch(db, settings, name, args, today):
     if name == "get_allocation_plan":
         return allocation_plan(db, today)
@@ -203,15 +178,15 @@ def dispatch(db, settings, name, args, today):
     if name == "get_performance":
         return performance(db, today)
     if name == "get_trend_signals":
-        return [
-            {"source": s.source, "signal": s.signal}
-            for s in db.scalars(
-                select(AdSignal)
-                .where(AdSignal.observed >= today - timedelta(days=30))
-                .order_by(AdSignal.observed.desc())
-                .limit(100)
-            )
-        ]
+        return recent_signals(db, today)
+    if name in {"queue_trend_draft", "direct_next_campaign"}:
+        state = locked_policy(db)
+        if state.killed or db.get(Control, 1).killed:
+            raise ValueError("Studio or Ads automation is paused.")
+        if name == "direct_next_campaign":
+            return {"status": ideas.direct_campaign(db, ideas.CampaignDirection.model_validate(args), today)}
+        job = ideas.independent_draft(db, settings, ideas.IndependentIdea.model_validate(args), today)
+        return {"media_job_id": job.id, "status": job.state, "post_id": job.post_id}
     if name == "get_playbook":
         return playbook(db, args["platform"])
     if name in {"propose_experiment", "request_variants", "conclude_experiment", "propose_playbook_change"}:
@@ -219,7 +194,7 @@ def dispatch(db, settings, name, args, today):
         if allocation_plan(db, today)["data_health"]["status"] != "ok":
             raise ValueError("Resolve reporting issues before making experiment changes.")
     if name == "propose_experiment":
-        return {"id": propose_experiment(db, ExperimentInput.model_validate(args), today, "weekly-agent").id}
+        return {"id": propose_experiment(db, ExperimentInput.model_validate(args), today, "weekly-agent", settings=settings).id}
     if name in {"request_variants", "conclude_experiment", "propose_playbook_change"}:
         row = db.get(AdExperiment, args["id"])
         if not row:
@@ -241,7 +216,9 @@ def weekly_agent(db, settings, client, today):
     calendar = convention_calendar(db, today)
     offered = {a["decision_id"]: [a["from"], a["to"]] for a in plan["actions"] if a["eligible_for_review"]}
     db.commit()  # Release the shared rollout lock before the model's network calls.
-    if settings.ai_mode != "live" or not settings.ads_agent_enabled or plan["data_health"]["status"] == "frozen":
+    signals = recent_signals(db, today)
+    if (settings.ai_mode != "live" or not settings.ads_agent_enabled
+            or (plan["data_health"]["status"] == "frozen" and not signals)):
         count = len(calendar["events"])
         summary = (
             f"The planner found {len(offered)} proposed budget {'change' if len(offered) == 1 else 'changes'} "
@@ -263,6 +240,19 @@ def weekly_agent(db, settings, client, today):
 
     stable = {
         "facts": facts.document if facts else {},
+        "trend_signals": signals,
+        "recent_generated_ideas": [
+            {"job_id": j.id, "post_id": j.post_id, "platform": j.platform, "campaign_id": j.campaign_id,
+             "state": j.state, "direction": j.brief["trend_idea"]["direction"]}
+            for j in ideas.recent_jobs(db)
+        ],
+        "enabled_campaigns": [
+            {"id": c.id, "name": c.name, "brief": c.brief.get("prompt"), "product": c.brief.get("product"),
+             "operation": c.brief.get("operation"), "platforms": c.brief.get("platforms"),
+             "pending_direction": c.brief.get("next_trend_direction"),
+             "previous_direction": c.brief.get("last_trend_direction")}
+            for c in db.scalars(select(MediaCampaign).where(MediaCampaign.enabled.is_(True)).order_by(MediaCampaign.id))
+        ],
         "approved_playbooks": {p: playbook(db, p) for p in PLATFORMS},
     }
     system = [

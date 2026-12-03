@@ -361,6 +361,11 @@ def plan_week(db, today):
     else:
         report["issue"] = "Waiting for a budget, registered lines, complete daily spend and CRM coverage."
     row = existing or AdReport(week=week)
+    # Refresh incomplete metrics each day without discarding this week's creative-only review.
+    previous_review = existing.data.get("allocation_review") if existing else None
+    if (not report["ready"] and previous_review and previous_review.get("review_mode") == "agent"
+            and previous_review.get("data_health", {}).get("status") == "frozen"):
+        report["allocation_review"] = previous_review
     row.data = report
     db.add(row)
     db.flush()

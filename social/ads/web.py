@@ -27,6 +27,7 @@ from .data import (
     set_policy,
     tracking,
 )
+from .ideas import recent_jobs
 from .models import (
     AdAudit,
     AdAuthorization,
@@ -42,6 +43,7 @@ from .models import (
 )
 from .platforms import AD_OAUTH, AD_PLATFORMS
 from .providers import AdsAPI
+from .trends import recent_signals, record_signal
 
 TABS = {
     "overview": "Overview", "budgets": "Budgets", "reporting": "Reporting",
@@ -199,6 +201,8 @@ def dashboard(db, settings, tab="overview", days=None):
         "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all() if tab == "activity" else [],
         "action_label": action_label,
         "style_tags": sorted(experiments.STYLE_FIELDS),
+        "trend_signals": recent_signals(db, today) if tab == "experiments" else [],
+        "trend_jobs": recent_jobs(db) if tab == "experiments" else [],
     }
 
 
@@ -483,10 +487,15 @@ def perform(db, settings, action, f, request):
             else:
                 fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin", "copy_brief")
                 assets = [a.strip() for a in f.get("variant_asset_ids", "").split(",") if a.strip()]
+                visual = None
+                if f.get("visual_direction", "").strip():
+                    visual = {"direction": f["visual_direction"].strip(), "format": f.get("visual_format"),
+                              "signal_ids": [f.get("signal_id", "")]}
                 spec = experiments.ExperimentInput.model_validate(
-                    {k: f[k].strip() for k in fields if f.get(k, "").strip()} | {"variant_asset_ids": assets}
+                    {k: f[k].strip() for k in fields if f.get(k, "").strip()} |
+                    {"variant_asset_ids": assets, "generate_visual": visual}
                 )
-            experiments.propose_experiment(db, spec, today, actor)
+            experiments.propose_experiment(db, spec, today, actor, settings=settings)
         elif action in {"variants", "bind", "conclude", "playbook"}:
             e = required(db, AdExperiment, key)
             if action == "variants":
@@ -500,6 +509,6 @@ def perform(db, settings, action, f, request):
         elif action == "approve_playbook":
             experiments.approve_playbook(db, required(db, AdPlaybook, int(key)), actor)
         elif action == "signal":
-            research.record_signal(db, f["source"][:200], f["signal"][:1500], today)
+            record_signal(db, f["source"][:200], f["signal"][:1500], today)
         else:
             raise HTTPException(404)
