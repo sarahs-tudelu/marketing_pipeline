@@ -442,10 +442,9 @@ def refresh_account(db, settings, platform, client=None, force=False):
 
 
 def refresh_all(db, settings):
-    for platform in OAUTH:
-        if platform == "linkedin_ads":
-            continue  # Paid credentials have their own storage and worker.
-        account = db.get(Account, platform)
+    social_oauth = [platform for platform in PLATFORMS if platform in OAUTH]
+    for account in db.scalars(select(Account).where(Account.platform.in_(social_oauth))):
+        platform = account.platform
         expiry = account.refresh_expires_at or account.expires_at
         if expiry and expiry <= now() + timedelta(days=settings.expiry_alert_days):
             alert(

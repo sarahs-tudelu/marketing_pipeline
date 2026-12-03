@@ -6,12 +6,28 @@ from sqlalchemy import event, select
 
 from social.adapters import ADAPTERS
 from social.analytics import collect, fetch, report
-from social.db import now
+from social.db import now, sessions
 from social.gate import evaluate, run_gate
-from social.models import Control, Engagement, Post
+from social.models import Account, Alert, Control, Engagement, Post
 from social.pipeline import publish_due
 from social.scheduler import schedule
-from social.worker import advance_queue
+from social.worker import advance_queue, tick
+
+
+def test_worker_refreshes_social_accounts_and_delivers_due_linkedin_post(db, settings, post, monkeypatch):
+    run_gate(db, settings, post)
+    at = schedule(db, settings, post)
+    assert post.dry_run
+    db.get(Account, "linkedin").expires_at = now() + timedelta(hours=1)
+    db.commit()
+    monkeypatch.setattr("social.pipeline.now", lambda: at)
+
+    tick(sessions(db.get_bind()), settings)
+
+    db.refresh(post)
+    assert db.scalar(select(Alert).where(Alert.kind == "auth_expiry")).message.startswith("linkedin:")
+    assert post.status == "published"
+    assert post.remote_id
 
 
 def test_worker_recovers_acknowledged_post_even_if_rights_later_expire(db, settings, post, assets):
