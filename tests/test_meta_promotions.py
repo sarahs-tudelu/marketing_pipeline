@@ -34,7 +34,7 @@ def promotion(db, settings, post, assets, monkeypatch):
     line = register(
         db,
         LineInput(
-            campaign_id=campaign.id,
+            campaign_ids=[campaign.id],
             platform=post.platform,
             account="120",
             report_id="420",

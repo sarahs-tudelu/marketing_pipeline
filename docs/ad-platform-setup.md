@@ -37,7 +37,7 @@ Sign in to **OpenAI Ads Manager**, select the advertiser, and complete advertise
 ## Register and verify a line
 
 1. Put the listed values in the web and worker environments. The Droplet supports Google Secret Manager references for credentials. OAuth needs the existing `APP_BASE_URL` and `TOKEN_ENCRYPTION_KEY`. Apply the repository's Alembic migration during your normal release. For a first read-only sync, set `ADS_ENABLED=true`, keep `ADS_WRITES_ENABLED=false` and use **Recommend only**. [Configuration reference](configuration.md)
-2. In **Ads Optimizer → Reporting**, open the connections section, authorize the relevant apps, then open **Register an advertising line**. Choose the Studio campaign, enter the current daily budget in dollars and use the IDs below. Start with an active line in the core pool.
+2. In **Ads Optimizer → Reporting**, open the connections section, authorize the relevant apps, then open **Register an advertising line**. Register each provider object once. Leave **All Studio campaigns** ticked, or untick it and choose the campaigns whose ads the line runs; change them later under **Change campaigns** on the line. Enter the current daily budget in dollars and use the IDs below. Start with an active line in the core pool.
 
    | Studio platform | Ad account ID | Reporting object ID and budget object ID |
    | --- | --- | --- |

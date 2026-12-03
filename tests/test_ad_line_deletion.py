@@ -21,7 +21,7 @@ def test_delete_from_reporting_stops_studio_work_and_preserves_history(db, setti
     campaign = MediaCampaign(name="Showroom", brief={})
     db.add(campaign)
     db.flush()
-    spec = LineInput(campaign_id=campaign.id, platform="facebook", account="111", budget_id="222",
+    spec = LineInput(campaign_ids=[campaign.id], platform="facebook", account="111", budget_id="222",
                      report_id="222", daily_cents=1200, currency="USD")
     line = register(db, spec, "admin")
     other = register(db, spec.model_copy(update={"report_id": "333", "budget_id": "333"}), "admin")
@@ -92,7 +92,7 @@ def test_running_report_cannot_reactivate_deleted_youtube_line(db, settings, mon
     campaign = MediaCampaign(name="Video", brief={})
     db.add(campaign)
     db.flush()
-    spec = LineInput(campaign_id=campaign.id, platform="youtube", account="1234567890", budget_id="222",
+    spec = LineInput(campaign_ids=[campaign.id], platform="youtube", account="1234567890", budget_id="222",
                      report_id="222", daily_cents=1200, currency="USD")
     line = register(db, spec, "admin")
     today = now().date()

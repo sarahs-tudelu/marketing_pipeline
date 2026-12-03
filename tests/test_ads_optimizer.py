@@ -64,7 +64,7 @@ def test_duplicate_meta_account_object_and_tracking(db, portfolio):
         register(
             db,
             LineInput(
-                campaign_id=line.campaign_id,
+                campaign_ids=line.campaign_ids,
                 platform="instagram",
                 account="act_" + line.account,
                 report_id=line.report_id,
@@ -78,7 +78,7 @@ def test_duplicate_meta_account_object_and_tracking(db, portfolio):
         register(
             db,
             LineInput(
-                campaign_id=line.campaign_id,
+                campaign_ids=line.campaign_ids,
                 platform="facebook",
                 account=line.account,
                 report_id="act_" + line.account,
@@ -174,7 +174,7 @@ def test_closed_event_pauses_once_after_rollout(db, settings, portfolio):
     line = register(
         db,
         LineInput(
-            campaign_id=db.scalar(select(MediaCampaign.id)),
+            campaign_ids=[db.scalar(select(MediaCampaign.id))],
             platform="facebook",
             account="123",
             report_id="444",
@@ -618,7 +618,7 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
     line = register(
         db,
         LineInput(
-            campaign_id=campaign.id,
+            campaign_ids=[campaign.id],
             platform=platform,
             account="100",
             report_id="9",

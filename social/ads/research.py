@@ -119,8 +119,8 @@ def performance(db, today):
         }
         for e in db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100))
     ]
-    from ..models import MediaCampaign
     from .allocation import totals
+    from .data import campaign_names
 
     paid_lines = []
     for line in db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None))):
@@ -138,7 +138,7 @@ def performance(db, today):
                 "line": line.id,
                 "platform": line.platform,
                 "pool": line.pool,
-                "campaign": db.get(MediaCampaign, line.campaign_id).name,
+                "campaigns": campaign_names(db, line.campaign_ids),
                 "location": line.location,
                 "event_id": line.event_id,
                 "metrics": observed,

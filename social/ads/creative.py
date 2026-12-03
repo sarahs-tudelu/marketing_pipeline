@@ -18,6 +18,9 @@ from . import meta_promotions
 from .data import audit, locked_policy, require_registered
 from .models import AdCreative, AdEvent, AdLine
 
+NOT_CARRIED = ("This line doesn't run the post's Studio campaign. Add the campaign with Change campaigns "
+               "on the Reporting tab, or choose another line.")
+
 
 def post_id(db, p):
     available = db.get(PostAvailability, p.id)
@@ -113,11 +116,10 @@ def from_studio_post(db, source, actor):
 
 
 def campaign_membership(db, posts):
-    """A converted ad can inherit the campaign that generated its social source."""
+    """An ad made from a social post inherits the campaign that generated the post."""
     post_sources = {}
     for post in posts:
-        tags = post.style_tags or {}
-        source = tags.get("source_post_id") if tags.get("studio_ad") else None
+        source = (post.style_tags or {}).get("source_post_id") if post.ad_only else None
         post_sources[post.id] = source or post.id
     owners = {}
     for post_id, campaign_id in db.execute(
@@ -129,6 +131,23 @@ def campaign_membership(db, posts):
     return {key: owners.get(key, set()) | owners.get(source, set()) for key, source in post_sources.items()}
 
 
+def carries(db, line, post, campaigns=None):
+    """Whether the line runs ads from the post's Studio campaign.
+
+    `campaigns` is the post's entry from campaign_membership, when the caller already has it.
+    """
+    if not line.campaign_ids:
+        return True
+    campaigns = campaign_membership(db, [post])[post.id] if campaigns is None else campaigns
+    if campaigns:
+        return bool(campaigns & set(line.campaign_ids))
+    if post.ad_only and (post.style_tags or {}).get("studio_ad"):
+        return True  # An ad written straight from an idea belongs to no campaign.
+    # Older posts carry only the campaign's name. A name shared by two campaigns can't be placed.
+    named = db.scalars(select(MediaCampaign.id).where(MediaCampaign.name == post.campaign)).all()
+    return len(named) == 1 and named[0] in line.campaign_ids
+
+
 def propose(db, line, p, actor, *, promotion=None):
     locked_policy(db)
     require_registered(db, line)
@@ -138,16 +157,8 @@ def propose(db, line, p, actor, *, promotion=None):
     if promotion:
         if promotion.post_id != p.id or promotion.line_id != line.id:
             raise ValueError("Automatic promotion destination changed.")
-    else:
-        jobs = campaign_membership(db, [p])[p.id]
-        if (jobs and line.campaign_id not in jobs) or (
-            not jobs and not studio_ad and p.campaign != db.get(MediaCampaign, line.campaign_id).name
-        ):
-            raise ValueError("The post belongs to a different Studio campaign.")
-        if not jobs and not studio_ad and len(db.scalars(
-            select(MediaCampaign.id).where(MediaCampaign.name == p.campaign)
-        ).all()) != 1:
-            raise ValueError("This historical campaign name matches multiple Studio campaigns.")
+    elif not carries(db, line, p):
+        raise ValueError(NOT_CARRIED)
     if p.ad_only:
         if requires_simulation(db, p):
             raise ValueError("This Studio post is marked for internal use.")
@@ -464,12 +475,12 @@ def event_draft(db, settings, line, source, actor):
     flight = next((f for f in event_flights(db, now().date()) if f["id"] == line.event_id), None)
     if not flight or not flight["budget_cents"] or line.network not in flight["targeting"]:
         raise ValueError("A confirmed, funded event flight with verified targeting is required.")
-    from ..models import MediaCampaign
-
+    if not carries(db, line, source):
+        raise ValueError(NOT_CARRIED)
     p = draft(
         db,
         line.platform,
-        db.get(MediaCampaign, line.campaign_id).name,
+        source.campaign,
         source.asset_ids,
         source.facts_id,
         source.product,

@@ -32,7 +32,7 @@ def line_for(db, platform, account, reporting):
     line = register(
         db,
         LineInput(
-            campaign_id=campaign.id,
+            campaign_ids=[campaign.id],
             platform=platform,
             account=account,
             report_id=reporting,
@@ -164,7 +164,7 @@ def test_account_lookup_returns_registration_ids(db, settings, monkeypatch):
 
 def test_amazon_is_not_an_ad_platform(db):
     assert "amazon" not in AD_PLATFORMS and "amazon_ads" not in connections.OAUTH
-    with pytest.raises(ValueError, match="Select a Studio campaign and platform"):
+    with pytest.raises(ValueError, match="Select a platform"):
         line_for(db, "amazon", "120", "42")
 
 

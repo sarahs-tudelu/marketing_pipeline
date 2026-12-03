@@ -106,7 +106,7 @@ def test_experiment_stop_and_human_playbook(db, sample):
         line = register(
             db,
             LineInput(
-                campaign_id=db.scalar(select(MediaCampaign.id)),
+                campaign_ids=[db.scalar(select(MediaCampaign.id))],
                 platform=e.platform,
                 account="test",
                 report_id=str(300 + i),
@@ -354,7 +354,7 @@ def test_create_and_verify_paused_promotions(db, settings, post, platform):
     line = register(
         db,
         LineInput(
-            campaign_id=campaign.id,
+            campaign_ids=[campaign.id],
             platform=platform,
             account="100",
             report_id="30",

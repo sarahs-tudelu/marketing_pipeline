@@ -265,7 +265,7 @@ def stage(db, settings, spec, actor, client):
         row = register(
             db,
             LineInput(
-                campaign_id=spec.campaign_id,
+                campaign_ids=[spec.campaign_id],
                 platform=spec.platform,
                 account=plan["account"],
                 report_id=report_id or remote,

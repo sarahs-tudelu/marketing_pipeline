@@ -270,7 +270,7 @@ def bind(db, row, control_id, variant_id, audience, actor):
     db.refresh(row)
     if row.status != "drafted" or control_id == variant_id or not audience.strip():
         raise ValueError("Assign two distinct testing lines and a shared audience.")
-    from ..models import MediaCampaign
+    from .creative import carries
 
     for arm, key in (("control", control_id), ("variant", variant_id)):
         line, p = db.get(AdLine, key, populate_existing=True), db.get(Post, row.arms[arm])
@@ -279,10 +279,10 @@ def bind(db, row, control_id, variant_id, audience, actor):
             or line.pool != "test"
             or line.platform != row.platform
             or not line.active
-            or db.get(MediaCampaign, line.campaign_id).name != p.campaign
             or p.status not in {"approved", "awaiting_review"}
+            or not carries(db, line, p)
         ):
-            raise ValueError("Use reviewed creatives and dedicated test lines for the same Studio campaign.")
+            raise ValueError("Use reviewed creatives and dedicated test lines that run their Studio campaign.")
         if set(p.fact_ids) != set(db.get(Post, row.source_id).fact_ids):
             raise ValueError("Both arms must use the same approved facts and message.")
     a, b = db.get(AdLine, control_id), db.get(AdLine, variant_id)

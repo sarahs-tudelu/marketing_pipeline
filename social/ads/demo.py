@@ -46,7 +46,7 @@ def seed(db, settings, today):
         line = register(
             db,
             LineInput(
-                campaign_id=c.id,
+                campaign_ids=[c.id],
                 platform=platform,
                 account="sample",
                 report_id=str(100 + i),

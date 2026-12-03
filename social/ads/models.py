@@ -52,7 +52,8 @@ class AdLine(Base):
               sqlite_where=text("deleted_at IS NULL"), postgresql_where=text("deleted_at IS NULL")),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("media_campaigns.id"))
+    # Studio campaigns whose ads the line runs. An empty list runs every Studio campaign, new ones included.
+    campaign_ids: Mapped[list] = mapped_column(JSON, default=list)
     platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
     network: Mapped[str] = mapped_column(String(20))
     account: Mapped[str] = mapped_column(String(100))

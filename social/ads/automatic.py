@@ -114,6 +114,8 @@ def authorize(db, settings, job, line):
     if db.scalar(select(manually_managed(line.id, job.source_id))):
         raise PromotionHeld("This source already has a separately managed promotion on the destination.")
     source = db.get(Post, job.source_id, populate_existing=True)
+    if not creative.carries(db, line, source):
+        raise PromotionHeld("The destination line no longer runs this post's Studio campaign.")
     assets = load_assets(db, source.asset_ids)
     if (source.platform != job.platform or not creative.eligible(db, source, now(), require_cta=False)
             or creative.paid_checks(db, source, line, assets) or content_digest(source, assets) != job.source_digest):
@@ -157,7 +159,7 @@ def discover(db, settings):
         ).order_by(Post.published_at.desc(), Post.id).execution_options(yield_per=50)
         queued = 0
         for source in db.scalars(query):
-            if not creative.eligible(db, source, at, require_cta=False):
+            if not creative.carries(db, line, source) or not creative.eligible(db, source, at, require_cta=False):
                 continue
             assets = load_assets(db, source.asset_ids)
             if creative.paid_checks(db, source, line, assets):

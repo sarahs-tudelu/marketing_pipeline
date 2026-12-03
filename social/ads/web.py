@@ -23,6 +23,7 @@ from .data import (
     locked_policy,
     policy,
     register,
+    set_line_campaigns,
     set_policy,
     tracking,
 )
@@ -57,6 +58,7 @@ def required(db, model, key):
 # Activity log wording for the recorded action codes.
 ACTIONS = {
     "delete_line": "Advertising line deleted from Studio",
+    "line_campaigns": "Line campaigns changed",
     "allocation_review": "Weekly review saved",
     "budget_claim": "Budget change sent",
     "budget_unverified": "Budget change unconfirmed",
@@ -141,7 +143,7 @@ def dashboard(db, settings, tab="overview", days=None):
         for post in drafts:
             campaign_ids = memberships[post.id]
             matching = [line for line in lines if line.platform == post.platform and line.pool == "core"
-                        and (not campaign_ids or line.campaign_id in campaign_ids)]
+                        and creative.carries(db, line, post, campaign_ids)]
             studio_ads.append((post, matching))
     return {
         "tabs": TABS,
@@ -256,7 +258,7 @@ def install(app, settings, db_session, csrf):
             "creative": row.id,
             "platform": p.platform,
             "ad_only": p.ad_only,
-            "campaign_id": line.campaign_id,
+            "campaign": p.campaign,
             "ad_group": line.report_id,
             "account": line.account,
             "post_reference": creative.post_id(db, p),
@@ -316,11 +318,21 @@ def usd_cents(value):
     return str(int((amount * 100).to_integral_value(ROUND_HALF_UP))) if amount.is_finite() else text
 
 
+def campaign_choice(f):
+    """The campaigns ticked on a line form. All Studio campaigns is stored as an empty list."""
+    if f.get("all_campaigns"):
+        return []
+    if not f.get("campaign_ids"):
+        raise ValueError("Choose the Studio campaigns this line runs, or tick All Studio campaigns.")
+    return f["campaign_ids"]
+
+
 async def _form(request: Request):
     form = await request.form()
     values = dict(form)
     if "stage_choice" in form:
         values["stages"] = ",".join(form.getlist("stage_choice"))
+    values["campaign_ids"] = form.getlist("campaign_ids")
     # Amounts are entered in dollars; the optimizer stores USD cents.
     for key in [k for k in values if k.startswith("usd_")]:
         values[key.removeprefix("usd_")] = usd_cents(values.pop(key))
@@ -346,10 +358,14 @@ def perform(db, settings, action, f, request):
                 db,
                 LineInput.model_validate(
                     {k: v for k, v in f.items() if k in LineInput.model_fields and v != ""}
+                    | {"campaign_ids": campaign_choice(f)}
                 ),
                 actor,
             )
             return "Registered line " + row.id
+        elif action == "line_campaigns":
+            set_line_campaigns(db, key, campaign_choice(f), actor)
+            return "Line campaigns saved."
         elif action == "delete_line":
             delete_line(db, key, actor)
             return "Advertising line deleted from Studio."

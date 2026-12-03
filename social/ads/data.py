@@ -45,7 +45,8 @@ class PolicyInput(Input):
 
 
 class LineInput(Input):
-    campaign_id: str
+    # Studio campaigns whose ads the line runs; empty runs all of them.
+    campaign_ids: list[str] = Field(default_factory=list, max_length=500)
     platform: str
     account: Identifier
     report_id: Identifier
@@ -112,10 +113,26 @@ def set_policy(db, values, actor, today):
     audit(db, actor, "policy", "ads", values.model_dump())
 
 
+def chosen_campaigns(db, ids):
+    """Known Studio campaign IDs without repeats. An empty choice means every Studio campaign."""
+    ids = list(dict.fromkeys(ids))
+    if ids and len(db.scalars(select(MediaCampaign.id).where(MediaCampaign.id.in_(ids))).all()) != len(ids):
+        raise ValueError("Select Studio campaigns from the list.")
+    return ids
+
+
+def campaign_names(db, ids):
+    if not ids:
+        return ["All Studio campaigns"]
+    names = dict(db.execute(select(MediaCampaign.id, MediaCampaign.name).where(MediaCampaign.id.in_(ids))).all())
+    return [names.get(key, "Unknown campaign") for key in ids]
+
+
 def register(db, spec, actor):
     locked_policy(db)
-    if spec.platform not in AD_PLATFORMS or not db.get(MediaCampaign, spec.campaign_id):
-        raise ValueError("Select a Studio campaign and platform.")
+    if spec.platform not in AD_PLATFORMS:
+        raise ValueError("Select a platform.")
+    spec = spec.model_copy(update={"campaign_ids": chosen_campaigns(db, spec.campaign_ids)})
     if (spec.pool == "event") != bool(spec.event_id):
         raise ValueError("An event line requires its event.")
     if spec.event_id and (not db.get(AdEvent, spec.event_id) or not spec.location):
@@ -158,6 +175,18 @@ def register(db, spec, actor):
     db.flush()
     audit(db, actor, "register", row.id)
     return row
+
+
+def set_line_campaigns(db, key, ids, actor):
+    """Change which Studio campaigns a line runs. Ads already on the line keep running at the provider."""
+    locked_policy(db)
+    line = db.get(AdLine, key, populate_existing=True)
+    if not line or line.deleted_at is not None:
+        raise ValueError("Advertising line not found.")
+    ids = chosen_campaigns(db, ids)
+    if ids != line.campaign_ids:
+        line.campaign_ids = ids
+        audit(db, actor, "line_campaigns", key, {"campaigns": campaign_names(db, ids)})
 
 
 def require_registered(db, line):

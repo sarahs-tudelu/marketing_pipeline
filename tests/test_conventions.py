@@ -112,7 +112,7 @@ def spec(db, post, assets):
     campaign = MediaCampaign(name=post.campaign, brief={})
     db.add(campaign)
     db.flush()
-    line = AdLine(campaign_id=campaign.id, account="111", platform="facebook", network="meta",
+    line = AdLine(campaign_ids=[campaign.id], account="111", platform="facebook", network="meta",
                   report_id="444", budget_id="444", daily_cents=500)
     db.add(line)
     db.flush()

@@ -167,7 +167,7 @@ def allocation_plan(db, today):
             {
                 "decision_id": decision.id,
                 "entity_id": line.id,
-                "campaign_id": line.campaign_id,
+                "campaign_ids": line.campaign_ids,
                 "platform": line.platform,
                 "network": line.network,
                 "location": line.location,

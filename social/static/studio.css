@@ -325,6 +325,10 @@ section>.ads-lead{margin:-12px 0 18px}
 .ads-inline input{width:110px;margin-top:4px;padding:6px 10px;font-size:13.5px}
 .ads-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 18px}
 .ads-grid label small{font-weight:400}
+/* With All ticked, the individual campaigns don't apply. */
+.campaign-choices{margin:12px 0}
+.campaign-choices:has([name=all_campaigns]:checked) label:has([name=campaign_ids]){opacity:.55}
+.ads-table .campaign-choices{min-width:220px}
 .ads-list{margin:8px 0 16px;padding-left:20px;line-height:1.6}
 .ads-list li{margin:4px 0}
 .banner .ads-list{flex-basis:100%;margin:0}

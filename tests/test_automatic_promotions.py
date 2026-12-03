@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from social import gate, pipeline
 from social.ads import automatic, creative, trafficking
-from social.ads.data import LineInput, policy, register
+from social.ads.data import LineInput, policy, register, set_line_campaigns
 from social.ads.models import AdCreative, PostPromotion, PromotionRule
 from social.ads.providers import AdsAPI
 from social.app import create_app
@@ -50,9 +50,10 @@ def setup(db, settings, post, assets, monkeypatch):
     db.get(Account, "instagram").external_id = "13"
     db.get(Account, "linkedin").external_id = "urn:li:organization:14"
 
-    def setup_line(platform, mode="original", selection="published"):
-        line = register(db, LineInput(campaign_id=campaign.id, platform=platform, account="10", report_id="20",
-                        budget_id="20", daily_cents=200, currency="USD"), "admin")
+    def setup_line(platform, mode="original", selection="published", campaign_ids=()):
+        # By default the destination runs every Studio campaign.
+        line = register(db, LineInput(campaign_ids=list(campaign_ids), platform=platform, account="10",
+                        report_id="20", budget_id="20", daily_cents=200, currency="USD"), "admin")
         post.platform = platform
         post.remote_id = "urn:li:share:43" if platform == "linkedin" else "43"
         if platform == "tiktok":
@@ -63,6 +64,7 @@ def setup(db, settings, post, assets, monkeypatch):
         db.commit()
         return line, rule
 
+    setup_line.other_campaign = campaign
     return setup_line
 
 
@@ -207,9 +209,9 @@ def test_measured_mode_and_manual_promotions(db, settings, post, setup):
     assert db.scalar(select(PostPromotion)).source_id == post.id
 
 
-@pytest.mark.parametrize("block", ["disabled", "stopped", "budget", "removed", "changed"])
+@pytest.mark.parametrize("block", ["disabled", "stopped", "budget", "removed", "changed", "campaigns"])
 def test_pending_job_respects_current_content_and_authorization(db, settings, post, assets, setup, monkeypatch, block):
-    _, rule = setup("linkedin")
+    line, rule = setup("linkedin")
     automatic.discover(db, settings)
     db.commit()
     api = Advertiser("linkedin")
@@ -221,6 +223,8 @@ def test_pending_job_respects_current_content_and_authorization(db, settings, po
         assets[0].removed_at = now()
     elif block == "changed":
         post.caption += " Updated."
+    elif block == "campaigns":
+        set_line_campaigns(db, line.id, [setup.other_campaign.id], "admin")
     else:
         api.daily = 201
     db.commit()
@@ -230,6 +234,20 @@ def test_pending_job_respects_current_content_and_authorization(db, settings, po
         assert job.status == "cancelled"
     if block == "stopped":
         assert job.attempts == 0
+    if block == "campaigns":
+        assert job.status == "held" and "no longer runs" in job.detail
+
+
+def test_destination_promotes_only_the_campaigns_its_line_runs(db, settings, post, setup):
+    line, _ = setup("linkedin", campaign_ids=[setup.other_campaign.id])
+    automatic.discover(db, settings)
+    assert not db.scalar(select(PostPromotion))
+    own = MediaCampaign(name=post.campaign, brief={})
+    db.add(own)
+    db.flush()
+    set_line_campaigns(db, line.id, [setup.other_campaign.id, own.id], "admin")
+    automatic.discover(db, settings)
+    assert db.scalar(select(PostPromotion)).source_id == post.id
 
 
 def test_worker_recovers_lost_meta_response_without_buying_another_ad(db, settings, setup, monkeypatch):

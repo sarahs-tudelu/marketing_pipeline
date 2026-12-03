@@ -28,7 +28,7 @@ def test_overview_download_matches_its_selected_period_and_handles_csv_text(db, 
     seed(db, settings, today)
     line = db.scalars(select(AdLine)).first()
     name = '=Example, "Café"'
-    db.get(MediaCampaign, line.campaign_id).name = name
+    db.get(MediaCampaign, line.campaign_ids[0]).name = name
     line.pool, line.active = "event", False
     day = today - timedelta(days=7)
     detail = db.get(AdDay, (line.id, day))
@@ -48,7 +48,7 @@ def test_overview_download_matches_its_selected_period_and_handles_csv_text(db, 
         spend = sum(Decimal(row["Spend (USD)"]) for row in report)
         assert spend * 100 == insights.overview(db, policy(db), today, 7)["current"]["spend"]
         row = next(r for r in report if r["Advertising line ID"] == line.id and r["Date (UTC)"] == day.isoformat())
-        assert row["Studio campaign"] == "'" + name
+        assert row["Studio campaigns"] == "'" + name
         assert (row["Budget pool"], row["Spend (USD)"], row["Platform conversions"]) == ("event", "1.23", "0.5")
         assert row["Provider reporting ID"] == line.report_id
         assert row["Impressions"] == str(detail.impressions) and row["Clicks"] == str(detail.clicks)
