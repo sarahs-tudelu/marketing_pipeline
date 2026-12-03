@@ -21,7 +21,7 @@
   {% else %}<tr><td colspan="6" class="muted">Register an existing USD ad account line against a Studio campaign.</td></tr>{% endfor %}
   </tbody></table></div>
   <details><summary>Register an advertising line</summary><form method="post" action="/forms/ads/line">{{ token() }}
-    <p class="muted">Use an existing line in a USD ad account. Enter its current daily budget exactly as the platform shows it. On X, use the line item for reporting and its dedicated campaign for budgeting. For Google, YouTube, Microsoft and ChatGPT enter the campaign ID in both ID fields. For Reddit use the ad group ID in both. YouTube Video campaign budgets are managed in Google Ads.</p>
+    <p class="muted">Use an existing line in a USD ad account. Enter its current daily budget exactly as the platform shows it. For Facebook and Instagram, enter the ad set ID in both ID fields; it differs from the ad account ID. On X, use the line item for reporting and its dedicated campaign for budgeting. For Google, YouTube, Microsoft and ChatGPT enter the campaign ID in both ID fields. For Reddit use the ad group ID in both. YouTube Video campaign budgets are managed in Google Ads.</p>
     <div class="ads-grid">
     <label>Studio campaign<select name="campaign_id" required>{% for c in ads.campaigns %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
     <label>Platform<select name="platform">{% for pl in ads.ad_platforms %}<option value="{{ pl }}">{{ pl|platform }}</option>{% endfor %}</select></label>

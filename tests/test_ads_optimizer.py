@@ -74,6 +74,20 @@ def test_duplicate_meta_account_object_and_tracking(db, portfolio):
             ),
             "admin",
         )
+    with pytest.raises(ValueError, match="ad set ID in both ID fields"):
+        register(
+            db,
+            LineInput(
+                campaign_id=line.campaign_id,
+                platform="facebook",
+                account=line.account,
+                report_id="act_" + line.account,
+                budget_id="act_" + line.account,
+                daily_cents=1,
+                currency="USD",
+            ),
+            "admin",
+        )
     url = tracking(line, "https://tudelu.com/contact?utm_campaign=old&product=canopy#form", "creative")
     assert parse_qs(urlsplit(url).query)["utm_campaign"] == [line.id]
     assert "product=canopy" in url and url.endswith("#form")

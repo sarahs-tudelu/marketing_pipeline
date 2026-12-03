@@ -41,6 +41,7 @@ Sign in to **OpenAI Ads Manager**, select the advertiser, and complete advertise
 
    | Studio platform | Ad account ID | Reporting object ID and budget object ID |
    | --- | --- | --- |
+   | Facebook or Instagram | Meta ad account ID, with or without `act_` | Same ad set ID in both fields. It differs from the ad account ID: in Ads Manager, open **Ad sets** and add the **Ad set ID** column. The ad set needs its own daily budget. |
    | Google Ads | Advertiser customer ID | Same campaign ID in both fields. Budget management requires a dedicated daily budget. |
    | YouTube Ads | Google Ads advertiser customer ID | Same Video campaign ID in both fields. Core reporting only. |
    | Microsoft Advertising | Numeric advertising account ID | Same Search campaign ID in both fields. |

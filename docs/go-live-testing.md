@@ -49,7 +49,7 @@ The Optimizer only recommends at this stage. Nothing changes on the ad platforms
 
    Copy the variables the Droplet template is missing (`ADS_X_*`, `ADS_TIKTOK_*`, `ADS_PINTEREST_TOKEN`, `ADS_CRM_FEED_*`, `ADS_PREDICTHQ_TOKEN`) from `.env.example`.
 2. Create a Studio campaign. Each advertising line belongs to one.
-3. **Ads Optimizer → Reporting → Register an advertising line**: enter each existing ad set, campaign or line item with its current daily budget. On X, enter the line item for reporting and its campaign for budgeting. On every other network, the two IDs are the same.
+3. **Ads Optimizer → Reporting → Register an advertising line**: enter each existing ad set, campaign or line item with its current daily budget. On X, enter the line item for reporting and its campaign for budgeting. On every other network, the reporting and budget IDs are the same; on Meta both are the ad set ID, which differs from the ad account ID.
 4. **Reporting → Qualified leads from Tudelu CRM**: choose the stages Sales counts as qualified. A session import covers through yesterday. Weekly runs without anyone signed in need `ADS_CRM_FEED_URL` and `ADS_CRM_FEED_TOKEN`.
 5. **Budgets → Edit budget and rollout**: set the amounts (see [Choosing the budget](#choosing-the-budget)) and keep **Recommend only**.
 6. Choose **Refresh provider metrics**, then **Calculate allocation**, then **Run weekly analysis**. **Overview** now draws spend, leads, cost per lead and month pacing. For two weeks, enter **Your daily budget** beside each proposal so you can compare your choices with the Optimizer's.

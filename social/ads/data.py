@@ -125,6 +125,8 @@ def register(db, spec, actor):
         raise ValueError("YouTube Video campaigns support reporting in the core pool.")
     if network == "meta":
         spec = spec.model_copy(update={"account": spec.account.removeprefix("act_")})
+        if spec.account in {spec.report_id.removeprefix("act_"), spec.budget_id.removeprefix("act_")}:
+            raise ValueError("For Meta, enter the ad set ID in both ID fields, not the ad account ID.")
     if network != "x" and spec.report_id != spec.budget_id:
         raise ValueError("Budget and reporting IDs must identify the same line.")
     if db.scalar(
