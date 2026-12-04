@@ -1,10 +1,11 @@
 """Shared campaign registration, reporting dates and first-party paid attribution."""
 
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy import select, update
 
 from ..db import now
@@ -26,6 +27,11 @@ from .platforms import AD_PLATFORMS, PAID_ONLY
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")]
 Money = Annotated[int, Field(ge=0, le=2_000_000_000)]
+# Separators and invisible marks that can accompany a customer ID copied from a browser.
+GOOGLE_ID_FORMATTING = re.compile(
+    r"[-\s\u2010-\u2015\u2212"  # Hyphens, spaces and dash variants
+    r"\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]"  # Zero-width and direction marks
+)
 
 
 class Input(BaseModel):
@@ -56,6 +62,20 @@ class LineInput(Input):
     pool: Literal["core", "event", "test"] = "core"
     event_id: str | None = None
     location: str = Field("", max_length=200)
+
+    @field_validator("account", mode="before")
+    @classmethod
+    def google_customer_id(cls, value, info: ValidationInfo):
+        if info.data.get("platform") not in {"google", "youtube"}:
+            return value
+        message = "Enter the advertiser's 10-digit Google Ads customer ID in Ad account ID (for example, 123-456-7890)."
+        if isinstance(value, str):
+            digits = GOOGLE_ID_FORMATTING.sub("", value)
+            if digits.isascii() and digits.isdigit():
+                if len(digits) == 10:
+                    return digits
+                raise ValueError(f"{message} The field contains {len(digits)} digits.")
+        raise ValueError(f"{message} Use digits 0–9, with optional spaces or dashes.")
 
 
 class DayInput(Input):
@@ -140,10 +160,6 @@ def register(db, spec, actor):
     network = "meta" if spec.platform in ("facebook", "instagram") else spec.platform
     if spec.platform in {"google", "youtube"}:
         network = "google"
-        account = spec.account.replace("-", "")
-        if len(account) != 10 or not account.isascii() or not account.isdigit():
-            raise ValueError("Enter the 10-digit Google Ads customer ID.")
-        spec = spec.model_copy(update={"account": account})
     if spec.platform in {"google", "youtube", "microsoft", "reddit"}:
         ids = [spec.report_id, spec.budget_id]
         if spec.platform == "microsoft":

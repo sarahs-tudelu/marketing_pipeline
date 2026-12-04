@@ -82,6 +82,28 @@ def test_register_and_change_line_campaigns_from_reporting(db, settings, campaig
         assert "Line campaigns changed" in client.get("/admin/ads?tab=activity").text
 
 
+@pytest.mark.parametrize(("platform", "account"), [
+    ("google", "1234567890"),
+    ("youtube", "\u200e123\u2011456\u20117890\u00a0"),
+])
+def test_google_customer_id_in_reporting_form(db, settings, platform, account):
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/admin/ads?tab=reporting").text
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        form = {"csrf": csrf, "tab": "reporting", "platform": platform, "report_id": "42", "budget_id": "42",
+                "usd_daily_cents": "10", "currency": "USD", "all_campaigns": "1"}
+        page = client.post("/forms/ads/line", data=form | {"account": account}).text
+        assert "Registered line " in page
+        assert db.scalar(select(AdLine.account)) == "1234567890"
+
+        page = client.post("/forms/ads/line", data=form | {"account": "user@example.com"}).text
+        assert "10-digit Google Ads customer ID" in page
+        assert "should match pattern" not in page
+
+        page = client.post("/forms/ads/line", data=form | {"account": "123-456-789"}).text
+        assert "The field contains 9 digits." in page
+
+
 def test_migration_keeps_each_line_campaign_and_opens_promotion_destinations(settings):
     cfg = Config("alembic.ini")
     engine = make_engine(settings.database_dsn)
