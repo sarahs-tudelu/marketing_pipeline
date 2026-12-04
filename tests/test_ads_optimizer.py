@@ -846,11 +846,11 @@ def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
     db.commit()
     with TestClient(create_app(settings)) as client:
         studio = client.get("/").text
-        assert '/admin/ads' in studio and '/admin/usage' not in studio and '/admin/analytics' not in studio
+        assert '/admin/ads' in studio and '/admin/usage' not in studio and '/admin/analytics' in studio
         assert "Event budget reached" not in studio and "Check the post queue" in studio
         activity = client.get("/admin/ads?tab=activity").text
         assert "Event budget reached" in activity and "Check the post queue" not in activity
-        sections = {"overview": "ads-review", "budgets": "ads-controls", "reporting": "ads-lines",
+        sections = {"overview": "ads-review", "campaigns": "ads-campaigns", "budgets": "ads-controls", "reporting": "ads-lines",
                     "creative": "ads-creative", "events": "ads-conventions", "experiments": "ads-experiments",
                     "activity": "ads-activity"}
         for tab, section in sections.items():
@@ -858,4 +858,5 @@ def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
             assert page.status_code == 200 and f'id="{section}"' in page.text
             assert all(f'id="{other}"' not in page.text for other in sections.values() if other != section)
             assert '/forms/control' not in page.text and '<summary>' in page.text
+            assert '/admin/analytics' not in page.text  # Post performance lives in Social Studio.
         assert 'id="ads-review"' in client.get("/admin/ads?tab=unknown").text

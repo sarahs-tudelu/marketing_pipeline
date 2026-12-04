@@ -234,6 +234,187 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
     }
 
 
+def _results(spend, impressions, clicks, conversions, crm_leads, leads, total_spend):
+    """Delivery and conversion figures for one advertising line, or for several added together."""
+    return {
+        "spend": spend,
+        "impressions": impressions,
+        "clicks": clicks,
+        "conversions": conversions,
+        "crm_leads": crm_leads,
+        "leads": leads,
+        "ctr": _ratio(clicks, impressions),
+        "cpc": _ratio(spend, clicks),
+        "cpm": _ratio(spend * 1000, impressions),
+        "cost_per_conversion": _ratio(spend, conversions),
+        "cpl": _ratio(spend, leads),
+        "spend_share": _ratio(spend, total_spend),
+    }
+
+
+def _availability(state, lines, today, start, end):
+    """How far platform reporting and CRM leads reach, so the page can say which figures are still to come."""
+    current = [line for line in lines if line.deleted_at is None and line.active]
+    return {
+        "behind": [line for line in current if not line.through or line.through < end],
+        "crm_through": state.crm_through,
+        "crm_complete": bool(state.crm_through and state.crm_through >= end),
+        # Leads touched from this day on may still reach a qualified stage in the CRM.
+        "maturing_from": max(today - timedelta(days=state.lag_days), start),
+        "maturing": today - timedelta(days=state.lag_days) <= end,
+    }
+
+
+def campaigns(db, state, today, days=DEFAULT_PERIOD):
+    """Spend, delivery and conversions for each advertising line over the period ending yesterday.
+
+    Each line is one ad set, campaign or line item on its platform. A line deleted from Studio stays
+    listed while it has results in the period, so the totals match the overview.
+    """
+    end = today - timedelta(days=1)
+    start = end - timedelta(days=days - 1)
+    delivery = {
+        line_id: (spend or 0, impressions or 0, clicks or 0, conversions or 0)
+        for line_id, spend, impressions, clicks, conversions in db.execute(
+            select(
+                AdDay.line_id,
+                func.sum(AdDay.spend),
+                func.sum(AdDay.impressions),
+                func.sum(AdDay.clicks),
+                func.sum(AdDay.conversions),
+            )
+            .where(AdDay.day.between(start, end))
+            .group_by(AdDay.line_id)
+        )
+    }
+    leads = defaultdict(lambda: [0, 0])  # line -> [CRM leads, qualified leads]
+    for line_id, qualified, count in db.execute(
+        select(AdLead.line_id, AdLead.qualified, func.count())
+        .where(AdLead.line_id.is_not(None), AdLead.day.between(start, end))
+        .group_by(AdLead.line_id, AdLead.qualified)
+    ):
+        leads[line_id][0] += count
+        leads[line_id][1] += count if qualified else 0
+    shown = {line.id: line for line in db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None)))}
+    history = (delivery.keys() | leads.keys()) - shown.keys()
+    if history:
+        shown.update((line.id, line) for line in db.scalars(select(AdLine).where(AdLine.id.in_(history))))
+    total_spend = sum(row[0] for row in delivery.values())
+    rows = []
+    for line in shown.values():
+        row = _results(*delivery.get(line.id, (0, 0, 0, 0)), *leads.get(line.id, (0, 0)), total_spend)
+        rows.append(row | {"line": line, "reported": line.id in delivery})
+    rows.sort(key=lambda r: (not r["reported"], -r["spend"], r["line"].platform, r["line"].report_id))
+    totals = _results(*(sum(r[k] for r in rows) for k in ("spend", "impressions", "clicks", "conversions", "crm_leads", "leads")),
+                      total_spend)
+    return {
+        "days": days,
+        "periods": PERIODS,
+        "start": start,
+        "end": end,
+        "rows": rows,
+        "totals": totals,
+        "data": _availability(state, list(shown.values()), today, start, end),
+    }
+
+
+def campaign(db, state, line, today, days=DEFAULT_PERIOD):
+    """One advertising line's daily spend and conversions, with headline figures against the previous period."""
+    end = today - timedelta(days=1)
+    start = end - timedelta(days=days - 1)
+    prev_start = start - timedelta(days=days)
+    daily = {
+        day: (spend, impressions, clicks, conversions)
+        for day, spend, impressions, clicks, conversions in db.execute(
+            select(AdDay.day, AdDay.spend, AdDay.impressions, AdDay.clicks, AdDay.conversions)
+            .where(AdDay.line_id == line.id, AdDay.day.between(prev_start, end))
+        )
+    }
+    crm = defaultdict(lambda: [0, 0])  # day -> [CRM leads, qualified leads]
+    for day, qualified, count in db.execute(
+        select(AdLead.day, AdLead.qualified, func.count())
+        .where(AdLead.line_id == line.id, AdLead.day.between(prev_start, end))
+        .group_by(AdLead.day, AdLead.qualified)
+    ):
+        crm[day][0] += count
+        crm[day][1] += count if qualified else 0
+
+    def value(day, index):
+        return daily[day][index] if day in daily else 0
+
+    def window(span):
+        return _results(*(sum(value(d, i) for d in span) for i in range(4)),
+                        sum(crm[d][0] for d in span if d in crm), sum(crm[d][1] for d in span if d in crm), None)
+
+    current_days = _days(start, end)
+    current, previous = window(current_days), window(_days(prev_start, start - timedelta(days=1)))
+    first = db.scalar(select(func.min(AdDay.day)).where(AdDay.line_id == line.id))
+    comparable = first is not None and first <= prev_start
+    labels = [d.isoformat() for d in current_days]
+    maturing_from = today - timedelta(days=state.lag_days)
+    band_index = next((i for i, d in enumerate(current_days) if d >= maturing_from), None)
+    band = {"from": band_index, "label": "Leads still qualifying"} if band_index is not None else None
+
+    def kpi(key, label, fmt, better, spark):
+        return {
+            "key": key,
+            "label": label,
+            "value": current[key],
+            "format": fmt,
+            "change": _change(current[key], previous[key]) if comparable else None,
+            "better": better,
+            "spark": spark,
+        }
+
+    kpis = [
+        kpi("spend", "Spend", "money", None, [value(d, 0) for d in current_days]),
+        kpi("conversions", "Platform conversions", "count", "up", [value(d, 3) for d in current_days]),
+        kpi("leads", "Qualified leads", "count", "up", [crm[d][1] if d in crm else 0 for d in current_days]),
+        kpi("cpl", "Cost per qualified lead", "money", "down", None),
+    ]
+    spend_chart = {
+        "kind": "columns",
+        "format": "money",
+        "labels": labels,
+        "series": [{"key": line.network, "name": "Spend", "values": [value(d, 0) for d in current_days]}],
+        "refs": [{"label": "Daily budget now", "value": line.daily_cents}]
+        if line.daily_cents and line.deleted_at is None else [],
+    }
+
+    def running(count, known):
+        # Daily conversions are mostly 0 or 1 for one line, so the chart adds them up; a day not yet
+        # reported is left blank rather than drawn as no change.
+        total, values = 0, []
+        for d in current_days:
+            total += count(d)
+            values.append(total if known(d) else None)
+        return values
+
+    def crm_known(day):
+        return bool(state.crm_through and day <= state.crm_through)
+
+    conversions_chart = {
+        "kind": "lines",
+        "format": "count",
+        "labels": labels,
+        "series": [
+            {"key": line.network, "name": "Platform conversions", "values": running(lambda d: value(d, 3), daily.__contains__)},
+            {"key": "plan", "name": "CRM leads", "values": running(lambda d: crm[d][0] if d in crm else 0, crm_known)},
+            {"key": "accent", "name": "Qualified leads", "values": running(lambda d: crm[d][1] if d in crm else 0, crm_known)},
+        ],
+        "band": band,
+    }
+    return {
+        "line": line,
+        "current": current,
+        "previous": previous,
+        "kpis": kpis,
+        "spend_chart": spend_chart,
+        "conversions_chart": conversions_chart,
+        "first_day": first,
+    }
+
+
 def pacing(state, today, month_start, month_days, budgeted, events):
     """Month-to-date core and testing spend against the even plan, with a straight-line projection."""
     month = [month_start + timedelta(days=i) for i in range(month_days)]

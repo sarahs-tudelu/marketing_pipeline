@@ -46,7 +46,7 @@ from .providers import AdsAPI
 from .trends import recent_signals, record_signal
 
 TABS = {
-    "overview": "Overview", "budgets": "Budgets", "reporting": "Reporting",
+    "overview": "Overview", "campaigns": "Ad campaigns", "budgets": "Budgets", "reporting": "Reporting",
     "creative": "Ad creative", "events": "Events", "experiments": "Experiments", "activity": "Activity",
 }
 
@@ -121,7 +121,7 @@ def mature_results(report, lag_days):
     }
 
 
-def dashboard(db, settings, tab="overview", days=None):
+def dashboard(db, settings, tab="overview", days=None, line=None):
     from . import insights
     from .allocation import monday
     from .review import allocation_plan, convention_calendar
@@ -133,6 +133,8 @@ def dashboard(db, settings, tab="overview", days=None):
     campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all()
     lines = db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None)).order_by(AdLine.platform, AdLine.location)).all()
     registered = select(AdLine.id).where(AdLine.deleted_at.is_(None))
+    # A deleted line keeps its history, so its results stay readable.
+    selected = db.get(AdLine, line) if tab == "campaigns" and line else None
     studio_ads = []
     if tab == "creative":
         drafts = db.scalars(
@@ -154,6 +156,11 @@ def dashboard(db, settings, tab="overview", days=None):
         if tab == "overview"
         else None,
         "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
+        "campaign_results": insights.campaigns(db, state, today, insights.period(days)) if tab == "campaigns" else None,
+        "campaign": insights.campaign(db, state, selected, today, insights.period(days)) if selected else None,
+        "campaign_ads": db.execute(select(AdCreative, Post).join(Post, Post.id == AdCreative.post_id)
+                                   .where(AdCreative.line_id == selected.id)
+                                   .order_by(Post.created_at.desc()).limit(50)).all() if selected else [],
         "studio_ads": studio_ads,
         "promotion_lines": [(source, line) for line in lines if line.platform in PLATFORMS and line.pool == "core"
                             and line.active and line.daily_cents > 0 for source in automatic.source_platforms(line)],

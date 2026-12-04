@@ -1,4 +1,4 @@
-"""Ads overview and Post performance dashboards: their figures, charts and setup checklist."""
+"""Ads overview, ad campaign results and Post performance dashboards: their figures, charts and setup checklist."""
 
 import json
 import re
@@ -10,14 +10,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from social.ads import insights
-from social.ads.data import policy
+from social.ads.data import LineInput, delete_line, policy, register
 from social.ads.demo import seed
-from social.ads.models import AdDay, AdLead
+from social.ads.models import AdDay, AdLead, AdLine
 from social.analytics import dashboard as performance
 from social.app import create_app
 from social.charts import chart_value, spark
 from social.db import now
-from social.models import Engagement, Post
+from social.models import Engagement, MediaCampaign, Post
 
 
 @pytest.fixture
@@ -124,6 +124,94 @@ def test_ads_overview_page_draws_charts(db, settings, portfolio):
     assert ' style="' not in page  # The security policy forbids inline styles.
 
 
+def test_campaign_results_list_each_line_with_its_conversions(db, portfolio):
+    state = policy(db)
+    lines = {line.platform: line for line in db.scalars(select(AdLine))}
+    linkedin = lines["linkedin"]
+    start, end = portfolio - timedelta(days=28), portfolio - timedelta(days=1)
+    # A lead Sales hasn't qualified still counts as a CRM lead, and a deleted line keeps its results.
+    db.add(AdLead(id="crm-open", line_id=linkedin.id, day=end - timedelta(days=12), qualified=False, updated_at=now()))
+    delete_line(db, lines["tiktok"].id, "admin")
+    idle = register(db, LineInput(campaign_ids=[], platform="pinterest", account="sample", report_id="900",
+                                  budget_id="900", daily_cents=1000, currency="USD"), "admin")
+    db.flush()
+    view = insights.campaigns(db, state, portfolio, 28)
+    rows = {r["line"].platform: r for r in view["rows"]}
+    assert set(rows) == {"linkedin", "facebook", "x", "tiktok", "pinterest"}
+    assert rows["tiktok"]["line"].deleted_at and rows["tiktok"]["spend"] > 0
+    assert view["rows"][-1]["line"] is idle and not rows["pinterest"]["reported"]
+
+    def total(column, *where):
+        return db.scalar(select(func.sum(column)).where(AdDay.line_id == linkedin.id, AdDay.day.between(start, end), *where))
+
+    spend, conversions = total(AdDay.spend), total(AdDay.conversions)
+    qualified = db.scalar(select(func.count()).select_from(AdLead).where(
+        AdLead.line_id == linkedin.id, AdLead.qualified.is_(True), AdLead.day.between(start, end)))
+    row = rows["linkedin"]
+    assert (row["spend"], row["conversions"], row["leads"], row["crm_leads"]) == (spend, conversions, qualified, qualified + 1)
+    assert row["cpl"] == spend / qualified and row["cost_per_conversion"] == spend / conversions
+    assert row["ctr"] == total(AdDay.clicks) / total(AdDay.impressions)
+    reported = [r["spend"] for r in view["rows"] if r["reported"]]
+    assert reported == sorted(reported, reverse=True)
+    assert abs(sum(r["spend_share"] for r in view["rows"] if r["reported"]) - 1) < 1e-9
+    # The totals match the overview, which counts every line with spend in the period.
+    assert view["totals"]["spend"] == insights.overview(db, state, portfolio, 28)["current"]["spend"]
+    assert view["data"]["crm_complete"] and view["data"]["maturing"]
+    assert view["data"]["behind"] == [idle]  # The new line hasn't reported yet.
+
+
+def test_campaign_detail_follows_one_line_day_by_day(db, portfolio):
+    state = policy(db)
+    line = db.scalar(select(AdLine).where(AdLine.platform == "facebook"))
+    view = insights.campaign(db, state, line, portfolio, 7)
+    end = portfolio - timedelta(days=1)
+
+    def spent(first, last):
+        return db.scalar(select(func.sum(AdDay.spend)).where(AdDay.line_id == line.id, AdDay.day.between(first, last)))
+
+    spend, before = spent(end - timedelta(days=6), end), spent(end - timedelta(days=13), end - timedelta(days=7))
+    kpis = {k["key"]: k for k in view["kpis"]}
+    assert kpis["spend"]["value"] == spend and kpis["spend"]["change"] == pytest.approx((spend - before) / before)
+    assert sum(view["spend_chart"]["series"][0]["values"]) == spend
+    assert view["spend_chart"]["refs"] == [{"label": "Daily budget now", "value": line.daily_cents}]
+    # Conversions are drawn as running totals, ending at the period's figures.
+    platform, crm, qualified = view["conversions_chart"]["series"]
+    assert platform["values"][-1] == kpis["conversions"]["value"] == view["current"]["conversions"]
+    assert qualified["values"][-1] == kpis["leads"]["value"] and crm["values"][-1] == view["current"]["crm_leads"]
+    assert all(a <= b for a, b in zip(platform["values"], platform["values"][1:]))
+    state.crm_through = end - timedelta(days=2)  # Days the CRM doesn't cover yet stay blank.
+    assert insights.campaign(db, state, line, portfolio, 7)["conversions_chart"]["series"][2]["values"][-2:] == [None, None]
+    assert view["conversions_chart"]["band"]["from"] == 7 - state.lag_days
+
+
+def test_ad_campaigns_tab_lists_lines_and_opens_one(db, settings, portfolio):
+    line = db.scalar(select(AdLine).where(AdLine.platform == "facebook"))
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/admin/ads", params={"tab": "campaigns"}).text
+        detail = client.get("/admin/ads", params={"tab": "campaigns", "line": line.id, "days": "7"}).text
+        missing = client.get("/admin/ads", params={"tab": "campaigns", "line": "missing"}).text
+    assert "<h1>Ad campaigns</h1>" in page and "Results by ad campaign" in page and "All ad campaigns" in page
+    assert f'href="/admin/ads?tab=campaigns&amp;line={line.id}&amp;days=28#ads-campaign"' in page
+    assert "CRM leads through" in page and "Awaiting CRM import" not in page and "data-chart" not in page
+    assert 'id="ads-campaign"' in detail and detail.count("data-chart") == 2 and 'class="selected"' in detail
+    assert "Daily budget now" in detail and "Studio ads on this line" in detail
+    assert f'href="/admin/ads?tab=campaigns&amp;line={line.id}&amp;days=7" aria-current="true"' in detail
+    assert 'id="ads-campaign"' not in missing and "Results by ad campaign" in missing
+
+
+def test_ad_campaigns_say_which_figures_are_still_to_come(db, settings):
+    campaign = MediaCampaign(name="Pergolas", brief={})
+    db.add(campaign)
+    db.flush()
+    register(db, LineInput(campaign_ids=[campaign.id], platform="linkedin", account="1", report_id="2",
+                           budget_id="2", daily_cents=1500, currency="USD"), "admin")
+    db.commit()
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/admin/ads", params={"tab": "campaigns"}).text
+    assert "Awaiting the first provider report" in page and "Awaiting CRM import" in page
+    assert "not imported yet" in page and "behind on 1 line" in page and "Pergolas" in page
+
+
 def test_post_performance_counts_live_posts_only(db, settings, post):
     post.status, post.dry_run, post.remote_id = "published", False, "urn:li:share:1"
     post.published_at = now() - timedelta(days=2)
@@ -147,6 +235,8 @@ def test_post_performance_counts_live_posts_only(db, settings, post):
     assert "Views by publish day" in page and "1 simulated post left out" in page
     assert "5.0%" in page and "Cadence suggestions" in page and "Metrics collection is off" in page
     assert "<h1>Post performance</h1>" in page
+    # Post performance belongs to Social Studio, not the Ads Optimizer.
+    assert "<span>Social Studio</span>" in page and '<a href="/admin/analytics" aria-current=page>Post performance</a>' in page
 
 
 def test_spark_and_chart_values():

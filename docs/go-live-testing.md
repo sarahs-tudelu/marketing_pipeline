@@ -33,7 +33,7 @@ Keep these defaults: `LIVE_PLATFORMS=` (empty, so every platform is simulated), 
    The Droplet template has no `PINTEREST_*` lines, so copy them from `.env.example`.
 3. **Automation & connections**: connect each account. Connecting doesn't publish anything.
 4. Choose **Enable live posting** for one platform. Posts that were already scheduled stay simulated, so create a new post. **Stop all publishing** stops everything.
-5. Set `ANALYTICS_ENABLED=true` so **Post performance** collects views and interactions once a day.
+5. Set `ANALYTICS_ENABLED=true` so **Post performance** in Social Studio collects views and interactions once a day.
 
 ## Stage 3: the Ads Optimizer reads spend and leads
 

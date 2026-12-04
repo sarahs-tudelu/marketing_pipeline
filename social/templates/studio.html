@@ -1,4 +1,4 @@
-{% set paid_workspace = view in ['ads','conventions','analytics','usage'] %}
+{% set paid_workspace = view in ['ads','conventions','usage'] %}
 {% set workspace = 'Ads Optimizer' if paid_workspace else 'Social Studio' %}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ workspace }} · Tudelu</title><link rel="icon" type="image/png" href="/static/tudelu-icon.png"><link rel="stylesheet" href="/static/studio.css?v={{ static_version }}"><script src="/static/studio.js?v={{ static_version }}" defer></script><script src="/static/charts.js?v={{ static_version }}" defer></script></head>
@@ -11,7 +11,6 @@
 {% if paid_workspace %}
   <a href="/admin/ads" {{ 'aria-current=page' if view == 'ads' }}>Optimizer dashboard</a>
   <a href="/admin/conventions" {{ 'aria-current=page' if view == 'conventions' }}>Convention ads</a>
-  <a href="/admin/analytics" {{ 'aria-current=page' if view == 'analytics' }}>Post performance</a>
   <a href="/admin/usage" {{ 'aria-current=page' if nav_view == 'usage' else '' }}>Usage &amp; costs</a>
 {% else %}
   <a href="/" {{ 'aria-current=page' if nav_view == 'dashboard' else '' }}>Overview</a>
@@ -23,6 +22,7 @@
   <a href="/admin/queues" {{ 'aria-current=page' if nav_view == 'queues' else '' }}>Needs attention <span class="count" data-attention-count {{ 'hidden' if not attention_count else '' }}>{{ attention_count }}</span></a>
   <a href="/admin/posts" {{ 'aria-current=page' if nav_view == 'posts' }}>All posts</a>
   <a href="/admin/published-posts" {{ 'aria-current=page' if nav_view == 'published-posts' else '' }}>Published posts</a>
+  <a href="/admin/analytics" {{ 'aria-current=page' if nav_view == 'analytics' else '' }}>Post performance</a>
   <span class="nav-group">Library</span>
   <a href="/admin/assets" {{ 'aria-current=page' if nav_view == 'assets' else '' }}>Asset library</a>
   <a href="/admin/facts" {{ 'aria-current=page' if nav_view == 'facts' else '' }}>Approved facts</a>

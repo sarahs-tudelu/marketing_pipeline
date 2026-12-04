@@ -18,9 +18,9 @@ For production media, [enable private DigitalOcean Spaces storage](docs/digitalo
 
 **Convention ads** in Ads Optimizer discovers construction and interior design shows from official calendars. Select a show to review its venue, choose a Studio post or staged Meta creative, and schedule a Facebook and Instagram radius campaign with a lifetime budget. [Convention ads setup and operation](docs/convention-ads.md)
 
-**Social Studio** at `/` owns ideas, campaigns, media and the **All posts** library. Choose **Ad creative only** on an idea or campaign, or **Create ad from post** to make a linked draft. The source post keeps its original schedule and publishing history.
+**Social Studio** at `/` owns ideas, campaigns, media and the **All posts** library. **Post performance**, under Review, charts views, posts and engagement for published posts by platform. Choose **Ad creative only** on an idea or campaign, or **Create ad from post** to make a linked draft. The source post keeps its original schedule and publishing history.
 
-**Ads Optimizer** at `/admin/ads` reviews weekly budget changes against CRM-qualified leads, the saved monthly cap and upcoming construction and design conventions. Its Overview charts spend, leads, cost per lead and monthly pacing, and a setup checklist shows what is left to configure. The review shows each proposed daily amount, the evidence behind it and any required approval. **Post performance** charts views, posts and engagement by platform. [Ads optimizer setup](ad_optimizer/README.md) · [Testing the live site after deployment](docs/go-live-testing.md)
+**Ads Optimizer** at `/admin/ads` reviews weekly budget changes against CRM-qualified leads, the saved monthly cap and upcoming construction and design conventions. Its Overview charts spend, leads, cost per lead and monthly pacing, and a setup checklist shows what is left to configure. **Ad campaigns** lists each advertising line's spend, impressions, clicks, platform conversions and CRM leads, and opens any line day by day. The review shows each proposed daily amount, the evidence behind it and any required approval. [Ads optimizer setup](ad_optimizer/README.md) · [Testing the live site after deployment](docs/go-live-testing.md)
 
 Use Python 3.12 or newer; the Docker image uses Python 3.12. This minimum accommodates the current PyAV and NumPy wheels. The supplied dependency lock reflects the verified development environment. On Windows:
 
@@ -179,7 +179,7 @@ The lifecycle is `draft → generated → checked → held | approved → schedu
 
 Set `ANALYTICS_ENABLED=true` to collect official read-only per-post metrics at most once/day for recent published posts. Instagram needs `instagram_manage_insights`; Facebook needs `read_insights` and Page read permissions (Reels insights also list `pages_manage_engagement`); LinkedIn uses `rw_organization_admin`; TikTok needs `video.list` and reconnection to grant it. X requests `public_metrics`. Missing insights permissions create an alert and do not initiate engagement actions.
 
-Use Performance in admin or `tudelu analytics`. Metrics are platform-specific and not falsely equated. Recommendations compare engagement per view for the latest five versus previous five eligible live posts, mark limited samples, and never change caps or schedules automatically. Simulated metrics are excluded. Facebook video IDs and metric availability may depend on the current Page/video surface; unavailable metrics remain unavailable instead of being filled with invented zeros.
+Use **Post performance** in Social Studio or `tudelu analytics`. Metrics are platform-specific and not falsely equated. Recommendations compare engagement per view for the latest five versus previous five eligible live posts, mark limited samples, and never change caps or schedules automatically. Simulated metrics are excluded. Facebook video IDs and metric availability may depend on the current Page/video surface; unavailable metrics remain unavailable instead of being filled with invented zeros.
 
 ## Usage and costs
 

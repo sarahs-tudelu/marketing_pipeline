@@ -305,7 +305,8 @@ def page_context(
 
         tab = request.query_params.get("tab", "reporting" if request.query_params.get("crm_stages") else "overview")
         context["ads"] = ads_dashboard(
-            db, settings, tab if tab in TABS else "overview", days=request.query_params.get("days")
+            db, settings, tab if tab in TABS else "overview", days=request.query_params.get("days"),
+            line=request.query_params.get("line"),
         )
         if tab == "activity":
             context["alerts"] = recent_alerts(db, paid=True)

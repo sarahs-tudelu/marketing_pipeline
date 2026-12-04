@@ -72,7 +72,7 @@
 </section>
 
 <section id="ads-networks" aria-labelledby="ads-networks-title">
-  <h2 id="ads-networks-title">By network</h2>
+  <div class="section-head"><h2 id="ads-networks-title">By network</h2><a class="button" href="/admin/ads?tab=campaigns&amp;days={{ ins.days }}">Results by ad campaign</a></div>
   <p class="ads-lead">Last {{ period_name }}. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
   {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th></tr></thead><tbody>
   {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td></tr>{% endfor %}

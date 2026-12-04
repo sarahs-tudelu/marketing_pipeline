@@ -14,7 +14,7 @@ LIST_PAGES = {
     "media-queue": ("/admin/media-queue", "In progress"),
     "published-posts": ("/admin/published-posts", "Published posts"),
     "ad-creative": ("/admin/ads?tab=creative", "Ad creative"),
-    "analytics": ("/admin/analytics", "Performance"),
+    "analytics": ("/admin/analytics", "Post performance"),
 }
 
 

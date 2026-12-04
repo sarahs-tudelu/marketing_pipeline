@@ -596,6 +596,12 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .share-fill{fill:var(--series)}
 .network-table td{vertical-align:middle}
 .network-table .network-name{display:flex;align-items:center;gap:8px}
+.network-name{display:inline-flex;align-items:center;gap:8px}
+#ads-campaigns .ads-table table{min-width:860px}
+.campaign-table td:first-child{min-width:210px}
+.campaign-table th.num{white-space:normal}
+.campaign-table tr.selected>*{background:var(--accent-tint)}
+.campaign-table tfoot>tr>*{font-weight:600;border-top:1px solid var(--border)}
 .meter-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;align-items:baseline;margin:4px 0 18px}
 .meter-row strong{font-size:22px;font-weight:600}
 .meter-row span{font-size:13.5px;color:var(--muted)}
