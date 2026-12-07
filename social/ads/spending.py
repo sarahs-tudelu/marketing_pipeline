@@ -25,12 +25,13 @@ def spending_csv(factory, start, end):
     writer = csv.writer(buffer)
     writer.writerow((
         "Date (UTC)", "Studio campaigns", "Network", "Platform", "Budget pool", "Advertising line ID",
-        "Provider reporting ID", "Spend (USD)", "Impressions", "Clicks", "Platform conversions",
+        "Provider reporting ID", "Spend (USD)", "Impressions", "Clicks", "Website clicks", "Platform conversions",
     ))
     yield "\ufeff" + buffer.getvalue()
     query = (
         select(AdDay.day, AdLine.campaign_ids, AdLine.network, AdLine.platform, AdLine.pool, AdLine.id,
-               AdLine.report_id, AdDay.spend, AdDay.impressions, AdDay.clicks, AdDay.conversions)
+               AdLine.report_id, AdDay.spend, AdDay.impressions, AdDay.clicks, AdDay.website_clicks,
+               AdDay.conversions)
         .select_from(AdDay)
         .join(AdLine, AdLine.id == AdDay.line_id)
         .where(AdDay.day.between(start, end))
@@ -42,10 +43,12 @@ def spending_csv(factory, start, end):
         for batch in db.execute(query).partitions():
             buffer.seek(0)
             buffer.truncate()
-            for day, campaigns, network, platform, pool, line, provider_id, spend, impressions, clicks, conversions in batch:
+            for (day, campaigns, network, platform, pool, line, provider_id, spend, impressions, clicks, website,
+                 conversions) in batch:
                 label = "; ".join(names.get(c, "Unknown campaign") for c in campaigns) or "All Studio campaigns"
                 writer.writerow((day, _cell(label), _cell(network), _cell(platform), _cell(pool), _cell(line),
-                                 _cell(provider_id), f"{Decimal(spend) / 100:.2f}", impressions, clicks, conversions))
+                                 _cell(provider_id), f"{Decimal(spend) / 100:.2f}", impressions, clicks,
+                                 _count(website), conversions))
             yield buffer.getvalue()
 
 
@@ -60,7 +63,8 @@ def ad_results_csv(factory, start, end):
     writer.writerow((
         "Date (UTC)", "Network", "Platform", "Ad account", "Ad set or campaign ID", "Ad set or campaign name",
         "Advertising line ID", "Provider ad ID", "Ad name", "Status", "Studio ad ID", "Studio post ID",
-        "Spend (USD)", "Impressions", "Clicks", "Platform conversions", "Interactions", "Reactions", "Comments",
+        "Spend (USD)", "Impressions", "Clicks", "Website clicks", "Platform conversions", "Interactions", "Reactions",
+        "Comments",
         "Shares", "Saves", "Video views",
     ))
     yield "\ufeff" + buffer.getvalue()
@@ -68,7 +72,8 @@ def ad_results_csv(factory, start, end):
         select(PlatformAdDay.day, PlatformAd.network, PlatformAd.platform, PlatformAd.account, PlatformAd.group_id,
                PlatformAd.group_name, PlatformAd.line_id, PlatformAd.remote_id, PlatformAd.name, PlatformAd.status,
                PlatformAd.creative_id, PlatformAd.post_id, PlatformAdDay.spend, PlatformAdDay.impressions,
-               PlatformAdDay.clicks, PlatformAdDay.conversions, PlatformAdDay.engagements, PlatformAdDay.reactions,
+               PlatformAdDay.clicks, PlatformAdDay.website_clicks, PlatformAdDay.conversions,
+               PlatformAdDay.engagements, PlatformAdDay.reactions,
                PlatformAdDay.comments, PlatformAdDay.shares, PlatformAdDay.saves, PlatformAdDay.video_views)
         .select_from(PlatformAdDay)
         .join(PlatformAd, PlatformAd.id == PlatformAdDay.ad_id)
@@ -81,9 +86,9 @@ def ad_results_csv(factory, start, end):
             buffer.seek(0)
             buffer.truncate()
             for (day, network, platform, account, group_id, group_name, line, remote_id, name, status, creative_id,
-                 post_id, spend, impressions, clicks, conversions, *counts) in batch:
+                 post_id, spend, impressions, clicks, website, conversions, *counts) in batch:
                 writer.writerow((day, network, _cell(platform), _cell(account), _cell(group_id), _cell(group_name),
                                  line or "", _cell(remote_id), _cell(name), _cell(status), creative_id or "",
-                                 post_id or "", f"{Decimal(spend) / 100:.2f}", impressions, clicks, conversions,
-                                 *(_count(v) for v in counts)))
+                                 post_id or "", f"{Decimal(spend) / 100:.2f}", impressions, clicks, _count(website),
+                                 conversions, *(_count(v) for v in counts)))
             yield buffer.getvalue()

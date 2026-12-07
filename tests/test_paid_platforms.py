@@ -297,7 +297,9 @@ def test_campaign_reporting_and_budget_units(db, settings, platform):
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
         api = AdsAPI(db, settings, line, client)
         rows = api.report(DAY, DAY)
-        assert rows == [dict(day=str(DAY), spend=125, impressions=50, clicks=3, conversions=1.0)]
+        # Every Google and YouTube ad click opens the landing page. Reddit and ChatGPT don't say which clicks did.
+        website = 3 if platform in {"google", "youtube"} else None
+        assert rows == [dict(day=str(DAY), spend=125, impressions=50, clicks=3, conversions=1.0, website_clicks=website)]
         assert api.budget(line) == 1000
         if platform == "youtube":
             with pytest.raises(ValueError, match="Video campaign"):

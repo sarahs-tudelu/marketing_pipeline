@@ -11,7 +11,7 @@ from ..models import FactSheet, Post
 from ..security import digest
 from ..storage import load_assets
 from . import console
-from .ad_results import content_keys
+from .ad_results import _studio_preview, _title, content_keys
 from .data import audit
 from .models import AdCreative, AdLine, PlatformAd, PostPromotion, PromotionRule
 from .platforms import PAID_ONLY
@@ -211,14 +211,23 @@ def check_manual_placement(db, line, post, row):
         )
 
 
-def recent_groups(db):
-    rows = db.execute(
+# A promotion still to launch, held for a correction, or whose line was deleted mid-delivery.
+PENDING = ("queued", "held", "unconfirmed")
+
+
+def recent_groups(db, finished=30):
+    """Automatic promotions grouped by content: every one still pending, and the latest that launched or stopped.
+
+    Groups needing a correction come first, then those waiting to launch, then the most recent.
+    """
+    query = (
         select(PostPromotion, Post, AdCreative.remote_id, AdCreative.status)
         .join(Post, Post.id == PostPromotion.source_id)
         .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
         .order_by(PostPromotion.created_at.desc(), PostPromotion.id)
-        .limit(50)
-    ).all()
+    )
+    rows = db.execute(query.where(PostPromotion.status.in_(PENDING))).all()
+    rows += db.execute(query.where(PostPromotion.status.not_in(PENDING)).limit(finished)).all()
     if not rows:
         return []
     campaigns = {p.campaign for _, p, _, _ in rows}
@@ -230,10 +239,17 @@ def recent_groups(db):
     keys, _ = content_keys(db, posts + [p for _, p, _, _ in rows])
     groups = {}
     for job, post, remote, status in rows:
-        group = groups.setdefault(keys[post.id], {"post": post, "sources": {}, "placements": []})
+        group = groups.setdefault(keys[post.id], {"key": keys[post.id], "post": post, "sources": {}, "placements": [],
+                                                  "pending": [], "finished": [], "latest": job.created_at})
         group["sources"][post.id] = post
         group["placements"].append((job, remote, status))
+        group["pending" if job.status in PENDING else "finished"].append((job, remote, status))
+        group["latest"] = max(group["latest"], job.created_at)
     for post in posts:
         if keys[post.id] in groups:
             groups[keys[post.id]]["sources"][post.id] = post
-    return list(groups.values())
+    for group in groups.values():
+        group["held"] = sum(job.status != "queued" for job, *_ in group["pending"])
+        group["title"] = _title(group["post"])
+        group["preview"] = _studio_preview(db, group["post"], *group["sources"].values())
+    return sorted(groups.values(), key=lambda g: (-g["held"], -len(g["pending"]), -g["latest"].timestamp()))

@@ -41,16 +41,34 @@ def test_overview_figures_match_the_reported_days(db, portfolio):
         select(func.count()).select_from(AdLead).where(AdLead.qualified.is_(True), AdLead.day.between(start, end))
     )
     assert view["current"]["spend"] == spend and view["current"]["leads"] == leads
-    chart = view["spend_chart"]
+    # One line per platform, never added together: each platform's line is its own daily spend.
+    chart = view["performance_chart"]
+    assert chart["kind"] == "lines" and view["metric"] == "spend" and chart["end_labels"]
     assert len(chart["labels"]) == 28 and chart["labels"][-1] == end.isoformat()
     assert sum(sum(s["values"]) for s in chart["series"]) == spend
     assert [s["key"] for s in chart["series"]] == ["meta", "linkedin", "x", "tiktok"]  # Fixed colour order.
-    assert sum(view["leads_chart"]["series"][0]["values"]) == leads
+    linkedin = db.scalar(select(func.sum(AdDay.spend)).join(AdLine).where(
+        AdLine.platform == "linkedin", AdDay.day.between(start, end)))
+    assert sum(chart["series"][1]["values"]) == linkedin and chart["series"][0]["short"] == "Meta"
+    lead_view = insights.overview(db, state, portfolio, 28, "leads")
+    assert sum(sum(s["values"]) for s in lead_view["performance_chart"]["series"]) == leads
     assert view["kpis"][2]["value"] == spend / leads
     assert abs(sum(n["spend_share"] for n in view["networks"]) - 1) < 1e-9
     # The latest lag days are shaded: their leads may still qualify.
-    band = view["leads_chart"]["band"]
+    band = lead_view["performance_chart"]["band"]
     assert chart["labels"][band["from"]] == (portfolio - timedelta(days=state.lag_days)).isoformat()
+    assert view["performance_chart"]["band"] is None
+    # Website clicks were recorded from three weeks ago in the sample: earlier days are gaps, not zeros.
+    web = insights.overview(db, state, portfolio, 28, "website_clicks")["performance_chart"]["series"][0]["values"]
+    clicked = db.scalar(select(func.sum(AdDay.website_clicks)).join(AdLine).where(
+        AdLine.network == "meta", AdDay.day.between(start, end)))
+    assert web[0] is None and web[-1] is not None and sum(v for v in web if v is not None) == clicked
+    assert view["kpis"][4]["key"] == "website_clicks" and view["kpis"][4]["value"] == db.scalar(
+        select(func.sum(AdDay.website_clicks)).where(AdDay.day.between(start, end)))
+    state.target_cpa_cents = 15000
+    cpl = insights.overview(db, state, portfolio, 28, "cpl")["performance_chart"]
+    assert cpl["refs"] == [{"label": "Target", "value": 15000}] and cpl["format"] == "money"
+    assert insights.overview(db, state, portfolio, 28, "nope")["metric"] == "spend"
     # The sample has 42 days of reporting, so there is no complete earlier 28 days to compare with.
     assert all(k["change"] is None for k in view["kpis"])
 
@@ -113,11 +131,11 @@ def test_ads_overview_page_draws_charts(db, settings, portfolio):
         budgets = client.get("/admin/ads", params={"tab": "budgets"}).text
         script = client.get("/static/charts.js")
     assert 'id="ads-setup"' in page and "Get the optimizer ready" in page
-    assert page.count("data-chart") == 4 and "Daily spend by network" in page and "$4,000.00" in page
-    assert "Show as table" in page and "Spend this month" in page
+    assert page.count("data-chart") == 2 and "Spend by platform" in page and "$4,000.00" in page
+    assert "Show as table" in page and "Spend this month" in page and "Website clicks" in page
     charts = specs(page)
-    assert {c["kind"] for c in charts} == {"columns", "lines"} and all(len(c["labels"]) for c in charts)
-    assert re.search(r'href="/admin/ads\?tab=overview&amp;days=7" aria-current="true"', week)
+    assert {c["kind"] for c in charts} == {"lines"} and all(len(c["labels"]) for c in charts)
+    assert re.search(r'href="/admin/ads\?tab=overview&amp;metric=spend&amp;days=7" aria-current="true"', week)
     assert "data-chart" not in budgets
     assert script.status_code == 200 and "data-chart" in script.text
     assert re.search(r'src="/static/charts\.js\?v=\w+"', page)

@@ -153,6 +153,7 @@ class MicrosoftAds(CampaignAPI):
                         r["Impressions"],
                         r["Clicks"],
                         r["ConversionsQualified"],
+                        r["Clicks"],  # A click on a Microsoft search ad opens its landing page.
                     )
                 )
         return rows

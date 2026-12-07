@@ -70,8 +70,10 @@ def seed(db, settings, today):
                     "day": (d := first + timedelta(days=j)),
                     "spend": round(daily * rhythm[d.weekday()] * (0.97 + 0.06 * ((j * 7 + i * 3) % 11) / 10)),
                     "impressions": round((1000 + i * 50) * rhythm[d.weekday()]),
-                    "clicks": round((30 - i * 5) * rhythm[(d.weekday() + i) % 7]),
+                    "clicks": (clicks := round((30 - i * 5) * rhythm[(d.weekday() + i) % 7])),
                     "conversions": 1 if j % 3 == 0 else 0,
+                    # Recorded from three weeks ago, as if website clicks were added to reporting then.
+                    "website_clicks": round(clicks * (0.55 + 0.08 * i)) if j >= 21 else None,
                 }
                 for j in range(42)
             ],
@@ -201,6 +203,7 @@ def seed_ad_results(db, settings, today):
                     "group_name": f"{line.platform.title()} prospecting", "spend": round(total.spend * share),
                     "impressions": impressions, "clicks": round(total.clicks * share),
                     "conversions": total.conversions if k == 0 else 0,
+                    "website_clicks": None if total.website_clicks is None else round(total.website_clicks * share),
                     "engagements": round(impressions * (0.031 + 0.01 * k)), "reactions": round(impressions * 0.012),
                     "comments": round(impressions * 0.002), "shares": round(impressions * 0.003),
                     "saves": None if line.network == "x" else round(impressions * 0.001),
@@ -214,7 +217,7 @@ def seed_ad_results(db, settings, today):
             # An ad set outside the registered line, and a new ad still in review with no delivery yet.
             rows += [{"remote_id": "meta-spring-1", "day": day, "name": "Spring open house", "group_id": "900",
                       "group_name": "Open house (not registered)", "spend": 900, "impressions": 700, "clicks": 9,
-                      "conversions": 0, "engagements": 30, "reactions": 12, "comments": 1, "shares": 2, "saves": 0,
+                      "conversions": 0, "website_clicks": 6, "engagements": 30, "reactions": 12, "comments": 1, "shares": 2, "saves": 0,
                       "video_views": None} for day in sorted(days)[-14:]]
             listing += [
                 {"remote_id": "meta-spring-1", "name": "Spring open house", "group_id": "900",
@@ -236,7 +239,37 @@ def seed_ad_results(db, settings, today):
         for k, lead in enumerate(db.scalars(select(AdLead).where(AdLead.line_id == line.id).order_by(AdLead.id))):
             if studio:
                 lead.creative_id = studio[k % len(studio)].id
+    _seed_promotions(db, settings, sheet, campaign, lines, first)
     db.commit()
+
+
+def _seed_promotions(db, settings, sheet, campaign, lines, published):
+    """Automatic promotions for the Promotions tab: one held for a correction, one waiting to launch."""
+    from ..models import Account, MediaJob
+    from .models import PostPromotion, PromotionRule
+
+    img = io.BytesIO()
+    Image.new("RGB", (720, 720), (96, 128, 88)).save(img, format="JPEG")
+    asset = ingest(db, settings, img.getvalue(), "sample-content-pending.jpg", rights="Owned by company",
+                   tags={"sample": True})
+    jobs = [("linkedin", "held", "The paid caption needs a call to action. Open its draft to correct it, then recheck."),
+            ("x", "queued", "")]
+    for platform, status, detail in jobs:
+        post = draft(db, platform, campaign.name, [asset.id], sheet.id, commit=False)
+        post.parts = [{"kind": "headline", "text": "Basement finish, before and after"}]
+        post.caption = "Basement finish, before and after. Book a walkthrough."
+        post.status, post.published_at = "published", datetime.combine(published, time(15))
+        post.remote_id = f"sample-{platform}-post-pending"
+        db.add(MediaJob(campaign_id=campaign.id, batch_key=f"sample:pending:{platform}", platform=platform,
+                        brief={}, state="done", post_id=post.id))
+        if db.get(Account, platform) is None:
+            db.add(Account(platform=platform))
+        line = lines[platform]
+        db.add(PromotionRule(platform=platform, line_id=line.id, daily_cents=line.daily_cents, selection="published",
+                             caption_mode="optimize", copy_brief="", enabled=True, revision=1, since=now()))
+        db.flush()
+        db.add(PostPromotion(source_id=post.id, source_digest="sample", variant="optimized", platform=platform,
+                             revision=1, line_id=line.id, status=status, detail=detail))
 
 
 def build(folder):

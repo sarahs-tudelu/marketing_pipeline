@@ -1,135 +1,5 @@
-{% import "charts.html" as charts %}
-{% set ar = ads.ad_results %}
-{% set h = ar.health %}
-{% set f = ar.filters %}
-{% set nl = ads.network_labels %}
-{% set short = {'meta': 'Meta', 'google': 'Google Ads'} %}
-{% set crm_ready = p.crm_through is not none %}
-{% set query = ('&platform=' ~ f.platform if f.platform else '') ~ ('&status=' ~ f.status if f.status else '') ~ ('&source=' ~ f.source if f.source else '') %}
-{% set state_labels = {'active': 'Running', 'review': 'In review', 'paused': 'Paused', 'rejected': 'Rejected', 'ended': 'Ended', 'off': 'Not running', 'other': 'Check the platform', '': 'Status not read'} %}
-{% set state_kinds = {'active': 'ok', 'review': 'wait', 'rejected': 'stop', 'other': 'wait'} %}
-{% set group_words = {'meta': 'Ad set', 'linkedin': 'Campaign', 'x': 'Line item', 'tiktok': 'Ad group', 'pinterest': 'Ad group', 'google': 'Campaign', 'reddit': 'Ad group', 'microsoft': 'Campaign', 'chatgpt': 'Campaign'} %}
-{% macro count(value) %}{{ value|chart_value('count') }}{% endmacro %}
-{% macro plural(n, word) %}{{ n|compact }} {{ word }}{{ 's' if n != 1 }}{% endmacro %}
-{% macro breakdown(r) %}{% set parts = [] %}{% for key, word in [('reactions', 'reaction'), ('comments', 'comment'), ('shares', 'share'), ('saves', 'save'), ('video_views', 'video view')] %}{% if r[key] %}{% set _ = parts.append(r[key]|compact ~ ' ' ~ word ~ ('s' if r[key] != 1 else '')) %}{% endif %}{% endfor %}{{ parts|join(' · ') }}{% endmacro %}
-{% macro lead_cell(r) %}{% if r.untracked %}<td class="num muted">Not tracked</td>{% elif crm_ready %}<td class="num">{{ r.leads }}<small>of {{ plural(r.crm_leads, 'CRM lead') }}</small>{% if r.leads %}<small>{{ money(r.cpl) }} each</small>{% endif %}</td>{% else %}<td class="muted">Awaiting CRM import</td>{% endif %}{% endmacro %}
-{% macro result_cells(r) %}
-    <td class="num">{{ money(r.spend) }}</td>
-    <td class="num">{{ r.impressions|compact }}<small>{{ money(r.cpm) }} per 1,000</small></td>
-    <td class="num">{{ r.clicks|compact }}<small>{{ pct(r.ctr, 2) }} CTR</small><small>{{ money(r.cpc) }} per click</small></td>
-    <td class="num">{% if r.interactions is none %}<span class="muted">Not reported</span>{% else %}{{ r.interactions|compact }}<small>{{ pct(r.engagement_rate, 2) }} of impressions</small>{% set b = breakdown(r)|trim %}{% if b %}<small class="interaction-mix">{{ b }}</small>{% endif %}{% endif %}</td>
-    <td class="num">{{ count(r.conversions) }}<small>{{ (money(r.cost_per_conversion) ~ ' each') if r.conversions else 'None reported' }}</small></td>
-    {{ lead_cell(r) }}
-{% endmacro %}
-{% macro platform_name(r) %}{{ (r.platform|platform) if r.platform else short.get(r.network, nl.get(r.network, r.network)) }}{% endmacro %}
-{% macro state_badge(r) %}<span class="ads-state {{ state_kinds.get(r.state, '') }}"{% if r.status %} title="{{ r.status|replace('_', ' ')|lower|capitalize }}"{% endif %}>{{ state_labels.get(r.state, r.state|capitalize) }}</span>{% endmacro %}
-{% macro ad_origin(r) %}{% if r.made == 'studio' %}Sent from Studio as {{ 'an ad version' if r.post.ad_only else 'a boosted post' }}{% elif r.made == 'boost' %}Studio post boosted in the ads manager{% else %}Made in the ads manager{% endif %}{% endmacro %}
-{% macro ad_place(r) %}{% set word = group_words.get(r.network, 'Group') %}{% if r.line %}{{ word }} {{ (r.ad.group_name if r.ad and r.ad.group_name else r.line.report_id) }}{% if r.line.deleted_at %} · deleted from Studio{% endif %}{% elif r.ad and r.ad.group_id %}{{ word }} {{ r.ad.group_name or r.ad.group_id }} · not a registered line{% endif %}{% endmacro %}
-
-<div class="dash-toolbar">
-  {{ charts.period_filter('/admin/ads?tab=reporting' ~ query, ar.periods, ar.days) }}
-  <p>{{ ar.start }} to {{ ar.end }} · UTC days</p>
-  <a class="button" href="/api/ads/reports/ads.csv?start={{ ar.start }}&amp;end={{ ar.end }}">Download ad results CSV</a>
-</div>
-
-{% set t = ar.totals %}
-<div class="stat-tiles" role="group" aria-label="This period at a glance">
-  <div class="stat-tile"><span class="tile-label">Ads running now</span><strong>{{ t.running }}</strong><span class="tile-note">{{ plural(t.ads, 'ad') }} in this report</span></div>
-  <div class="stat-tile"><span class="tile-label">Content promoted</span><strong>{{ t.content }}</strong><span class="tile-note">on {{ plural(ar.platforms|length, 'platform') }}</span></div>
-  <div class="stat-tile"><span class="tile-label">Spend</span><strong>{{ money(t.spend) }}</strong><span class="tile-note">USD, on the ads below</span></div>
-  <div class="stat-tile"><span class="tile-label">Qualified leads</span><strong>{% if crm_ready %}{{ t.leads }}{% else %}—{% endif %}</strong><span class="tile-note">{% if not crm_ready %}Awaiting CRM import{% elif t.leads %}{{ money(t.cpl) }} each · from Studio ads{% else %}From Studio ads{% endif %}</span></div>
-</div>
-
-<div class="ads-facts" role="group" aria-label="Data available for this period">
-  <span>Ad results {% if h.failed %}<b class="error">failed for {{ plural(h.failed|length, 'ad account') }}</b>{% elif h.behind %}<b>behind for {{ plural(h.behind|length, 'ad account') }}</b>{% else %}<b>complete through {{ ar.end }}</b>{% endif %} · <a href="#ads-missing">Why an ad might be missing</a></span>
-  <span>CRM leads {% if p.crm_through %}through <b>{{ p.crm_through }}</b>{% else %}<b>not imported yet</b> · <a href="#crm-leads">Import leads</a>{% endif %}</span>
-</div>
-
-{% if ar.platforms %}
-<section id="ads-platforms" aria-labelledby="ads-platforms-title">
-  <div class="section-head"><div><h2 id="ads-platforms-title">By platform</h2>
-    <p class="muted">Each platform counts interactions and conversions its own way, so they're reported side by side and never added together.</p></div></div>
-  <div class="ads-table"><table class="usage-table promoted-table platform-table">
-    <thead><tr><th scope="col">Platform</th><th scope="col" class="num">Spend</th><th scope="col" class="num">Impressions</th><th scope="col" class="num">Clicks</th><th scope="col" class="num">Interactions</th><th scope="col" class="num">Platform conversions</th><th scope="col" class="num">Qualified leads</th></tr></thead>
-    <tbody>{% for r in ar.platforms %}<tr>
-      <th scope="row"><a class="network-name" href="/admin/ads?tab=reporting&amp;days={{ ar.days }}&amp;platform={{ r.network }}"><span class="key k-{{ r.network }}" aria-hidden="true"></span>{{ nl.get(r.network, r.network) }}</a><small>{{ r.running }} running{% if r.unread %} · status not read for {{ plural(r.unread, 'ad') }}{% endif %} · {{ plural(r.ads, 'ad') }} in this report</small></th>
-      {% if r.reported %}{{ result_cells(r) }}{% else %}<td colspan="5" class="muted">This platform reports whole campaigns, not single ads. See <a href="/admin/ads?tab=campaigns&amp;days={{ ar.days }}">Ad campaigns</a>.</td>{{ lead_cell(r) }}{% endif %}
-    </tr>{% endfor %}</tbody>
-  </table></div>
-</section>
-{% endif %}
-
-<section id="ads-promoted" aria-labelledby="ads-promoted-title">
-  <div class="section-head"><div><h2 id="ads-promoted-title">Promoted content</h2>
-    <details class="inline-help"><summary>How ads are grouped and counted</summary><p>Each group is one piece of content: a Studio idea published on several platforms, or for ads made in an ads manager, the post or creative the ad shows. Every ad beneath it keeps its own platform's figures. The report covers every ad in each connected ad account, whoever made it, that is running now or delivered in this period. <b>Interactions</b> are what each platform counts as engagement, such as reactions, comments, shares, saves and, on some platforms, clicks; video views are shown separately. <b>Platform conversions</b> are what the platform's own tracking counts. <b>Qualified leads</b> are Tudelu CRM leads whose paid touch carries a Studio ad's tracking link, counted on the touch date; leads touched in the last {{ p.lag_days }} days may still qualify. Ads made outside Studio don't carry that link.</p></details></div>
-    <a class="button" href="/admin/ads?tab=campaigns&amp;days={{ ar.days }}">Results by ad campaign</a></div>
-  <form class="report-filters" method="get" action="/admin/ads" aria-label="Filter the ads">
-    <input type="hidden" name="tab" value="reporting"><input type="hidden" name="days" value="{{ ar.days }}">
-    <label>Platform<select name="platform"><option value="">All platforms</option>{% for n in ar.networks %}<option value="{{ n }}" {{ 'selected' if f.platform == n }}>{{ nl.get(n, n) }}</option>{% endfor %}</select></label>
-    <label>Ads<select name="status"><option value="">Running now or delivered in this period</option><option value="running" {{ 'selected' if f.status == 'running' }}>Running now</option></select></label>
-    <label>Content<select name="source"><option value="">From Studio and ads managers</option><option value="studio" {{ 'selected' if f.source == 'studio' }}>Studio posts</option><option value="other" {{ 'selected' if f.source == 'other' }}>Made outside Studio</option></select></label>
-    <button>Show ads</button>{% if query %}<a href="/admin/ads?tab=reporting&amp;days={{ ar.days }}">Clear filters</a>{% endif %}
-  </form>
-  {% if ar.content %}
-  <div class="ads-table"><table class="usage-table promoted-table">
-    <thead><tr><th scope="col">Content and its ads</th><th scope="col" class="num">Spend</th><th scope="col" class="num">Impressions</th><th scope="col" class="num">Clicks</th><th scope="col" class="num">Interactions</th><th scope="col" class="num">Platform conversions</th><th scope="col" class="num">Qualified leads</th></tr></thead>
-    {% for g in ar.content %}
-    <tbody class="content-group">
-      <tr class="content-row">
-        <th scope="rowgroup" colspan="7"><div class="content-cell">
-          {% if g.preview %}{% if g.preview.video %}<video class="content-thumb" src="{{ g.preview.url }}" preload="metadata" muted playsinline aria-hidden="true" tabindex="-1"></video>{% else %}<img class="content-thumb" src="{{ g.preview.url }}" alt="" loading="lazy" referrerpolicy="no-referrer" width="56" height="56">{% endif %}{% else %}<span class="content-thumb" aria-hidden="true"></span>{% endif %}
-          <div class="content-meta">
-            {% if g.studio %}<a href="/posts/{{ g.post.id }}">{{ g.title or 'Untitled post' }}</a>{% else %}<b>{{ g.title }}</b>{% endif %}
-            <small>{% if g.studio %}Studio · {{ g.campaign }}{% else %}Made outside Studio{% endif %} · {{ plural(g.ads|length, 'ad') }} on {% for n in g.networks %}{{ short.get(n, nl.get(n, n)) }}{{ ', ' if not loop.last }}{% endfor %} · {{ g.running }} running{% if g.unread %} · status not read{% endif %}{% if g.post_url %} · <a href="{{ g.post_url }}" target="_blank" rel="noopener noreferrer">View on the platform</a>{% endif %}</small>
-          </div>
-        </div></th>
-      </tr>
-      {% for r in g.ads %}
-      <tr class="ad-row">
-        <td><div class="ad-cell"><span class="network-name"><span class="key k-{{ r.network }}" aria-hidden="true"></span><b>{{ platform_name(r) }}</b></span>{{ state_badge(r) }}</div>
-          <small>{{ ad_origin(r) }}{% if r.made != 'studio' and r.ad and r.ad.name %} · {{ r.ad.name }}{% endif %}</small>
-          <small>{% set place = ad_place(r)|trim %}{{ place }}{{ ' · ' if place and r.remote_id }}{% if r.remote_id %}Ad ID {{ r.remote_id|replace('urn:li:sponsoredCreative:', '') }}{% endif %}</small></td>
-        {% if r.delivered %}{{ result_cells(r) }}{% elif r.reported %}<td colspan="5" class="muted">No delivery in this period{{ ' yet' if r.state in ['active', 'review'] }}.</td>{{ lead_cell(r) }}{% else %}<td colspan="5" class="muted">{% if r.whole %}{{ platform_name(r) }} reports whole campaigns, not single ads.{% else %}No ad results from the platform yet. See <a href="#ads-missing">reading status</a>.{% endif %}</td>{{ lead_cell(r) }}{% endif %}
-      </tr>
-      {% endfor %}
-    </tbody>
-    {% endfor %}
-  </table></div>
-  {% if ar.content_count > ar.content|length %}<p><a href="/admin/ads?tab=reporting&amp;days={{ ar.days }}{{ query }}&amp;all=1#ads-promoted">Show all {{ ar.content_count }} pieces of content</a> · the {{ ar.content|length }} with the most spend are shown.</p>{% endif %}
-  {% elif query %}<p class="chart-empty">No ads match these filters in this period. <a href="/admin/ads?tab=reporting&amp;days={{ ar.days }}">Clear filters</a></p>
-  {% else %}<p class="chart-empty">No ads ran or delivered in this period. Ads appear here once a connected ad account reports them; start one from <a href="/admin/ads?tab=creative">Ad creative</a>.</p>{% endif %}
-</section>
-
-<section id="ads-missing" aria-labelledby="ads-missing-title">
-  <details {{ 'open' if h.failed or h.behind }}><summary><h2 id="ads-missing-title">Why an ad might be missing</h2> <small>{% if h.failed %}{{ plural(h.failed|length, 'ad account') }} failed to read{% elif h.behind %}{{ plural(h.behind|length, 'ad account') }} behind{% else %}All {{ plural(h.readings|length, 'ad account') }} read through {{ ar.end }}{% endif %}</small></summary>
-    <p class="muted">Studio reads every ad in each ad account that has a registered line, once a day and when you refresh provider metrics: each ad's daily results, and the platform's list of ads running now with their text and image. An ad appears when it delivered in this period or the platform lists it as running or in review. Ad accounts without a registered line aren't read. Platforms can take a day or two to finish reporting a day.</p>
-    {% if h.readings %}<ul class="health-list">{% for r in h.readings %}<li>
-      <span class="network-name"><span class="key k-{{ r.network }}" aria-hidden="true"></span><b>{{ nl.get(r.network, r.network) }}</b> · account {{ r.account }}</span>
-      <span>{% if r.sync and r.sync.through %}Results through {{ r.sync.through }}{% if r.behind %} <b>· behind</b>{% endif %}{% else %}<b>Not read yet</b>{% endif %}{% if r.sync and r.sync.listed_at %} · running ads listed {{ r.sync.listed_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</span>
-      {% if r.sync and r.sync.error %}<span class="error">Reading results failed: {{ r.sync.error }} Ads in this account may be missing or out of date.</span>{% endif %}
-      {% if r.sync and r.sync.list_error %}<span class="error">Listing running ads failed: {{ r.sync.list_error }} Running ads with no delivery in this period may be missing.</span>{% endif %}
-    </li>{% endfor %}</ul>{% else %}<p>No ad account is connected yet. Register a line below to start reading its account.</p>{% endif %}
-    {% if h.whole %}<p>{% for pl in h.whole %}{{ pl|platform }}{{ ', ' if not loop.last }}{% endfor %} report{{ 's' if h.whole|length == 1 }} whole campaigns, not single ads{% if h.whole_spend %}: {{ money(h.whole_spend) }} in this period{% endif %}. Their Studio ads are listed without per-ad figures, and their leads still count. See <a href="/admin/ads?tab=campaigns&amp;days={{ ar.days }}">Ad campaigns</a>.</p>{% endif %}
-    {% if h.line_spend %}<p>Per-ad results explain {{ money(h.ad_spend) }} of the {{ money(h.line_spend) }} recorded on registered lines in this period{% if h.outside_spend %}, and a further {{ money(h.outside_spend) }} went to ads outside the registered lines; those ads are included above{% endif %}.</p>{% endif %}
-    <a class="button" href="#ads-lines">Refresh provider metrics</a>
-  </details>
-</section>
-
-<section aria-labelledby="ads-spending-title">
-  <h2 id="ads-spending-title">Download reports</h2>
-  <p class="muted">Daily USD spend, impressions, clicks and platform conversions, for each advertising line or for each ad. The ad results cover every ad in the connected ad accounts, with interactions, status and the Studio post each ad promotes. Dates are in UTC.</p>
-  <form method="get" action="/api/ads/reports/spending.csv">
-    <div class="ads-grid">
-      <label>Start date<input type="date" name="start" value="{{ ads.spend_start }}" max="{{ ads.yesterday }}" required></label>
-      <label>End date<input type="date" name="end" value="{{ ads.yesterday }}" max="{{ ads.yesterday }}" required></label>
-    </div>
-    <div class="ads-buttons"><button>Download spending CSV</button><button formaction="/api/ads/reports/ads.csv">Download ad results CSV</button></div>
-  </form>
-  <p><a href="/admin/usage">Usage &amp; costs</a> shows what Studio spends on AI generation.</p>
-</section>
-
 <section id="ads-lines" aria-labelledby="ads-lines-title">
-  <div class="section-head"><div><h2 id="ads-lines-title">Advertising lines and reporting</h2>
+  <div class="section-head"><div><h2 id="ads-lines-title">Registered lines</h2>
     <details class="inline-help"><summary>How reporting lines and pools work</summary><p>A line is one budget and reporting object on an ad platform, such as a Meta ad set, LinkedIn campaign or X line item. Register each one once. It runs ads from every Studio campaign, or only from the campaigns you tick, and you can change that at any time. Its <b>pool</b> sets how it is funded. <b>Core</b> lines share the monthly budget and are optimized weekly. <b>Test</b> lines are experiment arms paid from the testing reserve. <b>Event</b> lines are convention flights paid from the event budget.</p></details></div>
     {{ button('sync','Refresh provider metrics') }}</div>
   <div class="ads-table"><table><thead><tr><th>Platform / location</th><th>Studio campaigns</th><th>Pool</th><th>Daily budget</th><th>Reporting</th><th>Synced through</th><th>Manage</th></tr></thead><tbody>
@@ -177,4 +47,17 @@
     <form method="post" action="/forms/ads/crm">{{ token() }}<div class="ads-grid"><label>CRM pipeline ID<input type="number" name="pipeline" min="1" required></label><label>Qualified stage IDs, comma separated<input name="stages" required></label></div><button>Import using my CRM session</button></form>{% endif %}
     <details><summary>Import a lead export instead</summary>{{ jsonform('leads','Import qualified-lead export','{"through":"YYYY-MM-DD","leads":[{"id":"receipt","day":"YYYY-MM-DD","qualified":true,"updated_at":"…","utm_medium":"paid_social","utm_source":"linkedin","utm_campaign":"line ID"}]}','"through" certifies the export is complete for that day. Re-importing a receipt ID updates it.') }}</details>
   </details>
+</section>
+
+<section aria-labelledby="ads-spending-title">
+  <h2 id="ads-spending-title">Download reports</h2>
+  <p class="muted">Daily USD spend, impressions, clicks, website clicks and platform conversions, for each advertising line or for each ad. The ad results cover every ad in the connected ad accounts, with interactions, status and the Studio post each ad promotes. Dates are in UTC. Each ad's results by content are on <a href="/admin/ads?tab=promotions">Promotions</a>.</p>
+  <form method="get" action="/api/ads/reports/spending.csv">
+    <div class="ads-grid">
+      <label>Start date<input type="date" name="start" value="{{ ads.spend_start }}" max="{{ ads.yesterday }}" required></label>
+      <label>End date<input type="date" name="end" value="{{ ads.yesterday }}" max="{{ ads.yesterday }}" required></label>
+    </div>
+    <div class="ads-buttons"><button>Download spending CSV</button><button formaction="/api/ads/reports/ads.csv">Download ad results CSV</button></div>
+  </form>
+  <p><a href="/admin/usage">Usage &amp; costs</a> shows what Studio spends on AI generation.</p>
 </section>

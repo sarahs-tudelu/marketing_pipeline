@@ -26,7 +26,21 @@ NETWORK_LABELS = {
     "google": "Google Ads (including YouTube)",
 }
 NETWORKS = tuple(NETWORK_LABELS)
+# Short names for labels at the end of each platform's line.
+SHORT_LABELS = {"meta": "Meta", "google": "Google", "microsoft": "Microsoft", "chatgpt": "ChatGPT"}
 ROLLING_DAYS = 7
+# The Overview's platform chart: key -> (label, value format, 7-day rolling ratio).
+PERFORMANCE_METRICS = {
+    "spend": ("Spend", "money", False),
+    "impressions": ("Impressions", "count", False),
+    "clicks": ("Clicks", "count", False),
+    "website_clicks": ("Website clicks", "count", False),
+    "ctr": ("Click-through rate", "percent", True),
+    "cost_per_website_click": ("Cost per website click", "money", True),
+    "conversions": ("Platform conversions", "count", False),
+    "leads": ("Qualified leads", "count", False),
+    "cpl": ("Cost per qualified lead", "money", True),
+}
 
 
 def period(value):
@@ -52,8 +66,8 @@ def _ratio(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
-def overview(db, state, today, days=DEFAULT_PERIOD):
-    """Spend, qualified leads, cost per lead and month pacing for the period ending yesterday."""
+def overview(db, state, today, days=DEFAULT_PERIOD, metric="spend"):
+    """Spend, qualified leads, cost per lead, each platform's daily results and month pacing for the period."""
     end = today - timedelta(days=1)
     start = end - timedelta(days=days - 1)
     prev_start = start - timedelta(days=days)
@@ -61,11 +75,12 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
     month_days = monthrange(today.year, today.month)[1]
     first = min(prev_start, start - timedelta(days=ROLLING_DAYS - 1), month_start)
 
-    # day -> network -> [spend, impressions, clicks]; core and test spend kept apart for month pacing.
-    daily = defaultdict(lambda: defaultdict(lambda: [0, 0, 0]))
+    # day -> network -> [spend, impressions, clicks, conversions, website clicks]; website clicks stay None
+    # where no line reported them. Core and test spend are kept apart for month pacing.
+    daily = defaultdict(lambda: defaultdict(lambda: [0, 0, 0, 0, None]))
     budgeted = defaultdict(int)
     events = defaultdict(int)
-    for day, network, pool, spend, impressions, clicks in db.execute(
+    for day, network, pool, spend, impressions, clicks, conversions, website in db.execute(
         select(
             AdDay.day,
             AdLine.network,
@@ -73,6 +88,8 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
             func.sum(AdDay.spend),
             func.sum(AdDay.impressions),
             func.sum(AdDay.clicks),
+            func.sum(AdDay.conversions),
+            func.sum(AdDay.website_clicks),
         )
         .join(AdLine, AdLine.id == AdDay.line_id)
         .where(AdDay.day.between(first, end))
@@ -82,6 +99,9 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
         row[0] += spend or 0
         row[1] += impressions or 0
         row[2] += clicks or 0
+        row[3] += conversions or 0
+        if website is not None:
+            row[4] = (row[4] or 0) + website
         if pool == "event":
             events[day] += spend or 0
         else:
@@ -96,7 +116,11 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
         leads[day][network] += count
 
     def total(day, index):
-        return sum(v[index] for v in daily[day].values())
+        return sum(v[index] or 0 for v in daily[day].values())
+
+    def website_total(span):
+        known = [v[4] for d in span for v in daily[d].values() if v[4] is not None]
+        return sum(known) if known else None
 
     def lead_total(day):
         return sum(leads[day].values())
@@ -106,13 +130,16 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
         impressions = sum(total(d, 1) for d in span)
         clicks = sum(total(d, 2) for d in span)
         count = sum(lead_total(d) for d in span)
+        website = website_total(span)
         return {
             "spend": spend,
             "impressions": impressions,
             "clicks": clicks,
+            "website_clicks": website,
             "leads": count,
             "cpl": _ratio(spend, count),
             "ctr": _ratio(clicks, impressions),
+            "cost_per_website_click": _ratio(spend, website) if website is not None else None,
         }
 
     current_days = _days(start, end)
@@ -172,38 +199,59 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
             "better": "up",
             "spark": [_ratio(total(d, 2), total(d, 1)) for d in current_days],
         },
+        {
+            "key": "website_clicks",
+            "label": "Website clicks",
+            "value": current["website_clicks"],
+            "format": "count",
+            "change": _change(current["website_clicks"], previous["website_clicks"]) if comparable else None,
+            "better": "up",
+            "spark": [website_total([d]) for d in current_days],
+        },
     ]
-    spend_chart = {
-        "kind": "columns",
-        "format": "money",
-        "stacked": True,
+    metric = metric if metric in PERFORMANCE_METRICS else "spend"
+    label, fmt, rolled = PERFORMANCE_METRICS[metric]
+
+    def network_value(n, span):
+        """One platform's figure over the days given: a day, or the rolling week ending on it."""
+        rows = [daily[d][n] for d in span if n in daily[d]]
+        count = sum(leads[d][n] for d in span)
+        if metric == "leads":
+            return count
+        if not rows:
+            return None  # No line on this platform reported the day.
+        spend, impressions, clicks, conversions = (sum(r[i] for r in rows) for i in range(4))
+        known = [r[4] for r in rows if r[4] is not None]
+        website = sum(known) if known else None
+        return {
+            "spend": spend, "impressions": impressions, "clicks": clicks, "conversions": conversions,
+            "website_clicks": website, "ctr": _ratio(clicks, impressions), "cpl": _ratio(spend, count),
+            "cost_per_website_click": _ratio(spend, website) if website is not None else None,
+        }[metric]
+
+    def week(day):
+        return _days(day - timedelta(days=ROLLING_DAYS - 1), day) if rolled else [day]
+
+    performance_chart = {
+        "kind": "lines",
+        "format": fmt,
         "labels": labels,
+        "end_labels": True,
         "series": [
-            {"key": n, "name": NETWORK_LABELS.get(n, n.title()), "values": [daily[d][n][0] if n in daily[d] else 0 for d in current_days]}
+            {"key": n, "name": NETWORK_LABELS.get(n, n.title()), "short": SHORT_LABELS.get(n, NETWORK_LABELS.get(n, n)),
+             "values": [network_value(n, week(d)) for d in current_days]}
             for n in networks_used
         ],
-    }
-    leads_chart = {
-        "kind": "columns",
-        "format": "count",
-        "labels": labels,
-        "series": [{"key": "accent", "name": "Qualified leads", "values": [lead_total(d) for d in current_days]}],
-        "band": band,
-    }
-    refs = [{"label": "Target", "value": state.target_cpa_cents}] if state.target_cpa_cents else []
-    cpl_chart = {
-        "kind": "lines",
-        "format": "money",
-        "labels": labels,
-        "series": [{"key": "accent", "name": f"Cost per qualified lead, {ROLLING_DAYS}-day rolling", "values": rolling, "area": True}],
-        "refs": refs,
-        "band": band,
+        "refs": [{"label": "Target", "value": state.target_cpa_cents}] if metric == "cpl" and state.target_cpa_cents else [],
+        "band": band if metric in {"leads", "cpl"} else None,
     }
     by_network = []
     for n in networks_used:
         spend = sum(daily[d][n][0] for d in current_days if n in daily[d])
         impressions = sum(daily[d][n][1] for d in current_days if n in daily[d])
         clicks = sum(daily[d][n][2] for d in current_days if n in daily[d])
+        known = [daily[d][n][4] for d in current_days if n in daily[d] and daily[d][n][4] is not None]
+        website = sum(known) if known else None
         count = sum(leads[d][n] for d in current_days)
         by_network.append(
             {
@@ -213,6 +261,8 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
                 "leads": count,
                 "cpl": _ratio(spend, count),
                 "ctr": _ratio(clicks, impressions),
+                "website_clicks": website,
+                "cost_per_website_click": _ratio(spend, website) if website is not None else None,
                 "spend_share": _ratio(spend, current["spend"]),
                 "lead_share": _ratio(count, current["leads"]),
             }
@@ -226,9 +276,11 @@ def overview(db, state, today, days=DEFAULT_PERIOD):
         "current": current,
         "previous": previous,
         "kpis": kpis,
-        "spend_chart": spend_chart,
-        "leads_chart": leads_chart,
-        "cpl_chart": cpl_chart,
+        "performance_chart": performance_chart,
+        "metric": metric,
+        "metric_label": label,
+        "metric_rolling": rolled,
+        "metrics": [(key, name) for key, (name, *_) in PERFORMANCE_METRICS.items()],
         "networks": by_network,
         "pacing": pacing(state, today, month_start, month_days, budgeted, events),
     }

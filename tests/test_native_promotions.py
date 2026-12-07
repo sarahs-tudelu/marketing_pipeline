@@ -337,11 +337,11 @@ def test_cross_posts_make_one_google_ad_and_one_content_group(db, settings, post
     with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
         client.auth = ("tester", "test-password")
         promotion_list = (
-            client.get("/admin/ads?tab=creative")
-            .text.split("Recent automatic promotions</h3>")[1]
-            .split("Studio ad drafts</h2>")[0]
+            client.get("/admin/ads?tab=promotions")
+            .text.split('id="ads-pending"')[1]
+            .split('id="ads-content"')[0]
         )
-        assert promotion_list.count("Source posts ·") == 1
+        assert promotion_list.count('class="promotion-group"') == 1 and "Launched" in promotion_list
         assert f'/posts/{post.id}"' in promotion_list and f'/posts/{other.id}"' in promotion_list
 
 

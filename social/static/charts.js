@@ -86,7 +86,10 @@
     const { top: yTop, ticks } = scale(max, fmt);
     const tickLabels = ticks.map((t) => axisText[fmt](t));
     const left = Math.max(...tickLabels.map((t) => t.length)) * 6.6 + 14;
-    const right = 10;
+    // Lines can name their series at the right edge, so the reader needn't match colours to the legend.
+    const endLabels = spec.kind === "lines" && spec.end_labels && width >= 360
+      ? series.filter((s) => s.values.some((v) => v != null)) : [];
+    const right = endLabels.length ? Math.max(...endLabels.map((s) => (s.short || s.name).length)) * 6.4 + 18 : 10;
     const top = 14;
     const bottom = 26;
     const plotW = Math.max(40, width - left - right);
@@ -149,6 +152,18 @@
         if (line) el("path", { class: `line k-${s.key}${s.dashed ? " dashed" : ""}`, d: line }, svg);
       });
       series.forEach((s) => dots.push(el("circle", { class: `dot k-${s.key}`, r: 4, visibility: "hidden" }, svg)));
+      // Each label sits level with its series' latest value, nudged apart so none overlap.
+      const placed = endLabels.map((s) => {
+        const last = s.values.reduce((at, v, i) => (v == null ? at : i), -1);
+        return { s, last, at: y(s.values[last]) };
+      }).sort((a, b) => a.at - b.at);
+      placed.forEach((p, k) => { if (k) p.at = Math.max(p.at, placed[k - 1].at + 13); });
+      const overflow = placed.length ? placed[placed.length - 1].at - (top + plotH) : 0;
+      if (overflow > 0) placed.forEach((p) => { p.at -= overflow; });
+      placed.forEach(({ s, last, at }) => {
+        el("circle", { class: `dot k-${s.key}`, cx: x(last), cy: y(s.values[last]), r: 3 }, svg);
+        el("text", { class: "end-label", x: left + plotW + 8, y: at + 4 }, svg).textContent = s.short || s.name;
+      });
     }
     refs.forEach((r) => {
       const ry = Math.round(y(r.value)) + 0.5;

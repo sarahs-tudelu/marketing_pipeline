@@ -33,7 +33,7 @@ def check_sponsored_scope(db, settings):
     scopes = Vault(settings).decrypt(grant.credentials).get("scope") if grant and grant.credentials else None
     if scopes and LINKEDIN_SPONSORED_SCOPE not in scopes.replace(",", " ").split():
         raise LinkedInPlacementError(
-            "Paid LinkedIn captions need w_organization_social. In Ads Optimizer → Reporting, "
+            "Paid LinkedIn captions need w_organization_social. In Ads Optimizer → Advertising lines, "
             "open LinkedIn Advertising connection and select Authorize sponsored posts."
         )
 

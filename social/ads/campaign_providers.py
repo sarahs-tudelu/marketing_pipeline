@@ -101,6 +101,7 @@ class GoogleAds(CampaignAPI):
                     metrics.get("impressions", 0),
                     metrics.get("clicks", 0),
                     metrics.get("conversions", 0),
+                    metrics.get("clicks", 0),  # A click on a Google or YouTube ad opens its final URL.
                 )
             )
         return result

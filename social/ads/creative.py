@@ -20,7 +20,7 @@ from .models import AdCreative, AdEvent, AdLine
 from .platforms import PAID_ONLY
 
 NOT_CARRIED = ("This line doesn't run the post's Studio campaign. Add the campaign with Change campaigns "
-               "on the Reporting tab, or choose another line.")
+               "on the Advertising lines tab, or choose another line.")
 
 
 def post_id(db, p):

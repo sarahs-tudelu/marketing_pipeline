@@ -43,23 +43,7 @@
     </form></details>
   {% endfor %}
   <a href="/admin/ads?tab=reporting#ads-lines">Register a core advertising line</a>
-  {% if ads.promotions %}<h3>Recent automatic promotions</h3>
-  <p>Each piece of content can run once per advertiser destination. A caption comparison uses two versions from the same source.</p>
-  {% for group in ads.promotions %}<details class="inline-help" open><summary>{{ group.post.campaign }} · {{ group.post.caption|truncate(80) }}</summary>
-  <p>Source posts · {% for post in group.sources.values() %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
-  <div class="ads-table"><table><thead><tr><th>Ad destination</th><th>Ad caption</th><th>Promotion status</th></tr></thead><tbody>
-  {% for job, remote_id, creative_status in group.placements %}<tr><td>{{ line_name(lines_by_id.get(job.line_id)) }}</td>
-    <td>{% if job.post_id %}<a href="/posts/{{ job.post_id }}?source=ad-creative">{{ job.variant|capitalize }}</a>{% else %}{{ job.variant|capitalize }}{% endif %}</td>
-    <td>{{ 'Submitted to LinkedIn' if job.platform == 'linkedin' and job.status == 'launched' else job.status|capitalize }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
-      {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}
-      {% if job.platform == 'linkedin' and not remote_id and (job.status in ('held','cancelled') or (job.status == 'queued' and creative_status == 'uncertain')) %}
-      {% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and rule.line_id != job.line_id and not issue %}
-      {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
-      <form method="post" action="/forms/ads/move_linkedin_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}">
-        {% if creative_status in ('sending','uncertain') %}<label><input type="checkbox" name="checked_absent" value="yes" required> I checked the original ad set{% if lines_by_id.get(job.line_id) %} {{ lines_by_id[job.line_id].budget_id }}{% endif %} for creative {{ job.creative_id }} and confirmed the ad is absent.</label>{% endif %}
-        <button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[rule.line_id].budget_id }}</button>
-      </form>{% endif %}{% endfor %}{% endif %}</td>
-  </tr>{% endfor %}</tbody></table></div></details>{% endfor %}{% endif %}
+  <p><a href="/admin/ads?tab=promotions#ads-pending">See pending and running promotions on Promotions</a></p>
   <div class="section-head"><h2 id="ads-creative-title">Studio ad drafts</h2><div class="ads-buttons"><a class="button" href="/admin/posts">Choose a Studio post</a><a class="button" href="/admin/create?destination=ad">New ad from an idea</a><a class="button" href="/admin/media-studio?destination=ad">New ad campaign</a></div></div>
   <details class="inline-help"><summary>How paid review works</summary><p>Social Studio supplies the media, caption and approved facts. Assign a checked ad draft to a core advertising line, then review it for paid use. Published social posts with measured engagement can also qualify for promotion.</p></details>
   {% if ads.studio_ads %}<div class="ads-table"><table><thead><tr><th>Content</th><th>Ad draft</th><th>Content status</th><th>Paid review</th></tr></thead><tbody>
@@ -94,7 +78,7 @@
     <td><span class="status {{ 'approved' if c.status in ['reviewed','created_paused','active'] else 'held' if c.status == 'held' else '' }}">{{ c.status|replace('_',' ') }}</span>{% if c.evidence.failed %}<small class="error">Failed: {{ c.evidence.failed|join(', ') }}</small>{% endif %}
       {% if meta_core and c.evidence.delivery_state %}<small>Meta delivery · {{ c.evidence.delivery_state|replace('_',' ')|lower }}</small>
       {% elif meta_core and c.status == 'reviewed' and c.evidence.meta_video %}<small>Video uploaded to Meta. Prepare the ad again to check processing.</small>{% endif %}</td>
-    <td><div class="ads-buttons">{% if c.evidence.automatic_promotion and c.status in ['pending','held','reviewed'] %}See recent automatic promotions.
+    <td><div class="ads-buttons">{% if c.evidence.automatic_promotion and c.status in ['pending','held','reviewed'] %}<a href="/admin/ads?tab=promotions#ads-pending">See Promotions</a>
       {% elif c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id,'compact-button') }}{% endif %}
       {% if c.status=='reviewed' and not c.evidence.automatic_promotion %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>
         {% if line.platform in paid_only_platforms %}<a class="button compact-button" href="/posts/{{ c.post_id }}?source=ad-creative#console-ad">Open console ad content</a>

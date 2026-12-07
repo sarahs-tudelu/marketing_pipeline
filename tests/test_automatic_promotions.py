@@ -399,10 +399,10 @@ def test_linkedin_lost_response_before_changing_destination(db, settings, post, 
             db.rollback()
             with TestClient(create_app(settings)) as studio:
                 studio.auth = ("operator", "test-password")
-                page = studio.get("/admin/ads?tab=creative")
+                page = studio.get("/admin/ads?tab=promotions")
                 assert "Move to LinkedIn ad set 21" in page.text and old_row.id in page.text
                 page = studio.post("/forms/ads/move_linkedin_promotion", data={
-                    "tab": "creative", "csrf": studio.get("/api/session").json()["csrf"],
+                    "tab": "promotions", "csrf": studio.get("/api/session").json()["csrf"],
                     "id": job.id, "revision": rule.revision, "checked_absent": "yes",
                 })
                 assert "Queued for the selected LinkedIn ad set" in page.text

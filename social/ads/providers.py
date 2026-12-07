@@ -24,10 +24,32 @@ def cents(amount, micros=False):
     return int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def metric(day, spend, views, clicks, conversions):
+def metric(day, spend, views, clicks, conversions, website_clicks=None):
+    """One reporting day. `website_clicks` is None where the platform doesn't say which clicks opened the site."""
     return dict(
-        day=day, spend=spend, impressions=int(views), clicks=int(clicks), conversions=float(conversions)
+        day=day, spend=spend, impressions=int(views), clicks=int(clicks), conversions=float(conversions),
+        website_clicks=None if website_clicks is None else int(float(website_clicks)),
     )
+
+
+def refused(exc):
+    """Whether the platform refused the request as asked, as opposed to failing to answer."""
+    from .campaign_providers import CampaignRejected
+
+    text = str(exc)
+    return isinstance(exc, (MetaRequestRejected, CampaignRejected)) or any(
+        part in text for part in ("HTTP 400", "HTTP 422", "rejected the ads request")
+    )
+
+
+def fallback(full, core):
+    """Read with the optional fields, or without them when the platform refuses those."""
+    try:
+        return full()
+    except ValueError as exc:
+        if not refused(exc):
+            raise
+        return core()
 
 
 def AdsAPI(db, settings, line, client):
@@ -205,6 +227,8 @@ class SocialAdsAPI:
                         r["impressions"],
                         r["clicks"],
                         actions.get("lead", actions.get("offsite_conversion.fb_pixel_lead", 0)),
+                        # Meta's link clicks: clicks on the ad's link to the website, its old "website clicks".
+                        actions.get("link_click", 0),
                     )
                     | {
                         "saves": int(actions.get("onsite_conversion.post_save", 0)),
@@ -215,43 +239,55 @@ class SocialAdsAPI:
         if self.network == "linkedin":
             self.request("GET", self.path)  # An unauthorized analytics read can look like an empty report.
             fields = "dateRange,costInLocalCurrency,impressions,clicks,externalWebsiteConversions"
-            data = linkedin.daily_analytics(self, start, end, fields, campaign_id=line.report_id)
-            return [
-                metric(
-                    date(**r["dateRange"]["start"]),
-                    cents(r["costInLocalCurrency"]),
-                    r["impressions"],
-                    r["clicks"],
-                    r.get("externalWebsiteConversions", 0),
+
+            def read(full):
+                data = linkedin.daily_analytics(
+                    self, start, end, fields + (",landingPageClicks" if full else ""), campaign_id=line.report_id
                 )
-                for r in data["elements"]
-            ]
+                return [
+                    metric(
+                        date(**r["dateRange"]["start"]),
+                        cents(r["costInLocalCurrency"]),
+                        r["impressions"],
+                        r["clicks"],
+                        r.get("externalWebsiteConversions", 0),
+                        r.get("landingPageClicks", 0) if full else None,
+                    )
+                    for r in data["elements"]
+                ]
+
+            return fallback(lambda: read(True), lambda: read(False))
         if self.network == "pinterest":
             ready = self.request("GET", "/resources/metrics_ready_state", params={"date": str(end)})
             if not (ready.get("conversion_metrics_ready") and ready.get("non_conversion_metrics_ready")):
                 raise ValueError("Pinterest is still preparing this reporting date.")
-            rows = self.request(
-                "GET",
-                self.path + "/analytics",
-                params={
-                    "ad_group_ids": line.report_id,
-                    "start_date": str(start),
-                    "end_date": str(end),
-                    "granularity": "DAY",
-                    "columns": "SPEND_IN_MICRO_DOLLAR,IMPRESSION_1,CLICKTHROUGH_1,TOTAL_CONVERSIONS,REPIN_1",
-                },
-            )
-            return [
-                metric(
-                    r["DATE"],
-                    cents(r["SPEND_IN_MICRO_DOLLAR"], True),
-                    r.get("IMPRESSION_1", 0),
-                    r.get("CLICKTHROUGH_1", 0),
-                    r.get("TOTAL_CONVERSIONS", 0),
+            def read(full):
+                columns = "SPEND_IN_MICRO_DOLLAR,IMPRESSION_1,CLICKTHROUGH_1,TOTAL_CONVERSIONS,REPIN_1"
+                rows = self.request(
+                    "GET",
+                    self.path + "/analytics",
+                    params={
+                        "ad_group_ids": line.report_id,
+                        "start_date": str(start),
+                        "end_date": str(end),
+                        "granularity": "DAY",
+                        "columns": columns + (",OUTBOUND_CLICK_1" if full else ""),
+                    },
                 )
-                | {"saves": int(r.get("REPIN_1", 0))}
-                for r in rows
-            ]
+                return [
+                    metric(
+                        r["DATE"],
+                        cents(r["SPEND_IN_MICRO_DOLLAR"], True),
+                        r.get("IMPRESSION_1", 0),
+                        r.get("CLICKTHROUGH_1", 0),
+                        r.get("TOTAL_CONVERSIONS", 0),
+                        r.get("OUTBOUND_CLICK_1", 0) if full else None,
+                    )
+                    | {"saves": int(r.get("REPIN_1", 0))}
+                    for r in rows
+                ]
+
+            return fallback(lambda: read(True), lambda: read(False))
         if self.network == "tiktok":
             result = []
             for page in range(1, 101):
@@ -290,6 +326,7 @@ class SocialAdsAPI:
                             r["impressions"],
                             r["clicks"],
                             r.get("conversion", 0),
+                            r["clicks"],  # TikTok's clicks are destination clicks: they open the landing page.
                         )
                     )
                 if page >= data["page_info"]["total_page"]:
@@ -342,6 +379,7 @@ class SocialAdsAPI:
                         value("impressions"),
                         value("clicks"),
                         value("conversion_sign_ups"),
+                        value("url_clicks"),  # Link clicks, X's "website clicks".
                     )
                 )
         return result

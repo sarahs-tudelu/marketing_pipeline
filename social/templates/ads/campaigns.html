@@ -65,7 +65,7 @@
 
 <section id="ads-campaigns" aria-labelledby="ads-campaigns-title">
   <div class="section-head"><div><h2 id="ads-campaigns-title">Results by ad campaign</h2>
-    <details class="inline-help"><summary>What the columns mean</summary><p>Each row is one advertising line: the ad set, campaign or line item registered on the Reporting tab. Select a line to see it day by day. <b>Platform conversions</b> are what the ad platform's own tracking counts. <b>CRM leads</b> are Tudelu CRM leads whose paid touch carries the line's UTM tags, and <b>qualified leads</b> are those Sales counts as qualified. Leads are counted on the touch date, and leads touched in the last {{ p.lag_days }} days may still qualify. Platforms report spend for the whole line, so a line that runs several Studio campaigns can't be split between them.</p></details></div></div>
+    <details class="inline-help"><summary>What the columns mean</summary><p>Each row is one advertising line: the ad set, campaign or line item registered on the Advertising lines tab. Select a line to see it day by day. <b>Platform conversions</b> are what the ad platform's own tracking counts. <b>CRM leads</b> are Tudelu CRM leads whose paid touch carries the line's UTM tags, and <b>qualified leads</b> are those Sales counts as qualified. Leads are counted on the touch date, and leads touched in the last {{ p.lag_days }} days may still qualify. Platforms report spend for the whole line, so a line that runs several Studio campaigns can't be split between them.</p></details></div></div>
   {% if cr.rows %}
   <div class="ads-table"><table class="usage-table campaign-table"><thead><tr><th>Ad campaign</th><th class="num">Spend</th><th class="num">Impressions</th><th class="num">Clicks</th><th class="num">Platform conversions</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead>
   <tbody>{% for r in cr.rows %}{% set l = r.line %}<tr{{ ' class="selected"'|safe if c and c.line.id == l.id }}>
@@ -79,5 +79,5 @@
   </tr>{% endfor %}</tbody>
   {% set t = cr.totals %}<tfoot><tr><td>All ad campaigns</td><td class="num">{{ money(t.spend) }}</td><td class="num">{{ t.impressions|compact }}<small>{{ money(t.cpm) }} per 1,000</small></td><td class="num">{{ t.clicks|compact }}<small>{{ pct(t.ctr, 2) }} CTR</small><small>{{ money(t.cpc) }} per click</small></td><td class="num">{{ count(t.conversions) }}<small>{{ (money(t.cost_per_conversion) ~ ' each') if t.conversions else 'None reported' }}</small></td>{{ lead_cells(t) }}</tr></tfoot>
   </table></div>
-  {% else %}<p class="chart-empty">Ad campaigns appear here once advertising lines are registered on the <a href="/admin/ads?tab=reporting#ads-lines">Reporting tab</a>.</p>{% endif %}
+  {% else %}<p class="chart-empty">Ad campaigns appear here once advertising lines are registered on the <a href="/admin/ads?tab=reporting#ads-lines">Advertising lines tab</a>.</p>{% endif %}
 </section>

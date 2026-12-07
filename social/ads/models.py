@@ -80,6 +80,8 @@ class AdDay(Base):
     conversions: Mapped[float]
     saves: Mapped[int] = mapped_column(default=0)
     shares: Mapped[int] = mapped_column(default=0)
+    # Clicks that opened the website, as the platform counts them. None where it isn't reported.
+    website_clicks: Mapped[int | None]
 
 
 class AdLead(Base):
@@ -242,6 +244,7 @@ class PlatformAdDay(Base):
     impressions: Mapped[int]
     clicks: Mapped[int]
     conversions: Mapped[float]
+    website_clicks: Mapped[int | None]
     engagements: Mapped[int | None]
     reactions: Mapped[int | None]
     comments: Mapped[int | None]

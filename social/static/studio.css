@@ -577,6 +577,7 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .chart-svg .area{fill:var(--series);opacity:.1}
 .chart-svg .dot{fill:var(--series);stroke:var(--card);stroke-width:2}
 .chart-svg .ref{stroke:var(--ink-soft);stroke-width:1}
+.chart-svg .end-label{fill:var(--ink-soft);font-size:11.5px;font-weight:500}
 .chart-svg .ref-label{fill:var(--ink-soft);font-size:11px;font-weight:500;paint-order:stroke;stroke:var(--card);stroke-width:3px}
 .chart-svg .band-fill{fill:var(--surface);opacity:.75}
 .chart-svg .hover-band{fill:var(--accent-tint)}
@@ -602,7 +603,8 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .campaign-table th.num{white-space:normal}
 .campaign-table tr.selected>*{background:var(--accent-tint)}
 .campaign-table tfoot>tr>*{font-weight:600;border-top:1px solid var(--border)}
-#ads-promoted .ads-table table,#ads-platforms .ads-table table{min-width:940px}
+#ads-platforms .ads-table table,.detail-table{min-width:1020px}
+#ads-pending .ads-table table{min-width:860px}
 .promoted-table th.num{white-space:normal}
 .promoted-table tbody th,.promoted-table tfoot th{padding:12px 14px;background:none;border-bottom:1px solid var(--divider);border-radius:0;font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink);vertical-align:top}
 .promoted-table tbody th,.promoted-table td:first-child{min-width:280px}
@@ -619,6 +621,31 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .ad-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .ad-cell .ads-state{padding:1px 8px;font-size:12px;line-height:1.5}
 .platform-table tbody th{min-width:240px}
+.optimizer-tools{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}
+/* Promotions → Content by platform: one row per piece of content, marked by its image, one column per platform. */
+.metric-picker{margin:2px 0 12px}
+.metric-picker a{padding:5px 11px;font-size:13.5px}
+.matrix-caption{margin:0 0 8px;font-size:13.5px;color:var(--muted)}
+.matrix-caption b{color:var(--ink)}
+.content-matrix{min-width:640px}
+.content-matrix thead th.num{min-width:124px;white-space:normal}
+.content-matrix thead th a{color:inherit;text-decoration:none}
+.content-matrix thead th a:hover{text-decoration:underline}
+.content-matrix tbody th{min-width:280px;padding:12px 14px 6px;background:none;border-bottom:0;border-radius:0;font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink);vertical-align:top}
+.content-matrix .content-row>*{border-top:1px solid var(--border);border-bottom:0}
+.matrix-cell{vertical-align:top;padding-bottom:6px}
+.matrix-cell strong{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.matrix-cell small{white-space:normal}
+.matrix-cell.none{text-align:center}
+.top-mark{font-weight:600;color:var(--ink)}
+.content-matrix tbody th,.content-matrix thead th:first-child{position:sticky;left:0;z-index:1}
+.content-matrix tbody th{background:var(--card)}
+@media (max-width:640px){.content-matrix tbody th{min-width:190px}.content-matrix .content-thumb{width:40px;height:40px}}
+.content-detail>td{padding:0 14px 10px;border-top:0}
+.content-detail summary{font-size:13px;color:var(--muted)}
+.content-detail .ads-table{margin-top:8px}
+.recent-promotions .ads-list{margin:6px 0 0 52px}
+.recent-promotions .content-thumb{width:40px;height:40px}
 .report-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin:0 0 14px}
 .report-filters label{display:flex;flex-direction:column;gap:4px;margin:0;font-size:13px;color:var(--muted)}
 .report-filters a{align-self:center;font-size:13.5px}

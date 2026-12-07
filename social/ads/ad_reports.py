@@ -12,8 +12,8 @@ import json
 from datetime import date, datetime, time, timedelta, timezone
 
 from . import linkedin
-from .campaign_providers import CampaignRejected, GoogleAds, RedditAds, match_id, usd
-from .providers import MetaRequestRejected, SocialAdsAPI, cents
+from .campaign_providers import GoogleAds, RedditAds, match_id, usd
+from .providers import SocialAdsAPI, cents, fallback
 
 PAGES = 100
 SUPPORTED = {"meta", "linkedin", "x", "tiktok", "pinterest", "google", "reddit"}
@@ -42,7 +42,8 @@ def state_of(status, review=""):
 
 
 def row(remote_id, day, spend, impressions, clicks, conversions, *, name="", url="", group_id="", group_name="",
-        engagements=None, reactions=None, comments=None, shares=None, saves=None, video_views=None):
+        website_clicks=None, engagements=None, reactions=None, comments=None, shares=None, saves=None,
+        video_views=None):
     if not str(remote_id or "").strip():
         raise ValueError("The platform returned an ad without an ID.")
 
@@ -52,9 +53,9 @@ def row(remote_id, day, spend, impressions, clicks, conversions, *, name="", url
     return dict(
         remote_id=str(remote_id), name=str(name or "")[:300], url=str(url or ""), group_id=str(group_id or ""),
         group_name=str(group_name or "")[:300], day=day, spend=spend, impressions=int(float(impressions or 0)),
-        clicks=int(float(clicks or 0)), conversions=float(conversions or 0), engagements=count(engagements),
-        reactions=count(reactions), comments=count(comments), shares=count(shares), saves=count(saves),
-        video_views=count(video_views),
+        clicks=int(float(clicks or 0)), conversions=float(conversions or 0), website_clicks=count(website_clicks),
+        engagements=count(engagements), reactions=count(reactions), comments=count(comments), shares=count(shares),
+        saves=count(saves), video_views=count(video_views),
     )
 
 
@@ -68,23 +69,6 @@ def listed(remote_id, *, name="", group_id="", group_name="", status="", review=
         post_ref=refs[0][:300] if refs else "", post_refs=refs, post_url=str(post_url or ""), url=str(url or ""),
         platform=platform,
     )
-
-
-def refused(exc):
-    """Whether the platform refused the request as asked, as opposed to failing to answer."""
-    text = str(exc)
-    return isinstance(exc, (MetaRequestRejected, CampaignRejected)) or any(
-        part in text for part in ("HTTP 400", "HTTP 422", "rejected the ads request")
-    )
-
-
-def fallback(full, core):
-    try:
-        return full()
-    except ValueError as exc:
-        if not refused(exc):
-            raise
-        return core()
 
 
 def account_of(api):
@@ -148,7 +132,7 @@ def _meta(api, start, end):
                 r["ad_id"], r["date_start"], cents(r["spend"]), r["impressions"], r["clicks"],
                 actions.get("lead", actions.get("offsite_conversion.fb_pixel_lead", 0)),
                 name=r.get("ad_name", ""), group_id=r.get("adset_id", ""), group_name=r.get("adset_name", ""),
-                engagements=action("post_engagement"), reactions=action("post_reaction"), comments=action("comment"),
+                website_clicks=action("link_click"), engagements=action("post_engagement"), reactions=action("post_reaction"), comments=action("comment"),
                 shares=action("post"), saves=action("onsite_conversion.post_save"), video_views=action("video_view"),
             ))
         paging = data.get("paging") or {}
@@ -192,7 +176,7 @@ def _meta_ads(api, full):
 
 
 def _linkedin(api, start, end, full):
-    fields = "dateRange,pivotValues,costInLocalCurrency,impressions,clicks,externalWebsiteConversions"
+    fields = "dateRange,pivotValues,costInLocalCurrency,impressions,clicks,externalWebsiteConversions,landingPageClicks"
     if full:
         fields += ",totalEngagements,likes,comments,shares,videoViews"
     data = linkedin.daily_analytics(api, start, end, fields)
@@ -201,7 +185,7 @@ def _linkedin(api, start, end, full):
         [creative] = r["pivotValues"]
         result.append(row(
             creative, date(**r["dateRange"]["start"]), cents(r["costInLocalCurrency"]), r.get("impressions", 0),
-            r.get("clicks", 0), r.get("externalWebsiteConversions", 0),
+            r.get("clicks", 0), r.get("externalWebsiteConversions", 0), website_clicks=r.get("landingPageClicks", 0),
             **({"engagements": r.get("totalEngagements", 0), "reactions": r.get("likes", 0),
                 "comments": r.get("comments", 0), "shares": r.get("shares", 0), "video_views": r.get("videoViews", 0)}
                if full else {}),
@@ -287,7 +271,7 @@ def _x(api, start, end, full):
                 result.append(row(
                     r["id"], start + timedelta(days=offset), cents(value("billed_charge_local_micro"), True),
                     value("impressions"), value("clicks"), value("conversion_sign_ups"),
-                    engagements=value("engagements"), reactions=value("likes"), comments=value("replies"),
+                    website_clicks=value("url_clicks"), engagements=value("engagements"), reactions=value("likes"), comments=value("replies"),
                     shares=value("retweets"), video_views=value("video_total_views") if full else None,
                 ))
     return result
@@ -383,6 +367,7 @@ def _tiktok(api, start, end, full):
             result.append(row(
                 r["dimensions"]["ad_id"], r["dimensions"]["stat_time_day"][:10], cents(m["spend"]),
                 m["impressions"], m["clicks"], m.get("conversion", 0), name=m.get("ad_name", ""),
+                website_clicks=m["clicks"],  # TikTok's clicks are destination clicks.
                 group_id=m.get("adgroup_id", ""), group_name=m.get("adgroup_name", ""),
                 **({"reactions": m.get("likes"), "comments": m.get("comments"), "shares": m.get("shares"),
                     "video_views": m.get("video_play_actions")} if full else {}),
@@ -440,7 +425,8 @@ def _pinterest(api, start, end, full):
         raise ValueError("Pinterest is still preparing this reporting date.")
     ads = {str(r["id"]): r for r in _pinterest_listing(api)}
     ids, result = list(ads), []
-    columns = "SPEND_IN_MICRO_DOLLAR,IMPRESSION_1,CLICKTHROUGH_1,TOTAL_CONVERSIONS" + (",ENGAGEMENT_1,REPIN_1" if full else "")
+    columns = "SPEND_IN_MICRO_DOLLAR,IMPRESSION_1,CLICKTHROUGH_1,TOTAL_CONVERSIONS" + (
+        ",OUTBOUND_CLICK_1,ENGAGEMENT_1,REPIN_1" if full else "")
     for i in range(0, len(ids), 100):
         rows = api.request(
             "GET",
@@ -458,7 +444,8 @@ def _pinterest(api, start, end, full):
                 ad, r["DATE"], cents(r.get("SPEND_IN_MICRO_DOLLAR", 0), True), r.get("IMPRESSION_1", 0),
                 r.get("CLICKTHROUGH_1", 0), r.get("TOTAL_CONVERSIONS", 0), name=ads[ad].get("name", ""),
                 group_id=ads[ad].get("ad_group_id", ""),
-                **({"engagements": r.get("ENGAGEMENT_1", 0), "saves": r.get("REPIN_1", 0)} if full else {}),
+                **({"website_clicks": r.get("OUTBOUND_CLICK_1", 0), "engagements": r.get("ENGAGEMENT_1", 0),
+                    "saves": r.get("REPIN_1", 0)} if full else {}),
             ))
     return result
 
@@ -538,7 +525,7 @@ def _google(api, start, end, full):
             ad["id"], r["segments"]["date"], cents(m.get("costMicros", 0), True), m.get("impressions", 0),
             m.get("clicks", 0), m.get("conversions", 0), name=ad.get("name", ""),
             url=next(iter(ad.get("finalUrls") or []), ""), group_id=campaign.get("id", ""),
-            group_name=campaign.get("name", ""),
+            group_name=campaign.get("name", ""), website_clicks=m.get("clicks", 0),  # A click opens the final URL.
             # Google counts clicks, video views and engagements together as interactions.
             engagements=m.get("interactions", 0) if full else None,
         ))

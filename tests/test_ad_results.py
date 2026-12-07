@@ -36,6 +36,9 @@ INTERACTIONS = {
     "reddit": (None, None, None, None, None, None),
 }
 ACCOUNTS = {"google": "1234567890", "reddit": "a2_a"}
+# Clicks that opened the website: Meta link clicks, LinkedIn landing page clicks, X link clicks, Pinterest outbound
+# clicks; every TikTok and Google click opens the landing page. Reddit doesn't say which clicks did.
+WEBSITE = {"facebook": 1, "linkedin": 1, "x": 1, "tiktok": 2, "pinterest": 1, "google": 2, "reddit": None}
 
 
 def line_for(db, settings, platform, account="100", report_id="9"):
@@ -73,7 +76,8 @@ def platform(name, req):
             assert path.endswith("/act_100/insights") and params["level"] == "ad"
             if params.get("after") != "page-2":
                 return {"data": [], "paging": {"next": "https://graph.example/next", "cursors": {"after": "page-2"}}}
-            actions = {"lead": 1, "post_engagement": 9, "post_reaction": 4, "comment": 2, "post": 1, "video_view": 30}
+            actions = {"lead": 1, "link_click": 1, "post_engagement": 9, "post_reaction": 4, "comment": 2, "post": 1,
+                       "video_view": 30}
             return {"data": [{"date_start": str(DAY), "account_id": "100", "account_currency": "USD", "ad_id": "77",
                               "ad_name": "Studio ad", "adset_id": "9", "adset_name": "Prospecting", "spend": "12.34",
                               "impressions": "45", "clicks": "2",
@@ -94,10 +98,12 @@ def platform(name, req):
             assert b"accounts=List(urn%3Ali%3AsponsoredAccount%3A100)" in req.url.query
             assert b"dateRange=(start:(year:2026,month:11,day:22),end:(year:2026,month:11,day:22))" in req.url.query
             assert b"fields=dateRange,pivotValues,costInLocalCurrency,impressions,clicks," in req.url.query
+            assert "landingPageClicks" in params["fields"]
             full = "totalEngagements" in params["fields"]
             return {"elements": [{"dateRange": {"start": {"year": DAY.year, "month": DAY.month, "day": DAY.day}},
                                   "pivotValues": ["urn:li:sponsoredCreative:77"], "costInLocalCurrency": "12.34",
-                                  "impressions": 45, "clicks": 2, "externalWebsiteConversions": 1}
+                                  "impressions": 45, "clicks": 2, "externalWebsiteConversions": 1,
+                                  "landingPageClicks": 1}
                                  | ({"totalEngagements": 9, "likes": 4, "comments": 2, "shares": 1, "videoViews": 30}
                                     if full else {})]}
         if path.endswith("/creatives"):
@@ -120,7 +126,7 @@ def platform(name, req):
         if "/stats/" in path:
             assert params["entity"] == "PROMOTED_TWEET" and params["entity_ids"] == "77"
             metrics = {"billed_charge_local_micro": [12340000], "impressions": [45], "clicks": [2],
-                       "engagements": [9], "likes": [4], "replies": [2], "retweets": [1],
+                       "engagements": [9], "likes": [4], "replies": [2], "retweets": [1], "url_clicks": [1],
                        "video_total_views": [30], "conversion_sign_ups": {"post_engagement": [1]}}
             return {"data": [{"id": "77", "id_data": [{"metrics": metrics}]}]}
         if path.endswith("/promoted_tweets"):
@@ -157,7 +163,8 @@ def platform(name, req):
         if path.endswith("/ads/analytics"):
             assert params["ad_ids"] == "77"
             return [{"AD_ID": "77", "DATE": str(DAY), "SPEND_IN_MICRO_DOLLAR": 12340000, "IMPRESSION_1": 45,
-                     "CLICKTHROUGH_1": 2, "TOTAL_CONVERSIONS": 1, "ENGAGEMENT_1": 9, "REPIN_1": 3}]
+                     "CLICKTHROUGH_1": 2, "TOTAL_CONVERSIONS": 1, "OUTBOUND_CLICK_1": 1, "ENGAGEMENT_1": 9,
+                     "REPIN_1": 3}]
         if path.endswith("/ads"):
             assert params["entity_statuses"] == "ACTIVE,PAUSED,ARCHIVED"  # Archived ads can have delivered.
             return {"items": [{"id": "77", "ad_group_id": "9", "name": "Studio ad", "status": "ACTIVE",
@@ -213,7 +220,8 @@ def test_each_platform_reports_every_ad_in_the_account(db, settings, name):
     assert row["remote_id"] == ("urn:li:sponsoredCreative:77" if name == "linkedin" else "77")
     assert str(row["day"]) == str(DAY)
     assert {k: row[k] for k in REPORTED} == REPORTED
-    assert tuple(row[k] for k in ad_results.METRICS[4:]) == INTERACTIONS[name]
+    assert row["website_clicks"] == WEBSITE[name]
+    assert tuple(row[k] for k in ad_results.METRICS[5:]) == INTERACTIONS[name]
     # The ad set, campaign or ad group places the ad in its registered line, when the platform says it.
     assert row["group_id"] == ("" if name in {"x", "reddit"} else "9")
     if name == "google":
@@ -250,7 +258,32 @@ def test_a_refused_interaction_field_falls_back_to_the_line_level_fields(db, set
 
     with mock(name, reply) as c:
         [row] = ad_reports.results(AdsAPI(db, settings, line, c), DAY, DAY)
-    assert row["spend"] == 1234 and all(row[k] is None for k in ad_results.METRICS[4:])
+    assert row["spend"] == 1234 and all(row[k] is None for k in ad_results.METRICS[5:])
+    assert row["website_clicks"] == WEBSITE[name]  # A core figure: the fallback keeps it.
+
+
+@pytest.mark.parametrize("name", ["linkedin", "pinterest"])
+def test_line_reporting_reads_on_when_website_clicks_are_refused(db, settings, name):
+    line = line_for(db, settings, name)
+
+    def reply(req):
+        asked = req.url.params.get("fields", "") + req.url.params.get("columns", "")
+        if "landingPageClicks" in asked or "OUTBOUND_CLICK_1" in asked:
+            return httpx.Response(400, json={})
+        if name == "linkedin" and req.url.path.endswith("/adAnalytics"):
+            return httpx.Response(200, json={"elements": [{
+                "dateRange": {"start": {"year": DAY.year, "month": DAY.month, "day": DAY.day}},
+                "costInLocalCurrency": "12.34", "impressions": 45, "clicks": 2, "externalWebsiteConversions": 1}]})
+        if name == "pinterest" and req.url.path.endswith("/analytics"):
+            return httpx.Response(200, json=[{"DATE": str(DAY), "SPEND_IN_MICRO_DOLLAR": 12340000, "IMPRESSION_1": 45,
+                                              "CLICKTHROUGH_1": 2, "TOTAL_CONVERSIONS": 1}])
+        if name == "linkedin" and "/adCampaigns/" in req.url.path:
+            return httpx.Response(200, json={"status": "ACTIVE"})
+        return httpx.Response(200, json=platform(name, req))
+
+    with mock(name, reply) as c:
+        [stat] = AdsAPI(db, settings, line, c).report(DAY, DAY)
+    assert stat["spend"] == 1234 and stat["clicks"] == 2 and stat["website_clicks"] is None
 
 
 def test_paused_line_items_and_ad_groups_stop_their_ads(db, settings):
@@ -488,28 +521,84 @@ def test_report_filters_by_platform_status_and_source(db, promoted):
     assert every["content_count"] == len(every["content"]) <= ad_results.CONTENT_SHOWN
 
 
-def test_reporting_tab_shows_every_ad_and_downloads_each_one(db, settings, promoted):
+def test_content_by_platform_compares_each_platform_on_its_own(db, promoted):
+    result = ad_results.report(db, policy(db), promoted, 28)
+    grid = ad_results.content_matrix(result["content"], "website_clicks")
+    assert [c["key"] for c in grid["columns"]] == ["facebook", "meta", "linkedin", "x", "tiktok"]
+    rows = {row["group"]["title"]: row for row in grid["rows"]}
+    built = rows["Built to spec, on schedule"]["cells"]
+    assert set(built) == {"facebook", "linkedin", "x"}  # One cell per platform the content ran on.
+    for key, cell in built.items():
+        [ad] = cell["ads"]
+        assert cell["value"] == ad["website_clicks"] and ad["platform"] == key
+    # The same ad text made in several ads managers is one piece of content, each platform kept apart.
+    [outside] = [row for title, row in rows.items() if title.startswith("Planning a remodel this spring?")]
+    assert set(outside["cells"]) == {"meta", "linkedin", "tiktok"}
+    assert all(len(cell["ads"]) == 1 for cell in outside["cells"].values())
+    # Bars compare content within a platform's column; the largest fills it.
+    for column in grid["columns"]:
+        shares = [row["cells"][column["key"]]["share"] for row in grid["rows"] if column["key"] in row["cells"]]
+        assert max(shares) in (0, 1)
+    by_linkedin = ad_results.content_matrix(result["content"], "website_clicks", "linkedin")
+    values = [row["cells"]["linkedin"]["value"] for row in by_linkedin["rows"] if "linkedin" in row["cells"]]
+    assert values == sorted(values, reverse=True) and by_linkedin["sort"] == "linkedin"
+    assert by_linkedin["columns"][2]["best"] == by_linkedin["rows"][0]["group"]["key"]
+    # Leads count only for Studio ads; costs sort cheapest first; an unknown metric falls back to spend.
+    leads = ad_results.content_matrix(result["content"], "leads")
+    cells = [cell for row in leads["rows"] for cell in row["cells"].values()]
+    assert all(cell["value"] is None for cell in cells if cell["untracked"])
+    assert any(cell["value"] for cell in cells if not cell["untracked"])
+    cheap = ad_results.content_matrix(result["content"], "cost_per_website_click", "facebook")
+    costs = [row["cells"]["facebook"]["value"] for row in cheap["rows"] if "facebook" in row["cells"]
+             and row["cells"]["facebook"]["delivered"]]
+    assert costs == sorted(costs)
+    assert ad_results.content_matrix(result["content"], "nope", "nowhere")["metric"] == "spend"
+
+
+def test_pending_promotions_list_held_ones_first(db, promoted):
+    from social.ads.promotion_content import recent_groups
+
+    [group] = recent_groups(db)
+    assert [job.status for job, *_ in group["pending"]] in (["held", "queued"], ["queued", "held"])
+    assert group["held"] == 1 and group["title"] == "Basement finish, before and after"
+    assert group["preview"]["url"].startswith(f"/posts/{group['post'].id}/media/")
+    assert {p.platform for p in group["sources"].values()} == {"linkedin", "x"}
+
+
+def test_promotions_tab_shows_pending_promotions_and_content_by_platform(db, settings, promoted):
     with TestClient(create_app(settings)) as client:
-        page = client.get("/admin/ads?tab=reporting").text
-        for part in ('id="ads-platforms"', 'id="ads-promoted"', 'id="ads-missing"', 'id="ads-lines"',
-                     "Built to spec, on schedule", "Studio post boosted in the ads manager", "Made outside Studio",
-                     "Tour two finished homes this Saturday.", "not a registered line", "In review",
-                     "No delivery in this period yet.", "Listing running ads failed: X ads returned HTTP 403.",
-                     'formaction="/api/ads/reports/ads.csv"', "Download ad results CSV"):
+        page = client.get("/admin/ads?tab=promotions").text
+        for part in ('id="ads-pending"', 'id="ads-platforms"', 'id="ads-content"', 'id="ads-missing"',
+                     "Basement finish, before and after", "Needs a correction", "Waiting to launch",
+                     "Recheck after correction", "Built to spec, on schedule", "Studio post boosted in the ads manager",
+                     "Made outside Studio", "Tour two finished homes this Saturday.", "not a registered line",
+                     "In review", "No delivery in this period yet.", "Every figure for 3 ads", "Website clicks",
+                     "Listing running ads failed: X ads returned HTTP 403.", "Download ad results CSV"):
             assert part in page, part
-        assert 'id="ads-other"' not in page
-        meta = client.get("/admin/ads?tab=reporting&platform=meta&source=other").text
+        assert 'class="content-thumb"' in page and "Facebook + Instagram" in page
+        sorted_page = client.get("/admin/ads?tab=promotions&metric=website_clicks&sort=linkedin&expand=1").text
+        assert 'aria-sort="descending"' in sorted_page and "<details open>" in sorted_page
+        assert 'aria-current="true">Website clicks</a>' in sorted_page
+        meta = client.get("/admin/ads?tab=promotions&platform=meta&source=other").text
         assert "Tour two finished homes this Saturday." in meta and "Built to spec, on schedule" not in meta
         assert "Clear filters" in meta
-        assert client.get("/admin/ads?tab=reporting&platform=nope&status=x&source=y").status_code == 200
-        assert "Promoted content" not in client.get("/admin/ads?tab=campaigns").text
+        assert client.get("/admin/ads?tab=promotions&platform=nope&status=x&source=y&metric=z").status_code == 200
+        # The optimizer's own tabs keep to budgets, lines, experiments and the broad view.
+        lines = client.get("/admin/ads?tab=reporting").text
+        assert 'id="ads-lines"' in lines and 'formaction="/api/ads/reports/ads.csv"' in lines
+        assert 'id="ads-content"' not in lines and 'id="ads-pending"' not in lines
+        creative = client.get("/admin/ads?tab=creative").text
+        assert "Basement finish, before and after" not in creative and "tab=promotions#ads-pending" in creative
+        overview = client.get("/admin/ads?tab=overview&metric=website_clicks").text
+        assert "Website clicks by platform" in overview and 'class="optimizer-tools"' in overview
         end = promoted - timedelta(days=1)
         start = end - timedelta(days=6)
         report = client.get("/api/ads/reports/ads.csv", params={"start": start, "end": end})
         assert report.status_code == 200
-        rows = list(csv.DictReader(io.StringIO(report.text.lstrip("﻿"))))
+        rows = list(csv.DictReader(io.StringIO(report.text.lstrip("\ufeff"))))
         assert len(rows) == db.scalar(select(func.count()).select_from(PlatformAdDay).where(
             PlatformAdDay.day.between(start, end)))
+        assert all(r["Website clicks"] != "" for r in rows if r["Network"] in {"meta", "linkedin", "x", "tiktok"})
         matched = [r for r in rows if r["Studio ad ID"]]
         assert matched and all(r["Studio post ID"] for r in matched)
         outside = [r for r in rows if r["Ad name"] == "Spring open house"]

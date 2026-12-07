@@ -16,8 +16,15 @@
 </section>
 {% endif %}
 
+<nav class="optimizer-tools" aria-label="Optimizer tools">
+  <a class="button" href="/admin/ads?tab=budgets#ads-controls">Set budgets</a>
+  <a class="button" href="/admin/ads?tab=reporting#ads-lines">Add an advertising line</a>
+  <a class="button" href="/admin/ads?tab=experiments#ads-experiments">Run an experiment</a>
+  <a class="button" href="/admin/ads?tab=promotions">Promotions dashboard</a>
+</nav>
+
 <div class="dash-toolbar">
-  {{ charts.period_filter('/admin/ads?tab=overview', ins.periods, ins.days) }}
+  {{ charts.period_filter('/admin/ads?tab=overview&metric=' ~ ins.metric, ins.periods, ins.days) }}
   <p>{{ ins.start }} to {{ ins.end }} · every advertising line · UTC days</p>
   <a class="button" href="/api/ads/reports/spending.csv?start={{ ins.start }}&amp;end={{ ins.end }}">Download spending CSV</a>
 </div>
@@ -25,23 +32,22 @@
 {% set period_name = ins.days ~ ' days' %}
 <div class="stat-tiles" aria-label="Results for the last {{ period_name }}">
   {% for k in ins.kpis %}
-    {% set value = money(k.value) if k.format == 'money' else pct(k.value, 2) if k.format == 'percent' else '{:,}'.format(k.value) %}
+    {% set value = money(k.value) if k.format == 'money' else pct(k.value, 2) if k.format == 'percent' else ('{:,}'.format(k.value) if k.value is not none else '—') %}
     {% set note = {'spend': ins.current.impressions|compact ~ ' impressions · ' ~ ins.current.clicks|compact ~ ' clicks',
                    'leads': 'CRM-qualified, counted on the paid touch date',
                    'cpl': ('Target ' ~ money(p.target_cpa_cents)) if p.target_cpa_cents else 'Spend ÷ qualified leads; no target set',
-                   'ctr': 'Clicks ÷ impressions'}[k.key] %}
+                   'ctr': 'Clicks ÷ impressions',
+                   'website_clicks': ((money(ins.current.cost_per_website_click) ~ ' each · ') if ins.current.cost_per_website_click is not none else '') ~ 'clicks that opened the website'}[k.key] %}
     {{ charts.tile(k.label, value, k.change, k.better, period_name, k.spark, note) }}
   {% endfor %}
 </div>
 
 <section id="ads-performance" aria-labelledby="ads-performance-title">
-  <div class="section-head"><div><h2 id="ads-performance-title">Spend and results</h2>
-    <details class="inline-help"><summary>Reading these charts</summary><p>Point at a chart, or select it and use the arrow keys, to read each day. <b>Show as table</b> lists every value. Leads touched in the last {{ p.lag_days }} days may still reach a qualified stage in the CRM, so those days are shaded and read low until they mature.</p></details></div></div>
-  <div class="chart-grid">
-    {{ charts.chart('chart-spend', 'Daily spend by network', ins.spend_chart, subtitle='Core, testing and event lines together.', empty='No ad spend reported in this period. Register advertising lines and turn on daily reporting.', tall=true, wide=true) }}
-    {{ charts.chart('chart-leads', 'Qualified leads', ins.leads_chart, subtitle='By the date of the paid touch, matched to a line by its UTM tags.', empty='No qualified leads are attributed to an advertising line in this period yet.') }}
-    {{ charts.chart('chart-cpl', 'Cost per qualified lead', ins.cpl_chart, subtitle='7-day rolling: spend ÷ qualified leads over the 7 days ending each day.', empty='Appears once spend and a qualified lead fall in the same week.') }}
-  </div>
+  <div class="section-head"><div><h2 id="ads-performance-title">Performance by platform</h2>
+    <details class="inline-help"><summary>Reading this chart</summary><p>One line for each ad platform, from every advertising line on it: core, testing and event lines together. Choose the figure to compare above the chart. Point at the chart, or select it and use the arrow keys, to read each day; <b>Show as table</b> lists every value. Rates and costs are 7-day rolling: each day covers the 7 days ending on it. <b>Website clicks</b> are clicks that opened the website, as each platform records them; a gap means the platform didn't report them that day. Leads touched in the last {{ p.lag_days }} days may still reach a qualified stage in the CRM, so those days are shaded and read low until they mature. Results for each promoted post are on <a href="/admin/ads?tab=promotions#ads-content">Promotions</a>.</p></details></div></div>
+  <nav class="period metric-picker" aria-label="Figure shown in the chart">{% for key, label in ins.metrics %}<a href="/admin/ads?tab=overview&amp;days={{ ins.days }}&amp;metric={{ key }}#ads-performance" {% if key == ins.metric %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  {% set rolling_note = ', 7-day rolling' if ins.metric_rolling else ', each day' %}
+  {{ charts.chart('chart-platforms', ins.metric_label ~ ' by platform', ins.performance_chart, subtitle=ins.metric_label ~ rolling_note ~ ', from every advertising line on each platform.' ~ (' The line marks your target.' if ins.performance_chart.refs else ''), empty='Nothing to show for this figure in this period. Register advertising lines and turn on daily reporting.', tall=true, wide=true) }}
 </section>
 
 <section id="ads-pacing" aria-labelledby="ads-pacing-title">
@@ -74,8 +80,8 @@
 <section id="ads-networks" aria-labelledby="ads-networks-title">
   <div class="section-head"><h2 id="ads-networks-title">By network</h2><a class="button" href="/admin/ads?tab=campaigns&amp;days={{ ins.days }}">Results by ad campaign</a></div>
   <p class="ads-lead">Last {{ period_name }}. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
-  {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th></tr></thead><tbody>
-  {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td></tr>{% endfor %}
+  {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th><th class="num">Website clicks</th></tr></thead><tbody>
+  {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td><td class="num">{% if n.website_clicks is none %}<span class="muted">Not reported</span>{% else %}{{ n.website_clicks|compact }}{% if n.cost_per_website_click is not none %}<small>{{ money(n.cost_per_website_click) }} each</small>{% endif %}{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
 </section>
 
@@ -137,7 +143,7 @@
       <span class="ads-state {{ 'stop' if p.killed else 'ok' if writes_on and p.mode != 'recommend' else 'wait' }}">{% if p.killed %}Ad changes are stopped{% elif p.mode == 'recommend' %}Recommend only: nothing is sent to ad platforms{% elif not writes_on %}{{ modes[p.mode] }}, but provider writes are off{% else %}{{ modes[p.mode] }}{% endif %}{% if ads.rollout_from and ads.today < ads.rollout_from %} · changes possible from {{ ads.rollout_from }}{% endif %}</span></li>
     <li><span class="step-number">6</span><b><a href="/admin/ads?tab=experiments#ads-experiments">Learn and expand</a></b>
       <p>Funds convention flights from the event budget and promotions of strong organic posts. Matched style and copy experiments run from the testing reserve, and winning styles go to ad copy and visual generation after you approve them.</p>
-      <span class="ads-state">{{ ads.experiments|selectattr('status','equalto','running')|list|length }} experiment{{ 's' if ads.experiments|selectattr('status','equalto','running')|list|length != 1 }} running · <a href="/admin/ads?tab=events">Event flights</a> · <a href="/admin/ads?tab=creative">Promotion candidates</a></span></li>
+      <span class="ads-state">{{ ads.experiments|selectattr('status','equalto','running')|list|length }} experiment{{ 's' if ads.experiments|selectattr('status','equalto','running')|list|length != 1 }} running · <a href="/admin/ads?tab=events">Event flights</a> · <a href="/admin/ads?tab=promotions">Promotions</a></span></li>
   </ol>
 </details>
 </section>

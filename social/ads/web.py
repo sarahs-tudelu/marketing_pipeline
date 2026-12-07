@@ -46,9 +46,12 @@ from .promotion_content import recent_groups
 from .providers import AdsAPI
 from .trends import recent_signals, record_signal
 
+# The optimizer's own tools come first: performance, budgets, the lines it manages and experiments.
+# Promotions is the dashboard of what's being promoted; "reporting" keeps its address for older links.
 TABS = {
-    "overview": "Overview", "campaigns": "Ad campaigns", "budgets": "Budgets", "reporting": "Reporting",
-    "creative": "Ad creative", "events": "Events", "experiments": "Experiments", "activity": "Activity",
+    "overview": "Overview", "budgets": "Budgets", "reporting": "Advertising lines", "experiments": "Experiments",
+    "promotions": "Promotions", "creative": "Ad creative", "campaigns": "Ad campaigns", "events": "Events",
+    "activity": "Activity",
 }
 
 def required(db, model, key):
@@ -123,7 +126,7 @@ def mature_results(report, lag_days):
 
 
 def report_filters(query):
-    """The Reporting tab's filters from the page address. Anything unexpected means no filter."""
+    """The Promotions tab's filters from the page address. Anything unexpected means no filter."""
     from .insights import NETWORK_LABELS
 
     query = query or {}
@@ -133,6 +136,13 @@ def report_filters(query):
         "source": query.get("source", "") if query.get("source") in {"studio", "other"} else "",
         "show_all": query.get("all") == "1",
     }
+
+
+def view_options(query):
+    """The metric a chart or the content grid shows, the platform it's sorted by and whether every figure is open."""
+    query = query or {}
+    return {"metric": str(query.get("metric", ""))[:40], "sort": str(query.get("sort", ""))[:20],
+            "expand": query.get("expand") == "1"}
 
 
 def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
@@ -152,6 +162,12 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     studio_ads = {}
     candidates = []
     candidate_groups = {}
+    options = view_options(filters)
+    content = None
+    if tab == "promotions":
+        found = ad_results.report(db, state, today, insights.period(days), **report_filters(filters))
+        content = found | {"matrix": ad_results.content_matrix(found["content"], options["metric"], options["sort"]),
+                           "expand": options["expand"]}
     if tab == "creative":
         drafts = db.scalars(
             select(Post).where(Post.ad_only.is_(True), Post.status != "deleted",
@@ -173,14 +189,13 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     return {
         "tabs": TABS,
         "tab": tab,
-        "insights": insights.overview(db, state, today, insights.period(days))
+        "insights": insights.overview(db, state, today, insights.period(days), options["metric"] or "spend")
         if tab == "overview"
         else None,
         "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
         "campaign_results": insights.campaigns(db, state, today, insights.period(days)) if tab == "campaigns" else None,
         "campaign": insights.campaign(db, state, selected, today, insights.period(days)) if selected else None,
-        "ad_results": ad_results.report(db, state, today, insights.period(days), **report_filters(filters))
-        if tab == "reporting" else None,
+        "ad_results": content,
         "campaign_ads": db.execute(select(AdCreative, Post).join(Post, Post.id == AdCreative.post_id)
                                    .where(AdCreative.line_id == selected.id)
                                    .order_by(Post.created_at.desc()).limit(50)).all() if selected else [],
@@ -194,8 +209,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                                                                rule.daily_cents, rule.platform) if rule.enabled else "")
                             for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
                                                    .order_by(PromotionRule.platform))]
-                           if tab == "creative" else [],
-        "promotions": recent_groups(db) if tab == "creative" else [],
+                           if tab in {"creative", "promotions"} else [],
+        "promotions": recent_groups(db) if tab == "promotions" else [],
         "today": today,
         "yesterday": today - timedelta(days=1),
         "spend_start": today - timedelta(days=insights.period(days)),

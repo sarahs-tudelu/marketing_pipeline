@@ -86,6 +86,7 @@ class DayInput(Input):
     conversions: float = Field(ge=0)
     saves: int = Field(0, ge=0)
     shares: int = Field(0, ge=0)
+    website_clicks: int | None = Field(None, ge=0)
 
 
 class LeadInput(Input):

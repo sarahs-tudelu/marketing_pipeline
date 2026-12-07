@@ -25,7 +25,7 @@ from .models import AdAccountSync, AdCreative, AdDay, AdLead, AdLine, PlatformAd
 
 Count = Annotated[int, Field(ge=0)] | None
 INTERACTIONS = ("reactions", "comments", "shares", "saves", "video_views")
-METRICS = ("spend", "impressions", "clicks", "conversions", "engagements", *INTERACTIONS)
+METRICS = ("spend", "impressions", "clicks", "conversions", "website_clicks", "engagements", *INTERACTIONS)
 CURRENT = {"active", "review"}
 # The Studio platforms whose published posts a network's ads can promote.
 POST_PLATFORMS = {"meta": ("facebook", "instagram"), "linkedin": ("linkedin",), "x": ("x",), "tiktok": ("tiktok",),
@@ -46,6 +46,7 @@ class AdDayInput(Input):
     impressions: int = Field(ge=0)
     clicks: int = Field(ge=0)
     conversions: float = Field(ge=0)
+    website_clicks: Count = None
     engagements: Count = None
     reactions: Count = None
     comments: Count = None
@@ -324,6 +325,8 @@ def _rates(f):
         "cpc": _ratio(f["spend"], f["clicks"]),
         "cpm": _ratio(f["spend"] * 1000, f["impressions"]),
         "cost_per_conversion": _ratio(f["spend"], f["conversions"]),
+        "cost_per_website_click": _ratio(f["spend"], f["website_clicks"]) if f["website_clicks"] is not None else None,
+        "website_click_rate": _ratio(f["website_clicks"], f["impressions"]) if f["website_clicks"] is not None else None,
         "cpl": _ratio(f["spend"], f["leads"]),
         "engagement_rate": _ratio(f["interactions"], f["impressions"]) if f["interactions"] is not None else None,
     }
@@ -422,7 +425,12 @@ def report(db, state, today, days, *, network="", status="", source="", show_all
         if r["post"] is not None:
             key = keys[r["post"].id]
         else:
-            key = f"ref:{r['network']}:{r['ad'].post_ref}" if r["ad"].post_ref else f"ad:{r['ad'].id}"
+            # Ads made in different ads managers that say the same thing show the same content.
+            text = " ".join((r["ad"].text or "").split()).casefold()
+            if len(text) >= 20:
+                key = "text:" + hashlib.sha256(text.encode()).hexdigest()
+            else:
+                key = f"ref:{r['network']}:{r['ad'].post_ref}" if r["ad"].post_ref else f"ad:{r['ad'].id}"
         groups.setdefault(key, []).append(r)
     content = []
     for key, members in groups.items():
@@ -469,6 +477,99 @@ def report(db, state, today, days, *, network="", status="", source="", show_all
         "filters": {"platform": network, "status": status, "source": source, "all": show_all},
         "health": _health(db, connected, start, end),
     }
+
+
+# The figures each piece of content can be compared on, one platform at a time:
+# key -> (label, value format, which way is better).
+CONTENT_METRICS = {
+    "spend": ("Spend", "money", None),
+    "impressions": ("Impressions", "count", "up"),
+    "clicks": ("Clicks", "count", "up"),
+    "website_clicks": ("Website clicks", "count", "up"),
+    "ctr": ("Click-through rate", "percent", "up"),
+    "cost_per_website_click": ("Cost per website click", "money", "down"),
+    "interactions": ("Interactions", "count", "up"),
+    "engagement_rate": ("Interaction rate", "percent", "up"),
+    "conversions": ("Platform conversions", "count", "up"),
+    "leads": ("Qualified leads", "count", "up"),
+    "cpl": ("Cost per qualified lead", "money", "down"),
+}
+# Columns follow the platform the ad runs on. "meta" holds Meta ads that may deliver to both apps.
+PLATFORM_ORDER = ("facebook", "instagram", "meta", "linkedin", "x", "tiktok", "pinterest", "google", "youtube",
+                  "reddit", "microsoft", "chatgpt")
+LEAD_METRICS = {"leads", "cpl"}
+
+
+def column_of(r):
+    return r["platform"] or r["network"]
+
+
+def content_matrix(content, metric="spend", sort=""):
+    """Each piece of content against each platform it ran on, for one metric.
+
+    A cell adds up only that content's ads on that one platform, which count every figure the same way.
+    Bars compare content within a platform's column, never across platforms.
+    """
+    metric = metric if metric in CONTENT_METRICS else "spend"
+    label, fmt, better = CONTENT_METRICS[metric]
+    order = {key: i for i, key in enumerate(PLATFORM_ORDER)}
+    keys = sorted({column_of(r) for g in content for r in g["ads"]}, key=lambda k: (order.get(k, 99), k))
+    rows = []
+    for g in content:
+        by_column = defaultdict(list)
+        for r in g["ads"]:
+            by_column[column_of(r)].append(r)
+        cells = {}
+        for key, members in by_column.items():
+            reported = [m for m in members if m["reported"]]
+            figures = _figures(reported) if reported else None
+            value = figures[metric] if figures else None
+            if metric in LEAD_METRICS and all(m["untracked"] for m in members):
+                value = None  # Ads made outside Studio don't carry its tracking link.
+            cells[key] = {
+                "ads": members, "figures": figures, "value": value,
+                "delivered": any(m["delivered"] for m in members),
+                "running": sum(m["state"] in CURRENT for m in members),
+                "states": sorted({m["state"] for m in members}),
+                "whole": not reported and any(m["whole"] for m in members),
+                "untracked": all(m["untracked"] for m in members),
+            }
+        rows.append({"group": g, "cells": cells})
+    columns = []
+    for key in keys:
+        known = [cell["value"] for row in rows
+                 if (cell := row["cells"].get(key)) and cell["delivered"] and cell["value"] is not None]
+        top = max(known, default=None)
+        for row in rows:
+            cell = row["cells"].get(key)
+            if cell is not None:
+                cell["share"] = (cell["value"] / top) if top and cell["value"] is not None else 0
+        network = next(row["cells"][key]["ads"][0]["network"] for row in rows if key in row["cells"])
+        columns.append({"key": key, "network": network, "colour": "google" if key == "youtube" else key,
+                        "best": _best(rows, key, better)})
+    if sort in keys:
+        def rank(row):
+            cell = row["cells"].get(sort)
+            value = cell["value"] if cell and cell["delivered"] else None
+            if value is None:
+                return (1, 0)
+            return (0, value if better == "down" else -value)
+        rows.sort(key=rank)
+    return {"metric": metric, "label": label, "format": fmt, "better": better, "columns": columns, "rows": rows,
+            "sort": sort if sort in keys else "",
+            "choices": [(key, name) for key, (name, *_) in CONTENT_METRICS.items()]}
+
+
+def _best(rows, key, better):
+    """The content that did best on this platform, when two or more delivered there and it's clear which."""
+    if better is None:
+        return None
+    found = [(row["cells"][key]["value"], row["group"]["key"]) for row in rows
+             if key in row["cells"] and row["cells"][key]["delivered"] and row["cells"][key]["value"] is not None]
+    if len(found) < 2:
+        return None
+    found.sort(key=lambda item: item[0], reverse=better == "up")
+    return found[0][1] if found[0][0] != found[1][0] else None
 
 
 def _row(ad, values, creative, post, line, leads, supported):
