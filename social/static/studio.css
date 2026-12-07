@@ -602,7 +602,7 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .campaign-table th.num{white-space:normal}
 .campaign-table tr.selected>*{background:var(--accent-tint)}
 .campaign-table tfoot>tr>*{font-weight:600;border-top:1px solid var(--border)}
-#ads-promoted .ads-table table,#ads-other .ads-table table{min-width:940px}
+#ads-promoted .ads-table table,#ads-platforms .ads-table table{min-width:940px}
 .promoted-table th.num{white-space:normal}
 .promoted-table tbody th,.promoted-table tfoot th{padding:12px 14px;background:none;border-bottom:1px solid var(--divider);border-radius:0;font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink);vertical-align:top}
 .promoted-table tbody th,.promoted-table td:first-child{min-width:280px}
@@ -614,6 +614,19 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .promoted-table .interaction-mix{max-width:190px;margin-left:auto;white-space:normal}
 .content-cell>div>a{font-weight:600}
 .content-thumb{flex-shrink:0;width:56px;height:56px;border-radius:var(--radius-sm);object-fit:cover;background:var(--divider)}
+.content-meta{display:flex;flex-direction:column;gap:3px;min-width:0}
+.content-meta>b{font-weight:600}
+.ad-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.ad-cell .ads-state{padding:1px 8px;font-size:12px;line-height:1.5}
+.platform-table tbody th{min-width:240px}
+.report-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin:0 0 14px}
+.report-filters label{display:flex;flex-direction:column;gap:4px;margin:0;font-size:13px;color:var(--muted)}
+.report-filters a{align-self:center;font-size:13.5px}
+#ads-missing>details>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+#ads-missing>details>summary h2{display:inline;margin:0}
+#ads-missing>details>summary small{margin:0}
+.health-list{display:grid;gap:8px;margin:14px 0;padding:0;list-style:none}
+.health-list li{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:13.5px}
 .meter-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;align-items:baseline;margin:4px 0 18px}
 .meter-row strong{font-size:22px;font-weight:600}
 .meter-row span{font-size:13.5px;color:var(--muted)}

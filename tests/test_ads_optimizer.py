@@ -381,7 +381,7 @@ def test_daily_worker_applies_only_the_reviewed_amount_once(db, settings, portfo
     decision = db.scalar(select(AdDecision).where(AdDecision.after < AdDecision.before))
     providers = {line.id: Ledger(line.daily_cents) for line in db.scalars(select(AdLine))}
     monkeypatch.setattr(jobs, "sync_line", lambda *args: None)
-    monkeypatch.setattr(jobs.ad_results, "sync_items", lambda *args: None)
+    monkeypatch.setattr(jobs.ad_results, "sync_account", lambda *args: None)
     monkeypatch.setattr(jobs, "AdsAPI", lambda db, settings, line, client: providers[line.id])
     calls = []
 

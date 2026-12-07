@@ -7,7 +7,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from ..models import MediaCampaign
-from .models import AdCreative, AdDay, AdItem, AdItemDay, AdLine
+from .models import AdDay, AdLine, PlatformAd, PlatformAdDay
 
 
 def _cell(value):
@@ -54,35 +54,36 @@ def _count(value):
 
 
 def ad_results_csv(factory, start, end):
-    """Yield each ad's reported days, with the Studio post it promotes when Studio created or matched it."""
+    """Yield each ad's reported days across the connected ad accounts, with the Studio post it promotes."""
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
     writer.writerow((
-        "Date (UTC)", "Platform", "Advertising line ID", "Provider reporting ID", "Provider ad ID", "Ad name",
-        "Studio ad ID", "Studio post ID", "Spend (USD)", "Impressions", "Clicks", "Platform conversions",
-        "Interactions", "Reactions", "Comments", "Shares", "Saves", "Video views",
+        "Date (UTC)", "Network", "Platform", "Ad account", "Ad set or campaign ID", "Ad set or campaign name",
+        "Advertising line ID", "Provider ad ID", "Ad name", "Status", "Studio ad ID", "Studio post ID",
+        "Spend (USD)", "Impressions", "Clicks", "Platform conversions", "Interactions", "Reactions", "Comments",
+        "Shares", "Saves", "Video views",
     ))
-    yield "﻿" + buffer.getvalue()
+    yield "\ufeff" + buffer.getvalue()
     query = (
-        select(AdItemDay.day, AdLine.platform, AdLine.id, AdLine.report_id, AdItem.remote_id, AdItem.name,
-               AdItem.creative_id, AdCreative.post_id, AdItemDay.spend, AdItemDay.impressions, AdItemDay.clicks,
-               AdItemDay.conversions, AdItemDay.engagements, AdItemDay.reactions, AdItemDay.comments,
-               AdItemDay.shares, AdItemDay.saves, AdItemDay.video_views)
-        .select_from(AdItemDay)
-        .join(AdItem, AdItem.id == AdItemDay.item_id)
-        .join(AdLine, AdLine.id == AdItem.line_id)
-        .outerjoin(AdCreative, AdCreative.id == AdItem.creative_id)
-        .where(AdItemDay.day.between(start, end))
-        .order_by(AdItemDay.day, AdLine.platform, AdLine.id, AdItem.remote_id)
+        select(PlatformAdDay.day, PlatformAd.network, PlatformAd.platform, PlatformAd.account, PlatformAd.group_id,
+               PlatformAd.group_name, PlatformAd.line_id, PlatformAd.remote_id, PlatformAd.name, PlatformAd.status,
+               PlatformAd.creative_id, PlatformAd.post_id, PlatformAdDay.spend, PlatformAdDay.impressions,
+               PlatformAdDay.clicks, PlatformAdDay.conversions, PlatformAdDay.engagements, PlatformAdDay.reactions,
+               PlatformAdDay.comments, PlatformAdDay.shares, PlatformAdDay.saves, PlatformAdDay.video_views)
+        .select_from(PlatformAdDay)
+        .join(PlatformAd, PlatformAd.id == PlatformAdDay.ad_id)
+        .where(PlatformAdDay.day.between(start, end))
+        .order_by(PlatformAdDay.day, PlatformAd.network, PlatformAd.account, PlatformAd.remote_id)
         .execution_options(yield_per=500)
     )
     with factory() as db:
         for batch in db.execute(query).partitions():
             buffer.seek(0)
             buffer.truncate()
-            for (day, platform, line, report_id, remote_id, name, creative_id, post_id, spend, impressions,
-                 clicks, conversions, *counts) in batch:
-                writer.writerow((day, _cell(platform), _cell(line), _cell(report_id), _cell(remote_id), _cell(name),
-                                 creative_id or "", post_id or "", f"{Decimal(spend) / 100:.2f}", impressions, clicks,
-                                 conversions, *(_count(v) for v in counts)))
+            for (day, network, platform, account, group_id, group_name, line, remote_id, name, status, creative_id,
+                 post_id, spend, impressions, clicks, conversions, *counts) in batch:
+                writer.writerow((day, network, _cell(platform), _cell(account), _cell(group_id), _cell(group_name),
+                                 line or "", _cell(remote_id), _cell(name), _cell(status), creative_id or "",
+                                 post_id or "", f"{Decimal(spend) / 100:.2f}", impressions, clicks, conversions,
+                                 *(_count(v) for v in counts)))
             yield buffer.getvalue()

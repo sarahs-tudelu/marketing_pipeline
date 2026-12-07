@@ -121,7 +121,20 @@ def mature_results(report, lag_days):
     }
 
 
-def dashboard(db, settings, tab="overview", days=None, line=None):
+def report_filters(query):
+    """The Reporting tab's filters from the page address. Anything unexpected means no filter."""
+    from .insights import NETWORK_LABELS
+
+    query = query or {}
+    return {
+        "network": query.get("platform", "") if query.get("platform") in NETWORK_LABELS else "",
+        "status": "running" if query.get("status") == "running" else "",
+        "source": query.get("source", "") if query.get("source") in {"studio", "other"} else "",
+        "show_all": query.get("all") == "1",
+    }
+
+
+def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     from . import insights
     from .allocation import monday
     from .review import allocation_plan, convention_calendar
@@ -158,7 +171,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None):
         "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
         "campaign_results": insights.campaigns(db, state, today, insights.period(days)) if tab == "campaigns" else None,
         "campaign": insights.campaign(db, state, selected, today, insights.period(days)) if selected else None,
-        "ad_results": ad_results.report(db, state, today, insights.period(days)) if tab == "reporting" else None,
+        "ad_results": ad_results.report(db, state, today, insights.period(days), **report_filters(filters))
+        if tab == "reporting" else None,
         "campaign_ads": db.execute(select(AdCreative, Post).join(Post, Post.id == AdCreative.post_id)
                                    .where(AdCreative.line_id == selected.id)
                                    .order_by(Post.created_at.desc()).limit(50)).all() if selected else [],

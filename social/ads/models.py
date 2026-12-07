@@ -205,24 +205,38 @@ class PostPromotion(Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
 
 
-class AdItem(Base):
-    """One ad on an advertising line, as the platform's ad-level report names it."""
+class PlatformAd(Base):
+    """One ad in a connected ad account, whoever made it: what it shows, where it runs and its latest status."""
 
-    __tablename__ = "ad_items"
-    __table_args__ = (UniqueConstraint("line_id", "remote_id"),)
+    __tablename__ = "platform_ads"
+    __table_args__ = (UniqueConstraint("network", "account", "remote_id"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
+    network: Mapped[str] = mapped_column(String(20))
+    account: Mapped[str] = mapped_column(String(100))
     remote_id: Mapped[str] = mapped_column(String(200))
+    # The registered line holding the ad. Ads in other ad sets or campaigns of the account have none.
+    line_id: Mapped[str | None] = mapped_column(ForeignKey("ad_lines.id"))
+    platform: Mapped[str] = mapped_column(String(20), default="")
+    group_id: Mapped[str] = mapped_column(String(200), default="")  # Ad set, ad group, line item or campaign
+    group_name: Mapped[str] = mapped_column(String(300), default="")
     name: Mapped[str] = mapped_column(String(300), default="")
-    # The Studio ad it delivers, matched by provider ID, by the Studio ID in its name or by its tracking link.
+    status: Mapped[str] = mapped_column(String(60), default="")  # The platform's own words
+    state: Mapped[str] = mapped_column(String(20), default="")  # active, review, paused, rejected, ended or other
+    text: Mapped[str] = mapped_column(Text, default="")
+    preview_url: Mapped[str] = mapped_column(Text, default="")
+    post_ref: Mapped[str] = mapped_column(String(300), default="")  # The platform post the ad promotes
+    post_url: Mapped[str] = mapped_column(Text, default="")
+    # The Studio ad it delivers, and the Studio post it promotes even when the ad was made in an ads manager.
     creative_id: Mapped[str | None] = mapped_column(ForeignKey("ad_creatives.id"))
+    post_id: Mapped[str | None] = mapped_column(ForeignKey("posts.id"))
+    seen_at: Mapped[datetime | None]  # Last listed among the account's current ads
 
 
-class AdItemDay(Base):
+class PlatformAdDay(Base):
     """One ad's delivery on one day. Interaction counts are None where the platform doesn't report them."""
 
-    __tablename__ = "ad_item_days"
-    item_id: Mapped[str] = mapped_column(ForeignKey("ad_items.id"), primary_key=True)
+    __tablename__ = "platform_ad_days"
+    ad_id: Mapped[str] = mapped_column(ForeignKey("platform_ads.id"), primary_key=True)
     day: Mapped[date] = mapped_column(primary_key=True)
     spend: Mapped[int]
     impressions: Mapped[int]
@@ -236,9 +250,14 @@ class AdItemDay(Base):
     video_views: Mapped[int | None]
 
 
-class AdItemSync(Base):
-    """How far each line's ad-level results reach."""
+class AdAccountSync(Base):
+    """How far each ad account's per-ad results reach, and why the last read failed."""
 
-    __tablename__ = "ad_item_syncs"
-    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"), primary_key=True)
+    __tablename__ = "ad_account_syncs"
+    network: Mapped[str] = mapped_column(String(20), primary_key=True)
+    account: Mapped[str] = mapped_column(String(100), primary_key=True)
     through: Mapped[date | None] = mapped_column(Date)
+    attempted_at: Mapped[datetime | None]
+    error: Mapped[str] = mapped_column(Text, default="")
+    listed_at: Mapped[datetime | None]  # Last complete list of the account's current ads
+    list_error: Mapped[str] = mapped_column(Text, default="")

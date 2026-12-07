@@ -133,24 +133,34 @@ def seed(db, settings, today):
     return report
 
 
+def _swatch(colour):
+    import base64
+
+    img = io.BytesIO()
+    Image.new("RGB", (96, 96), colour).save(img, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(img.getvalue()).decode()
+
+
 def seed_ad_results(db, settings, today):
-    """Two pieces of content promoted on several platforms, and one ad Studio didn't create."""
+    """Two pieces of content promoted on several platforms, a boosted post, and ads made in the ads managers."""
     from sqlalchemy import select
 
     from ..facts import load_facts
     from ..models import MediaJob
-    from .ad_results import replace_items
-    from .models import AdCreative, AdDay, AdLead, AdLine
+    from .ad_reports import state_of
+    from .ad_results import apply_inventory, replace_ads
+    from .models import AdAccountSync, AdCreative, AdDay, AdLead, AdLine
 
     sheet = load_facts(db, settings.facts_path)
     campaign = db.scalar(select(MediaCampaign).order_by(MediaCampaign.name))
     lines = {line.platform: line for line in db.scalars(select(AdLine))}
     pieces = [
-        ("Built to spec, on schedule", (34, 81, 72), ["linkedin", "facebook", "x"], 0.55),
-        ("See a finished remodel up close", (176, 98, 52), ["linkedin", "facebook", "tiktok"], 0.35),
+        ("Built to spec, on schedule", (34, 81, 72), ["linkedin", "facebook", "x"], 0.5),
+        ("See a finished remodel up close", (176, 98, 52), ["linkedin", "facebook", "tiktok"], 0.3),
     ]
-    first = today - timedelta(days=42)
-    creatives = {}
+    first, end = today - timedelta(days=42), today - timedelta(days=1)
+    ads = {line.id: [] for line in lines.values()}  # line -> [(remote ID, Studio ad, share, name, listing)]
+    boosted = None
     for n, (title, colour, platforms, share) in enumerate(pieces):
         img = io.BytesIO()
         Image.new("RGB", (720, 720), colour).save(img, format="JPEG")
@@ -161,37 +171,71 @@ def seed_ad_results(db, settings, today):
             post.parts = [{"kind": "headline", "text": title}]
             post.caption = title + ". Ask for a walkthrough."
             post.status, post.published_at = "published", datetime.combine(first, time(15))
+            post.remote_id = f"sample-{platform}-post-{n}"
             db.add(MediaJob(campaign_id=campaign.id, batch_key=f"sample:{n}:{platform}", platform=platform,
                             brief={}, state="done", post_id=post.id))
             line = lines[platform]
+            if platform == "facebook" and n == 1:
+                boosted = post  # Boosted from Meta Ads Manager rather than sent from Studio.
+                continue
             row = AdCreative(post_id=post.id, line_id=line.id, status="active", remote_id=f"{line.report_id}{n}7",
                              evidence={"origin": "organic", "delivery_state": "ACTIVE"})
             db.add(row)
             db.flush()
-            creatives.setdefault(line.id, []).append((row, share))
+            ads[line.id].append((row.remote_id, row, share, row.id, {}))
+    meta = lines["facebook"]
+    ads[meta.id].append(("meta-boost-1", None, 0.3, "Boost: See a finished remodel up close",
+                         {"post_refs": [boosted.remote_id]}))
+    for line in lines.values():
+        ads[line.id].append((f"{line.report_id}99", None, 0.1, "Retargeting test (made in the ads manager)", {
+            "text": "Planning a remodel this spring? See how we keep projects on schedule.",
+            "preview_url": _swatch((90, 90, 120))}))
     for line in lines.values():
         days = {d.day: d for d in db.scalars(select(AdDay).where(AdDay.line_id == line.id))}
-        ads = creatives.get(line.id, []) + [(None, 0.1)]
-        rows = []
-        for day, total in days.items():
-            for k, (row, share) in enumerate(ads):
-                spend = round(total.spend * share)
+        rows, listing = [], []
+        for k, (remote, row, share, name, extra) in enumerate(ads[line.id]):
+            for day, total in days.items():
                 impressions = round(total.impressions * share)
                 rows.append({
-                    "remote_id": row.remote_id if row else f"{line.report_id}99", "day": day,
-                    "name": "" if row else "Retargeting test (made in the ads manager)", "spend": spend,
+                    "remote_id": remote, "day": day, "name": name, "group_id": line.report_id,
+                    "group_name": f"{line.platform.title()} prospecting", "spend": round(total.spend * share),
                     "impressions": impressions, "clicks": round(total.clicks * share),
                     "conversions": total.conversions if k == 0 else 0,
-                    "engagements": round(impressions * 0.031), "reactions": round(impressions * 0.012),
+                    "engagements": round(impressions * (0.031 + 0.01 * k)), "reactions": round(impressions * 0.012),
                     "comments": round(impressions * 0.002), "shares": round(impressions * 0.003),
                     "saves": None if line.network == "x" else round(impressions * 0.001),
                     "video_views": round(impressions * 0.2) if line.network == "tiktok" else None,
                 })
-        replace_items(db, line, first, today - timedelta(days=1), rows)
+            listing.append({"remote_id": remote, "name": name, "group_id": line.report_id,
+                            "group_name": f"{line.platform.title()} prospecting", "status": "ACTIVE",
+                            "state": "active", "text": "", "preview_url": "", "post_ref": "", "post_url": "",
+                            "url": "", "platform": ""} | extra | {"post_refs": extra.get("post_refs", [])})
+        if line.network == "meta":
+            # An ad set outside the registered line, and a new ad still in review with no delivery yet.
+            rows += [{"remote_id": "meta-spring-1", "day": day, "name": "Spring open house", "group_id": "900",
+                      "group_name": "Open house (not registered)", "spend": 900, "impressions": 700, "clicks": 9,
+                      "conversions": 0, "engagements": 30, "reactions": 12, "comments": 1, "shares": 2, "saves": 0,
+                      "video_views": None} for day in sorted(days)[-14:]]
+            listing += [
+                {"remote_id": "meta-spring-1", "name": "Spring open house", "group_id": "900",
+                 "group_name": "Open house (not registered)", "status": "ACTIVE", "state": "active",
+                 "text": "Tour two finished homes this Saturday.", "preview_url": _swatch((60, 120, 160)),
+                 "post_ref": "", "post_refs": [], "post_url": "", "url": "", "platform": ""},
+                {"remote_id": "meta-new-1", "name": "Kitchen refresh — video", "group_id": meta.report_id,
+                 "group_name": "Facebook prospecting", "status": "PENDING_REVIEW", "state": state_of("PENDING_REVIEW"),
+                 "text": "A kitchen refresh in five days, start to finish.", "preview_url": _swatch((200, 160, 60)),
+                 "post_ref": "", "post_refs": [], "post_url": "", "url": "", "platform": ""},
+            ]
+        replace_ads(db, line.network, line.account, first, end, rows)
+        if line.network != "x":  # The sample X account shows a failed ad list.
+            apply_inventory(db, line.network, line.account, listing, now())
+        db.add(AdAccountSync(network=line.network, account=line.account, through=end, attempted_at=now(),
+                             listed_at=None if line.network == "x" else now(), error="",
+                             list_error="X ads returned HTTP 403." if line.network == "x" else ""))
+        studio = [row for _, row, *_ in ads[line.id] if row]
         for k, lead in enumerate(db.scalars(select(AdLead).where(AdLead.line_id == line.id).order_by(AdLead.id))):
-            owners = creatives.get(line.id)
-            if owners:
-                lead.creative_id = owners[k % len(owners)][0].id
+            if studio:
+                lead.creative_id = studio[k % len(studio)].id
     db.commit()
 
 
