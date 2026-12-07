@@ -17,6 +17,7 @@ Use **Budgets** for allocation and rollout controls, **Reporting** for ad lines 
 | `providers.py` | Each platform's USD reporting (spend, impressions, clicks, conversions) and daily budget reads and writes |
 | `authorization.py` | Encrypted advertiser OAuth grants and token refresh |
 | `campaign_providers.py`, `report_providers.py` | Google, YouTube, Microsoft, ChatGPT and Reddit reporting and supported daily budget operations |
+| `native_ads.py` | Validates the selected advertiser ad group, prepares native creative, creates an active ad and reads back its provider status. [Automatic launch setup](../docs/ad-platform-setup.md#automatically-launch-ads-from-studio-posts) |
 | `crm.py` | Qualified-lead import from the Tudelu CRM through the admin session or a service feed |
 | `jobs.py` | The worker's daily run: reporting, CRM, experiment stop rules, events, flight limits, the weekly plan and review, and permitted budget writes |
 | `allocation.py` | The weekly plan: daily pool pacing, health flags, the cost-per-lead model, proposals, write authorization and provider readback |

@@ -67,6 +67,8 @@ Studio checks the native ad set budget before preparation and launch. The displa
 
 ## Automatically promote Studio posts
 
+For automatic launch on Google Ads, YouTube Ads, Microsoft Advertising, ChatGPT Ads and Reddit Ads, use the destination-specific setup and account requirements. [Launch ads from Studio posts](ad-platform-setup.md#automatically-launch-ads-from-studio-posts)
+
 1. Apply the release migration (`alembic upgrade head`). Set `POST_PROMOTIONS_ENABLED=true` and `AI_MODE=live` for the authenticated web and worker services. For Facebook and Instagram, an existing `META_PROMOTIONS_ENABLED=true` also permits an explicit rule. The budget optimizer can stay in **Recommend only**.
 2. Under **Ads Optimizer → Reporting**, register an active core destination with the intended audience and current daily budget. Fund the monthly core budget in **Budgets**. One destination per source platform takes posts from the Studio campaigns its line runs: all of them, unless you limited the line. Facebook and Instagram can select the same registered Meta ad set by saving a rule for each source. That set controls placements, shares one budget and receives the CRM attribution.
 3. Open **Ad creative → Automatic post promotion**. Choose **New posts and current candidates** to include new live posts and current measured candidates aged 3–7 days. Choose **All eligible posts, including older posts** to include your published library regardless of age or engagement history. Both options accept new posts without a call to action. **Measured candidates only** uses the existing candidate list and needs live analytics. Studio skips simulated posts, ineligible sources and manually managed promotions on that destination.

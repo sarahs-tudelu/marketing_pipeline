@@ -10,10 +10,11 @@ from sqlalchemy import select, text
 
 from social.ads import creative
 from social.ads.data import LineInput, register, set_line_campaigns
-from social.ads.models import AdAudit, AdLine
+from social.ads.models import AdAudit, AdLine, PostPromotion
 from social.app import create_app
 from social.db import make_engine, sessions
-from social.models import MediaCampaign, MediaJob
+from social.facts import load_facts
+from social.models import MediaCampaign, MediaJob, Post
 from social.pipeline import bootstrap
 
 
@@ -128,6 +129,13 @@ def test_migration_keeps_each_line_campaign_and_opens_promotion_destinations(set
                         "enabled,revision,since) VALUES ('facebook','promoted',1200,'published','original','',true,1,"
                         "'2026-01-01 00:00:00')"
                     ))
+                    source = Post(platform="facebook", campaign="Pergolas", asset_ids=[],
+                                  facts_id=load_facts(db, settings.facts_path).id)
+                    db.add(source)
+                    db.flush()
+                    db.add(PostPromotion(id="previous-job", source_id=source.id, platform="facebook",
+                                         source_digest="original", line_id="promoted", revision=1, variant="original",
+                                         status="launched"))
                     db.commit()
             command.upgrade(cfg, "head")
             command.check(cfg)
@@ -136,6 +144,8 @@ def test_migration_keeps_each_line_campaign_and_opens_promotion_destinations(set
                 assert saved == {"plain": [campaign_id], "promoted": []}
                 indexes = conn.scalars(text("SELECT sql FROM sqlite_master WHERE name LIKE 'uq_ad_lines_current_%'"))
                 assert [("deleted_at IS NULL" in sql) for sql in indexes] == [True, True]
+                assert conn.execute(text("SELECT id, platform, status FROM ad_post_promotions")).one() == (
+                    "previous-job", "facebook", "launched")
                 assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
             command.downgrade(cfg, "8b21d74ca90e")
             with engine.connect() as conn:

@@ -1,6 +1,22 @@
 # Connect paid advertising platforms to Ads Optimizer
 
-These connections bring existing USD advertising campaigns into **Ads Optimizer → Reporting**. Create campaigns, targeting and ads in the provider's console, with text written by the [ad text guidelines](ad-copy-guidelines.md). Studio imports daily performance, attributes CRM leads using the line's tracking URL, and applies approved changes to supported daily budgets. Google Ads and YouTube Ads use one authorization and share the Google network allocation ceiling.
+These connections bring existing USD advertising campaigns into **Ads Optimizer → Reporting**. Set up the campaign, ad group, targeting and daily budget in the advertiser console. Studio can then launch ads from eligible posts, import daily performance and attribute CRM leads using the line's tracking URL. Google Ads and YouTube Ads use one authorization and share the Google network allocation ceiling.
+
+## Automatically launch ads from Studio posts
+
+1. Apply the release migration during deployment. Set `POST_PROMOTIONS_ENABLED=true` and `AI_MODE=live` on the authenticated web and worker services. Register an active core advertising line under **Reporting** and fund the monthly core budget under **Budgets**.
+2. Under **Ads Optimizer → Ad creative → Launch ads from Studio posts**, expand the destination. Select its line and enter the placement details below. The line’s Studio campaign selection determines which posts can qualify.
+
+   | Destination | Placement details |
+   | --- | --- |
+   | Google Ads | Use the ad group ID from an enabled standard Search ad group inside the registered campaign. Studio creates a responsive search ad. [Google responsive search ads](https://developers.google.com/google-ads/api/docs/responsive-search-ads/create-responsive-search-ads) |
+   | Microsoft Advertising | Use an active Search ad group ID from the registered campaign. Studio sends the reviewed headlines and descriptions. [Microsoft responsive search ads](https://learn.microsoft.com/en-us/advertising/guides/responsive-search-ads) |
+   | ChatGPT Ads | Enter the ad group ID from an active standard campaign. Studio uploads the reviewed square images and creates a chat card. Multi-image cards require an enabled advertiser account. [ChatGPT ad creation](https://developers.openai.com/ads/reference/resources/ads/methods/create_ad) |
+   | Reddit Ads | Register the destination ad group as the line and enter an advertiser profile ID beginning with `t2_`. The reviewed image or video must be available at Studio’s public HTTPS media origin. [Reddit promoted post preparation](https://ads-api.reddit.com/docs/v3/api/create-structured-post-creation-job) |
+   | YouTube Ads | Register a Demand Gen campaign under **YouTube Ads**. Enter an enabled ad group restricted to YouTube channels and the ID of a square logo image asset in the same Google Ads account. Studio uploads each eligible video as unlisted to the Google-managed channel and waits for it to process. [Google video uploads](https://developers.google.com/google-ads/api/docs/assets/upload-videos) · [YouTube channel controls](https://developers.google.com/google-ads/api/docs/demand-gen/channel-controls) |
+
+3. Choose all Studio source platforms or a specific one, then select new posts, measured candidates, or the eligible published library. Add any copy direction and choose **Enable or update automatic launch**. The worker writes destination-specific copy, runs live content and rights checks, and verifies the advertiser’s current budget and ad group before creating an active ad.
+4. Follow **Recent automatic promotions** for the paid draft, status and advertiser ad ID. A launched ad can still be in the advertiser’s editorial review. **Stop future promotions** disables the rule. Manage ads already launched in the advertiser console.
 
 ## Prepare an ad from a Studio post
 
@@ -21,7 +37,7 @@ The callback URLs below use Tudelu's documented production origin, `https://soci
 
 ### YouTube Ads
 
-Use the same Google Cloud app, callback, credentials and Studio authorization as Google Ads. For an existing Google Ads **Video** campaign, select **YouTube Ads** when registering the line. Reporting covers the whole campaign, including Google video partners if enabled. Use a campaign with a dedicated daily budget. Manage its budget and pauses in Google Ads. Studio refreshes that commitment during reporting so the allocator can account for it. For a **Demand Gen** campaign that also serves on YouTube, register the whole campaign once under **Google Ads**. [Google Video campaign API support](https://developers.google.com/google-ads/api/docs/video/overview)
+Use the same Google Cloud app, callback, credentials and Studio authorization as Google Ads. Select **YouTube Ads** for a Demand Gen campaign that will run automatic YouTube ads, or for reporting on a standard **Video** campaign. Google supports reporting on standard Video campaigns. Reporting covers the whole registered campaign, including its other placements. Register each campaign once, use a dedicated daily budget and manage its budget and pauses in Google Ads. [Google Video campaign API support](https://developers.google.com/google-ads/api/docs/video/overview)
 
 To link a channel you own, open **YouTube Studio → Settings → Channel → Advanced settings → Link account**. Enter the advertiser's Google Ads customer ID, select permissions and save. Have the Google Ads account owner approve the request. [Google's channel linking instructions](https://support.google.com/google-ads/answer/3063482)
 
@@ -49,7 +65,7 @@ Sign in to **OpenAI Ads Manager**, select the advertiser, and complete advertise
    | --- | --- | --- |
    | Facebook or Instagram | Meta ad account ID, with or without `act_` | Same ad set ID in both fields. It differs from the ad account ID: in Ads Manager, open **Ad sets** and add the **Ad set ID** column. The ad set needs its own daily budget. |
    | Google Ads | Advertiser customer ID | Same campaign ID in both fields. Budget management requires a dedicated daily budget. |
-   | YouTube Ads | Google Ads advertiser customer ID | Same Video campaign ID in both fields. Core reporting only. |
+   | YouTube Ads | Google Ads advertiser customer ID | Same campaign ID in both fields. Use Demand Gen for automatic launch or a standard Video campaign for reporting. |
    | Microsoft Advertising | Numeric advertising account ID | Same Search campaign ID in both fields. |
    | ChatGPT Ads | Ad account ID returned by `/v1/ad_account` | Same campaign ID in both fields. |
    | Reddit Ads | Full Reddit ad account ID, including its prefix | Same ad group ID in both fields. |

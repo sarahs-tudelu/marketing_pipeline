@@ -37,9 +37,15 @@ class CampaignAPI:
 
     def request(self, method, url, **kwargs):
         result = self.send(method, url, **kwargs)
+        if result.status_code in {400, 401, 403, 404, 422, 429}:
+            raise CampaignRejected(f"{self.line.platform} ads rejected the request (HTTP {result.status_code}).")
         if not result.is_success:
             raise ValueError(f"{self.line.platform} ads returned HTTP {result.status_code}.")
         return result.json()
+
+
+class CampaignRejected(ValueError):
+    """The provider explicitly refused the operation."""
 
 
 class GoogleAds(CampaignAPI):
@@ -71,10 +77,11 @@ class GoogleAds(CampaignAPI):
         match_id(row["customer"]["id"], self.line.account)
         match_id(row["campaign"]["id"], self.line.report_id)
         usd(row["customer"]["currencyCode"])
-        video = row["campaign"]["advertisingChannelType"] == "VIDEO"
-        if video != (self.line.platform == "youtube"):
+        channel = row["campaign"]["advertisingChannelType"]
+        if ((self.line.platform == "youtube" and channel not in {"VIDEO", "DEMAND_GEN"})
+                or (self.line.platform == "google" and channel == "VIDEO")):
             raise ValueError(
-                "Register Video campaigns under YouTube Ads and other campaigns under Google Ads."
+                "Choose a Video or Demand Gen campaign for YouTube Ads. Register standard Video campaigns under YouTube Ads."
             )
         return row
 

@@ -169,6 +169,8 @@ class AdCreative(Base):
 class PromotionRule(Base):
     __tablename__ = "ad_promotion_rules"
     platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"), primary_key=True)
+    source_platform: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    destination_options: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
     daily_cents: Mapped[int]
     selection: Mapped[str] = mapped_column(String(20))
@@ -182,7 +184,7 @@ class PromotionRule(Base):
 class PostPromotion(Base):
     __tablename__ = "ad_post_promotions"
     __table_args__ = (
-        UniqueConstraint("source_id", "variant"),
+        UniqueConstraint("source_id", "platform", "variant", name="uq_promotion_source_platform_variant"),
         Index("ix_ad_post_promotions_due", "status", "next_attempt"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

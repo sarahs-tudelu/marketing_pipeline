@@ -164,6 +164,9 @@ def dashboard(db, settings, tab="overview", days=None, line=None):
         "studio_ads": studio_ads,
         "promotion_lines": [(source, line) for line in lines if line.platform in PLATFORMS and line.pool == "core"
                             and line.active and line.daily_cents > 0 for source in automatic.source_platforms(line)],
+        "native_promotion_lines": {p: [line for line in lines if line.platform == p and line.pool == "core"
+                                       and line.active and line.daily_cents > 0] for p in PAID_ONLY} if tab == "creative" else {},
+        "social_platforms": PLATFORMS,
         "promotion_rules": [(rule, automatic.destination_issue(db, settings, state, db.get(AdLine, rule.line_id),
                                                                rule.daily_cents, rule.platform) if rule.enabled else "")
                             for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
@@ -476,7 +479,9 @@ def perform(db, settings, action, f, request):
         elif action == "promotion_rule":
             platform, line_id, daily = f["destination"].split("/")
             rule = automatic.configure(db, settings, required(db, AdLine, line_id), int(daily), f["selection"],
-                                       f["caption_mode"], f.get("copy_brief", ""), actor, platform=platform)
+                                       f["caption_mode"], f.get("copy_brief", ""), actor, platform=platform,
+                                       source_platform=f.get("source_platform", ""), group_id=f.get("group_id", "").strip(),
+                                       logo_id=f.get("logo_id", "").strip(), profile_id=f.get("profile_id", "").strip())
             return f"Automatic promotion enabled for {rule.platform}."
         elif action == "disable_promotion_rule":
             automatic.disable(db, required(db, PromotionRule, key), actor)

@@ -151,6 +151,12 @@ def material(db, post, assets):
 
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     data = {"fields": fields(post, facts), "console_url": CONSOLES[post.platform], "ready": False}
+    if key := (post.style_tags or {}).get("automatic_promotion"):
+        from .models import PostPromotion
+
+        job = db.get(PostPromotion, key)
+        if job and job.post_id == post.id:
+            return data | {"promotion_status": job.status, "promotion_detail": job.detail}
     if post.status != "approved":
         return data
     at = now()

@@ -1,5 +1,6 @@
 """Route published Studio posts to an explicitly authorized social advertising destination."""
 
+import re
 from datetime import timedelta
 
 from sqlalchemy import or_, select
@@ -7,17 +8,19 @@ from sqlalchemy.orm import aliased
 
 from ..config import PLATFORMS
 from ..db import now
-from ..facts import content_digest
-from ..gate import run_gate
+from ..facts import Facts, content_digest
+from ..gate import check_rights, run_gate
 from ..lifecycle import transition
-from ..models import Account, Control, Post
+from ..models import Account, Control, FactSheet, Post
 from ..monitoring import event
 from ..pipeline import draft, generate
 from ..storage import load_assets
-from . import creative, crm, meta_promotions, trafficking
+from . import console, creative, crm, meta_promotions, native_ads, trafficking
+from .campaign_providers import CampaignRejected
 from .data import audit, locked_policy
 from .insights import credentials_ready
 from .models import AdCreative, AdLine, PostPromotion, PromotionRule
+from .platforms import AD_PLATFORMS, PAID_ONLY
 from .providers import AdsAPI
 
 ACTOR = "automatic promotion"
@@ -35,8 +38,8 @@ def source_platforms(line):
 def destination_issue(db, settings, state, line, daily, platform):
     if line.deleted_at is not None:
         return "This advertising line was deleted from Studio."
-    if line.platform not in PLATFORMS or line.pool != "core" or not line.active:
-        return "Choose an active core advertising line for a Studio social platform."
+    if line.platform not in AD_PLATFORMS or line.pool != "core" or not line.active:
+        return "Choose an active core advertising line."
     if platform not in source_platforms(line):
         return "Choose a destination compatible with the post's platform."
     if daily <= 0 or line.daily_cents != daily:
@@ -46,7 +49,8 @@ def destination_issue(db, settings, state, line, daily, platform):
     if not (settings.post_promotions_enabled or meta_promotions.enabled(settings, line)):
         return "Enable POST_PROMOTIONS_ENABLED on the web and worker for this platform."
     if state.killed or db.get(Control, 1).killed or any(
-        db.get(Account, key, populate_existing=True).paused for key in {line.platform, platform}
+        account and account.paused for account in
+        (db.get(Account, key, populate_existing=True) for key in {line.platform, platform})
     ):
         return "Automatic promotion is paused by Studio, the Ads stop, or the platform account."
     if state.monthly_cents <= 0:
@@ -58,7 +62,8 @@ def destination_issue(db, settings, state, line, daily, platform):
     return ""
 
 
-def configure(db, settings, line, daily, selection, caption_mode, brief, actor, *, platform=None):
+def configure(db, settings, line, daily, selection, caption_mode, brief, actor, *, platform=None,
+              source_platform="", group_id="", logo_id="", profile_id=""):
     state = locked_policy(db)
     db.refresh(line)
     platform = platform or line.platform
@@ -67,9 +72,31 @@ def configure(db, settings, line, daily, selection, caption_mode, brief, actor, 
         raise ValueError(issue)
     if selection not in {"published", "all", "candidates"} or caption_mode not in VARIANTS or len(brief) > 800:
         raise ValueError("Choose a listed post and caption option and limit the copy direction to 800 characters.")
+    options = {}
+    if platform in PAID_ONLY:
+        if (source_platform and source_platform not in PLATFORMS) or caption_mode != "optimize":
+            raise ValueError("Choose a Studio source and destination-specific ad copy.")
+        if platform == "reddit":
+            if not re.fullmatch(r"t2_[a-zA-Z0-9]+", profile_id):
+                raise ValueError("Enter the Reddit advertiser profile ID starting with t2_.")
+            options = {"group_id": line.report_id, "profile_id": profile_id}
+        else:
+            pattern = r"[0-9]{1,20}" if platform != "chatgpt" else r"[a-zA-Z0-9_-]{1,100}"
+            if not re.fullmatch(pattern, group_id):
+                raise ValueError("Enter the existing ad group ID inside the selected campaign.")
+            options = {"group_id": group_id}
+        if platform == "youtube":
+            if not re.fullmatch(r"[0-9]{1,20}", logo_id):
+                raise ValueError("Enter the square brand logo asset ID from this Google Ads account.")
+            options["logo_id"] = logo_id
+        if not db.get(Account, platform):
+            db.add(Account(platform=platform, live_enabled=False))
+            db.flush()
+    elif source_platform or group_id or logo_id or profile_id:
+        raise ValueError("Select an ads-only destination for these placement settings.")
     rule = db.get(PromotionRule, platform, populate_existing=True)
     values = dict(line_id=line.id, daily_cents=daily, selection=selection, caption_mode=caption_mode,
-                  copy_brief=brief.strip(), enabled=True)
+                  copy_brief=brief.strip(), enabled=True, source_platform=source_platform, destination_options=options)
     if rule and all(getattr(rule, key) == value for key, value in values.items()):
         return rule
     if not rule:
@@ -101,6 +128,19 @@ def manually_managed(line_id, source_id):
     ).correlate(Post).exists()
 
 
+def sources(rule):
+    if rule.platform in PAID_ONLY:
+        return (rule.source_platform,) if rule.source_platform else PLATFORMS
+    return (rule.platform,)
+
+
+def selected_assets(platform, assets):
+    """Prefer the complete source. Single-media formats take the first compatible attachment."""
+    if not console.media_selection_issue(platform, assets):
+        return assets
+    return next(([asset] for asset in assets if not console.media_selection_issue(platform, [asset])), [])
+
+
 def authorize(db, settings, job, line):
     state = locked_policy(db)
     db.expire_all()
@@ -117,17 +157,32 @@ def authorize(db, settings, job, line):
     if not creative.carries(db, line, source):
         raise PromotionHeld("The destination line no longer runs this post's Studio campaign.")
     assets = load_assets(db, source.asset_ids)
-    if (source.platform != job.platform or not creative.eligible(db, source, now(), require_cta=False)
+    if (source.platform not in sources(rule) or db.get(Account, source.platform).paused
+            or not creative.eligible(db, source, now(), require_cta=False)
             or creative.paid_checks(db, source, line, assets) or content_digest(source, assets) != job.source_digest):
         raise PromotionHeld("The published source, availability, facts or media rights changed.")
     if job.variant == "optimized" and job.post_id:
         paid = db.get(Post, job.post_id)
-        if (not paid.ad_only or (paid.style_tags or {}).get("automatic_promotion") != job.id
-                or paid.asset_ids != source.asset_ids or paid.facts_id != source.facts_id or paid.platform != source.platform):
-            raise PromotionHeld("The paid draft no longer uses the original media, facts and platform.")
+        paid_assets = load_assets(db, paid.asset_ids)
+        if job.platform in PAID_ONLY:
+            selected = selected_assets(job.platform, assets)
+            media_match = len(selected) == len(paid_assets) and all(
+                copy and (copy.id == original.id or (job.platform == "chatgpt" and
+                    (copy.tags.get("rendition") or {}).get("original_asset_id") == original.id
+                    and copy.tags.get("source_asset_ids") == [original.id]))
+                for original, copy in zip(selected, paid_assets)
+            )
+        else:
+            media_match = paid.asset_ids == source.asset_ids
+        if (not paid.ad_only or (paid.style_tags or {}).get("automatic_promotion") != job.id or not media_match
+                or paid.facts_id != source.facts_id or paid.platform != job.platform):
+            raise PromotionHeld("The paid draft no longer matches the authorized source media, facts and destination.")
+        if job.platform in PAID_ONLY and (creative.paid_checks(db, paid, line, paid_assets)
+                                          or not check_rights(db, paid_assets, now(), live=True)[0]):
+            raise PromotionHeld("The source or adapted media no longer has current rights for paid use.")
         row = db.get(AdCreative, job.creative_id) if job.creative_id else None
         if row and row.status == "sending" and (
-                paid.status != "approved" or content_digest(paid, assets) != row.evidence["digest"]):
+                paid.status != "approved" or content_digest(paid, paid_assets) != row.evidence["digest"]):
             raise PromotionHeld("The paid caption changed during delivery. Review the draft again.")
     return rule
 
@@ -148,11 +203,11 @@ def discover(db, settings):
             available = or_(available, Post.published_at.between(rule.since, at))
         elif rule.selection == "all":
             available = Post.published_at <= at
-        jobs = select(PostPromotion.id).where(PostPromotion.source_id == Post.id)
+        jobs = select(PostPromotion.id).where(PostPromotion.source_id == Post.id, PostPromotion.platform == rule.platform)
         variants = VARIANTS[rule.caption_mode]
         missing_variant = or_(*(~jobs.where(PostPromotion.variant == variant).exists() for variant in variants))
         query = select(Post).where(
-            Post.platform == rule.platform, Post.status == "published", Post.ad_only.is_(False),
+            Post.platform.in_(sources(rule)), Post.status == "published", Post.ad_only.is_(False),
             Post.dry_run.is_(False), Post.simulation_only.is_(False), available, missing_variant,
             ~manually_managed(line.id, Post.id),
             ~jobs.where(PostPromotion.line_id != line.id).exists(),
@@ -162,10 +217,12 @@ def discover(db, settings):
             if not creative.carries(db, line, source) or not creative.eligible(db, source, at, require_cta=False):
                 continue
             assets = load_assets(db, source.asset_ids)
-            if creative.paid_checks(db, source, line, assets):
+            if (db.get(Account, source.platform).paused or creative.paid_checks(db, source, line, assets)
+                    or (rule.platform in PAID_ONLY and not selected_assets(rule.platform, assets))):
                 continue
             digest = content_digest(source, assets)
-            existing = set(db.scalars(select(PostPromotion.variant).where(PostPromotion.source_id == source.id)))
+            existing = set(db.scalars(select(PostPromotion.variant).where(PostPromotion.source_id == source.id,
+                                                                           PostPromotion.platform == rule.platform)))
             for variant in variants:
                 if variant in existing:
                     continue
@@ -180,15 +237,21 @@ def paid_copy(db, settings, source, rule, job):
     if job.variant == "original":
         job.post_id = source.id
         return source
-    if len(source.asset_ids) != 1:
+    if job.platform not in PAID_ONLY and len(source.asset_ids) != 1:
         raise PromotionHeld("Paid caption rewrites support one image or video. Use the published caption for this post.")
     post = db.get(Post, job.post_id) if job.post_id else None
     if not post:
-        post = draft(db, source.platform, source.campaign, list(source.asset_ids), source.facts_id,
-                     source.product, commit=False, ad_only=True, human_review_required=False)
+        asset_ids = list(source.asset_ids)
+        if job.platform in PAID_ONLY:
+            selected = selected_assets(job.platform, load_assets(db, asset_ids))
+            asset_ids = [a.id for a in console.prepare_media(db, settings, job.platform, selected)]
+        post = draft(db, job.platform, source.campaign, asset_ids, source.facts_id,
+                     source.product, source.kind, commit=False, ad_only=True, human_review_required=False)
         post.style_tags = post.style_tags | {"source_post_id": source.id, "source_version": job.source_digest,
                                            "automatic_promotion": job.id, "copy_brief": rule.copy_brief}
         post.prompted_by, post.prompted_by_label = source.prompted_by, source.prompted_by_label
+        if job.platform in PAID_ONLY:
+            post.style_tags = post.style_tags | {"source_caption": source.caption, "source_platform": source.platform}
         job.post_id = post.id
         db.commit()
     if post.status == "draft":
@@ -215,6 +278,95 @@ def result(db, job, status, detail):
     db.commit()
 
 
+def confirm_native(db, row, api):
+    if not row.remote_id:
+        raise PromotionHeld(f"Ad creation is unconfirmed. Check the advertiser account for tracking ID {row.id} before any new placement.")
+    placement = native_ads.placement(db, api, row.evidence["destination_options"])
+    active, status = placement.confirm(row.remote_id, "Tudelu " + row.id)
+    row.evidence = row.evidence | {"delivery_state": status}
+    row.status = "active" if active else "uncertain"
+    db.commit()
+    if not active:
+        raise PromotionHeld(f"The advertiser reports {status}. Check ad {row.remote_id} in the advertiser account.")
+
+
+def launch_native(db, settings, job, row, api):
+    line, post = api.line, db.get(Post, job.post_id)
+    rule = authorize(db, settings, job, line)
+    if row.status != "reviewed" or row.remote_id or row.evidence.get("automatic_promotion") != job.id:
+        raise PromotionHeld("This promotion needs a current paid review.")
+    assets = load_assets(db, post.asset_ids)
+    if (post.status != "approved" or row.evidence.get("review_mode") != "live" or
+            row.evidence["digest"] != content_digest(post, assets)):
+        raise PromotionHeld("Review the current destination ad before launching it.")
+    facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
+    if errors := console.format_errors(post, facts, assets):
+        raise PromotionHeld(" ".join(errors))
+    url = trafficking.destination(db, post, line, row)
+    placement = native_ads.placement(db, api, rule.destination_options)
+
+    def check_target():
+        if api.budget(line) != rule.daily_cents:
+            raise PromotionHeld("The active advertiser budget differs from the saved promotion rule. Reconcile it before launch.")
+        placement.target()
+
+    def stage(key, submit):
+        authorize(db, settings, job, line)
+        media = row.evidence.get("prepared_media", {})
+        if key in media:
+            return media[key]
+        if row.evidence.get("media_in_progress"):
+            raise PromotionHeld("A media upload has an unconfirmed response. Check the advertiser account before retrying.")
+        def claim():
+            row.evidence = row.evidence | {"media_in_progress": key}
+            job.next_attempt = now() + timedelta(minutes=5)
+            db.commit()
+            try:
+                authorize(db, settings, job, line)
+            except Exception:
+                row.evidence = row.evidence | {"media_in_progress": ""}
+                db.commit()
+                raise
+        try:
+            remote = submit(claim)
+        except CampaignRejected:
+            row.evidence = row.evidence | {"media_in_progress": ""}
+            db.commit()
+            raise
+        row.evidence = row.evidence | {"prepared_media": media | {key: remote}, "media_in_progress": ""}
+        db.commit()
+        return remote
+
+    check_target()
+    payload = placement.prepare(settings, post, assets, console.fields(post, facts), url, "Tudelu " + row.id, stage)
+    # Persist the claim before sending an active ad. A restart can only read back this attempt.
+    authorize(db, settings, job, line)
+    if row.status != "reviewed" or row.remote_id:
+        raise ValueError("Another worker already claimed this ad.")
+    creative.checked_content(db, settings, row, line, post)
+    row.status = "sending"
+    job.next_attempt = now() + timedelta(minutes=5)
+    row.evidence = row.evidence | {"destination_options": rule.destination_options}
+    audit(db, ACTOR, "creative_claim", row.id)
+    db.commit()
+    attempted = False
+    try:
+        authorize(db, settings, job, line)
+        # Staging a video or images may span worker ticks. Check the live parent immediately before launch.
+        check_target()
+        attempted = True
+        row.remote_id = placement.create(payload)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        locked_policy(db)
+        db.refresh(row)
+        row.status = "uncertain" if attempted and not isinstance(exc, CampaignRejected) else "reviewed"
+        db.commit()
+        raise
+    confirm_native(db, row, api)
+
+
 def advance(db, settings, job, client):
     state = locked_policy(db)
     db.refresh(job)
@@ -222,10 +374,15 @@ def advance(db, settings, job, client):
         return
     line = db.get(AdLine, job.line_id)
     row = db.get(AdCreative, job.creative_id) if job.creative_id else None
+    if (line.platform in PAID_ONLY and row and job.next_attempt > now()
+            and (row.evidence.get("media_in_progress") or (row.status == "sending" and not row.remote_id))):
+        return  # Another worker has just reserved the external write.
     if row and row.status in {"sending", "uncertain"}:
         # Read-only recovery after a lost response or interrupted process.
         api = AdsAPI(db, settings, line, client)
-        if line.network == "meta":
+        if line.platform in PAID_ONLY:
+            confirm_native(db, row, api)
+        elif line.network == "meta":
             ad = meta_promotions.read_ad(api, row, line)
             meta_promotions.record_status(db, row, ad, ACTOR)
         elif row.remote_id:
@@ -264,7 +421,16 @@ def advance(db, settings, job, client):
         creative.review(db, settings, row, ACTOR)
     if row.status != "reviewed":
         raise PromotionHeld("Paid review held this creative: " + ", ".join(row.evidence.get("failed", [])))
-    creative.deliver(db, settings, row, AdsAPI(db, settings, line, client), ACTOR, promotion=job)
+    api = AdsAPI(db, settings, line, client)
+    if line.platform in PAID_ONLY:
+        try:
+            launch_native(db, settings, job, row, api)
+        except native_ads.MediaProcessing as exc:
+            job.detail, job.next_attempt = str(exc), now() + timedelta(minutes=2)
+            db.commit()
+            return
+    else:
+        creative.deliver(db, settings, row, api, ACTOR, promotion=job)
     if row.status != "active":
         raise ValueError("The provider has not confirmed active status.")
     result(db, job, "launched", str(row.evidence.get("delivery_state") or row.status))

@@ -49,7 +49,10 @@
       {% for label, texts in console_ad.fields.items() %}{% for copy in texts %}
         <label>{{ label }}{% if texts|length > 1 %} {{ loop.index }}{% endif %}<textarea readonly rows="2">{{ copy }}</textarea></label>
       {% endfor %}{% endfor %}
-      {% if console_ad.ready %}
+      {% if console_ad.promotion_status %}
+        <p>Automatic promotion · {{ console_ad.promotion_status|capitalize }}{% if console_ad.promotion_detail %} · {{ console_ad.promotion_detail }}{% endif %}</p>
+        <a href="/admin/ads?tab=creative">View automatic promotions</a>
+      {% elif console_ad.ready %}
         {% if console_ad.final_url %}<label>Landing page<input readonly value="{{ console_ad.final_url }}"></label>{% endif %}
         {% for a in posting_assets %}<a class="button" download="{{ a.original_name }}" href="/posts/{{ post.id }}/media/{{ a.id }}">Download {{ a.original_name }}</a>{% endfor %}
         {% if post.platform in ['google', 'microsoft'] and posting_assets and posting_assets[0].media.mime.startswith('video/') %}<p>The source video is available for reference. Enter the reviewed headlines and descriptions in your responsive search ad.</p>{% endif %}
