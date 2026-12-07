@@ -17,11 +17,13 @@ from ..pipeline import draft, generate
 from ..storage import load_assets
 from ..video_provenance import matches_video_declaration
 from . import console, creative, crm, linkedin, meta_promotions, native_ads, trafficking
+from .ad_results import content_keys
 from .campaign_providers import CampaignRejected
 from .data import audit, locked_policy
 from .insights import credentials_ready
 from .models import AdCreative, AdLine, PostPromotion, PromotionRule
 from .platforms import AD_PLATFORMS, PAID_ONLY
+from .promotion_content import DuplicatePlacement, PlacementHistory, attempted, reserve_creative
 from .providers import AdsAPI
 
 ACTOR = "automatic promotion"
@@ -152,8 +154,8 @@ def authorize(db, settings, job, line):
     issue = destination_issue(db, settings, state, line, rule.daily_cents, rule.platform)
     if issue:
         raise ValueError(issue)
-    if db.scalar(select(manually_managed(line.id, job.source_id))):
-        raise PromotionHeld("This source already has a separately managed promotion on the destination.")
+    if issue := PlacementHistory(db, line).conflict(job):
+        raise PromotionHeld(issue)
     source = db.get(Post, job.source_id, populate_existing=True)
     if not creative.carries(db, line, source):
         raise PromotionHeld("The destination line no longer runs this post's Studio campaign.")
@@ -192,6 +194,13 @@ def authorize(db, settings, job, line):
     return rule
 
 
+def content_candidates(db, query):
+    for batch in db.scalars(query).partitions(50):
+        keys, _ = content_keys(db, batch)
+        for source in batch:
+            yield source, keys[source.id]
+
+
 def discover(db, settings):
     state = locked_policy(db)
     rules = db.scalars(select(PromotionRule).where(PromotionRule.enabled.is_(True))).all()
@@ -201,6 +210,8 @@ def discover(db, settings):
     measured = {c["post_id"] for c in creative.candidates(db, at)} if any(r.selection != "all" for r in rules) else set()
     for rule in rules:
         line = db.get(AdLine, rule.line_id)
+        history = PlacementHistory(db, line)
+        history.consolidate(db)
         if destination_issue(db, settings, state, line, rule.daily_cents, rule.platform):
             continue
         available = Post.id.in_(measured)
@@ -218,7 +229,10 @@ def discover(db, settings):
             ~jobs.where(PostPromotion.line_id != line.id).exists(),
         ).order_by(Post.published_at.desc(), Post.id).execution_options(yield_per=50)
         queued = 0
-        for source in db.scalars(query):
+        for source, key in content_candidates(db, query):
+            representative = history.sources.get(key)
+            if key in history.manual or (representative and representative.source_id != source.id):
+                continue
             if not creative.carries(db, line, source) or not creative.eligible(db, source, at, require_cta=False):
                 continue
             assets = load_assets(db, source.asset_ids)
@@ -229,10 +243,13 @@ def discover(db, settings):
             existing = set(db.scalars(select(PostPromotion.variant).where(PostPromotion.source_id == source.id,
                                                                            PostPromotion.platform == rule.platform)))
             for variant in variants:
-                if variant in existing:
+                if variant in existing or (key, variant) in history.owners:
                     continue
-                db.add(PostPromotion(source_id=source.id, source_digest=digest, platform=rule.platform,
-                                     revision=rule.revision, line_id=line.id, variant=variant))
+                job = PostPromotion(source_id=source.id, source_digest=digest, platform=rule.platform,
+                                    revision=rule.revision, line_id=line.id, variant=variant)
+                db.add(job)
+                history.sources.setdefault(key, job)
+                history.owners[key, variant] = job
             queued += 1
             if queued == 24:
                 break
@@ -307,6 +324,7 @@ def launch_native(db, settings, job, row, api):
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     if errors := console.format_errors(post, facts, assets):
         raise PromotionHeld(" ".join(errors))
+    reserve_creative(db, row, line, post, assets)
     url = trafficking.destination(db, post, line, row)
     placement = native_ads.placement(db, api, rule.destination_options)
 
@@ -458,6 +476,10 @@ def retry(db, job, actor):
     db.refresh(job)
     if job.status != "held":
         raise ValueError("Only a held promotion can be retried.")
+    row = db.get(AdCreative, job.creative_id) if job.creative_id else None
+    if not attempted(row):
+        if issue := PlacementHistory(db, db.get(AdLine, job.line_id)).conflict(job):
+            raise ValueError(issue)
     job.status, job.attempts, job.next_attempt = "queued", 0, now()
     audit(db, actor, "post_promotion_retry", job.id)
 
@@ -522,7 +544,7 @@ def tick(factory, settings):
                     job.attempts += 1
                     event("post_promotion_failed", promotion_id=job.id, attempt=job.attempts, error_type=type(exc).__name__)
                     detail = str(exc) if isinstance(exc, ValueError) else "Promotion could not complete. Check the worker log."
-                    if job.attempts >= 5 or isinstance(exc, (PromotionHeld, linkedin.LinkedInPlacementError)):
+                    if job.attempts >= 5 or isinstance(exc, (PromotionHeld, DuplicatePlacement, linkedin.LinkedInPlacementError)):
                         result(db, job, "held", detail)
                     else:
                         job.detail = detail[:500]

@@ -201,6 +201,10 @@ def propose(db, line, p, actor, *, promotion=None):
     if promotion:
         evidence["automatic_promotion"] = promotion.id
     existing = db.scalar(select(AdCreative).where(AdCreative.post_id == p.id, AdCreative.line_id == line.id))
+    if not promotion and not (existing and existing.evidence.get("automatic_promotion")):
+        from .promotion_content import check_manual_placement
+
+        check_manual_placement(db, line, p, existing)
     if existing:
         if promotion and existing.evidence.get("automatic_promotion") != promotion.id:
             raise ValueError("This post already has a separately managed promotion on the destination.")
@@ -366,18 +370,22 @@ def checked_content(db, settings, row, line, p):
 def deliver(db, settings, row, api, actor, *, promotion=None):
     """Manual delivery stages a paused ad. A current automatic rule authorizes an active ad."""
     from . import trafficking
+    from .promotion_content import check_manual_placement, reserve_creative
 
     state = locked_policy(db)
     db.refresh(row)
     line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
     if not promotion and row.evidence.get("automatic_promotion"):
         raise ValueError("Use the automatic promotion queue to manage this delivery.")
+    if not promotion:
+        check_manual_placement(db, line, p, row)
     if promotion and (row.evidence.get("automatic_promotion") != promotion.id or promotion.creative_id != row.id):
         raise ValueError("The reviewed creative does not belong to this automatic promotion.")
     delivery_access(db, settings, line, state, promotion=promotion)
     if row.status != "reviewed" or row.remote_id:
         raise ValueError("Select a reviewed creative without a previous delivery attempt.")
     assets = checked_content(db, settings, row, line, p)
+    reserve_creative(db, row, line, p, assets)
     if p.platform == "tiktok" and not settings.ads_tiktok_identity_id:
         raise ValueError("Select an authorized TikTok ads identity.")
     if p.platform == "x":

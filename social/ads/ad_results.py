@@ -6,6 +6,8 @@ an ad made in an ads manager, the platform post it promotes. Each ad keeps its o
 because platforms count engagement differently and their totals don't add up to anything meaningful.
 """
 
+import hashlib
+import json
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Annotated
@@ -241,17 +243,67 @@ def _record(db, network, account, started, *, error="", through=None, list_error
 
 
 def content_keys(db, posts):
-    """The content each post carries: its Studio batch across platforms, or the post a Studio ad copies."""
+    """Use the shared Studio idea, or identify unbatched cross-posts by their campaign and ordered media."""
     sources = {p.id: ((p.style_tags or {}).get("source_post_id") if p.ad_only else None) or p.id for p in posts}
-    batches = {}
+    if not sources:
+        return {}, {}
+    original_ids = set(sources.values())
+    campaigns = select(Post.campaign).where(Post.id.in_(original_ids))
+    originals = db.execute(select(Post.id, Post.campaign, Post.product, Post.asset_ids, Post.ad_only).where(
+        or_(Post.id.in_(original_ids), (Post.ad_only.is_(False) & Post.campaign.in_(campaigns)
+                                       & (Post.published_at.is_not(None) | (Post.status == "published"))))
+    )).all()
+    # A single-source lookup must resolve to the same group as a report containing all siblings.
+    # An unbatched copy can share the media of one member of a multi-platform Studio batch.
+    links = {}
+    def root(key):
+        while key in links:
+            key = links[key]
+        return key
+
+    def link(left, right):
+        left, right = root(left), root(right)
+        if left != right:
+            links[max(left, right)] = min(left, right)
+
     for post_id, platform, batch in db.execute(
         select(MediaJob.post_id, MediaJob.platform, MediaJob.batch_key)
-        .where(MediaJob.post_id.in_(set(sources.values())))
-        .order_by(MediaJob.created_at)
+        .where(MediaJob.post_id.in_([p.id for p in originals]))
     ):
         if batch and batch.endswith(":" + platform):
-            batches[post_id] = "batch:" + batch.rsplit(":", 1)[0]
-    return {key: batches.get(source, "post:" + source) for key, source in sources.items()}, sources
+            link("post:" + post_id, "batch:" + batch.rsplit(":", 1)[0])
+    assets = {}
+    needed = {key for p in originals if not p.ad_only for key in p.asset_ids}
+    while needed:
+        parents = set()
+        for key, checksum, parent, source_ids in db.execute(select(
+                Asset.id, Asset.checksum, Asset.tags[("rendition", "original_asset_id")].as_string(),
+                Asset.tags["source_asset_ids"]).where(Asset.id.in_(needed))):
+            # A platform fit or disclosure copy represents its source. An edit assembled
+            # from several shots, a logo or a soundtrack has its own content identity.
+            if source_ids != [parent]:
+                parent = None
+            assets[key] = (checksum, parent)
+            if parent:
+                parents.add(parent)
+        needed = parents - assets.keys()
+    for p in originals:
+        if p.ad_only:
+            continue  # A standalone ad can reuse reference media for a different offer.
+        media = []
+        for key in p.asset_ids:
+            seen = set()
+            while key in assets and key not in seen:
+                seen.add(key)
+                checksum, parent = assets[key]
+                if not parent:
+                    media.append(checksum)
+                    break
+                key = parent
+        if media and len(media) == len(p.asset_ids):
+            identity = json.dumps([p.campaign.strip().casefold(), p.product, media], ensure_ascii=False)
+            link("post:" + p.id, "media:" + hashlib.sha256(identity.encode()).hexdigest())
+    return {key: root("post:" + source) for key, source in sources.items()}, sources
 
 
 def _sum(rows, key):

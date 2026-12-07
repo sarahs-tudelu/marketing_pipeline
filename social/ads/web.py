@@ -42,6 +42,7 @@ from .models import (
     PromotionRule,
 )
 from .platforms import AD_OAUTH, AD_PLATFORMS, PAID_ONLY
+from .promotion_content import recent_groups
 from .providers import AdsAPI
 from .trends import recent_signals, record_signal
 
@@ -148,7 +149,9 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     registered = select(AdLine.id).where(AdLine.deleted_at.is_(None))
     # A deleted line keeps its history, so its results stay readable.
     selected = db.get(AdLine, line) if tab == "campaigns" and line else None
-    studio_ads = []
+    studio_ads = {}
+    candidates = []
+    candidate_groups = {}
     if tab == "creative":
         drafts = db.scalars(
             select(Post).where(Post.ad_only.is_(True), Post.status != "deleted",
@@ -157,11 +160,16 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
             .order_by(Post.created_at.desc())
         ).all()
         memberships = creative.campaign_membership(db, drafts)
+        candidates = creative.candidates(db)
+        candidate_posts = db.scalars(select(Post).where(Post.id.in_([c["post_id"] for c in candidates]))).all()
+        keys, _ = ad_results.content_keys(db, list(drafts) + candidate_posts)
+        for candidate in candidates:
+            candidate_groups.setdefault(keys[candidate["post_id"]], []).append(candidate)
         for post in drafts:
             campaign_ids = memberships[post.id]
             matching = [line for line in lines if line.platform == post.platform and line.pool == "core"
                         and creative.carries(db, line, post, campaign_ids)]
-            studio_ads.append((post, matching))
+            studio_ads.setdefault(keys[post.id], []).append((post, matching))
     return {
         "tabs": TABS,
         "tab": tab,
@@ -187,9 +195,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                             for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
                                                    .order_by(PromotionRule.platform))]
                            if tab == "creative" else [],
-        "promotions": db.execute(select(PostPromotion, Post.campaign, AdCreative.remote_id, AdCreative.status).join(Post, Post.id == PostPromotion.source_id)
-                                 .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
-                                 .order_by(PostPromotion.created_at.desc()).limit(50)).all() if tab == "creative" else [],
+        "promotions": recent_groups(db) if tab == "creative" else [],
         "today": today,
         "yesterday": today - timedelta(days=1),
         "spend_start": today - timedelta(days=insights.period(days)),
@@ -218,7 +224,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "events": db.scalars(
             select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
         ).all() if tab == "events" else [],
-        "candidates": creative.candidates(db) if tab == "creative" else [],
+        "candidates": candidates,
+        "candidate_groups": candidate_groups,
         "flights": events.event_flights(db, today) if tab == "events" else [],
         "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"overview", "experiments"} else [],
         "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all() if tab == "experiments" else [],

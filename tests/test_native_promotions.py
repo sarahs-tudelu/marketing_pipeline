@@ -10,11 +10,12 @@ from test_video_rules import HOUSE_TAGS, house_video
 
 from social.ads import automatic, crm
 from social.ads.data import LineInput, policy, register
-from social.ads.models import AdCreative, PostPromotion, PromotionRule
+from social.ads.models import AdCreative, PlatformAd, PostPromotion, PromotionRule
 from social.app import create_app
 from social.db import now, sessions
 from social.facts import save_facts
-from social.models import Asset, CheckResult, FactSheet, Post
+from social.models import Asset, CheckResult, FactSheet, MediaJob, Post
+from social.pipeline import draft
 from social.providers import Providers
 from social.storage import ingest
 
@@ -247,15 +248,15 @@ def launch(db, settings, post, monkeypatch):
         now(),
     )
 
-    def configure(platform, *, video_source=False):
+    def configure(platform, *, video_source=False, campaign_id="42"):
         account = "a2_test" if platform == "reddit" else "1234567890"
         line = register(
             db,
             LineInput(
                 platform=platform,
                 account=account,
-                report_id="42",
-                budget_id="42",
+                report_id=campaign_id,
+                budget_id=campaign_id,
                 daily_cents=500,
                 currency="USD",
             ),
@@ -296,6 +297,166 @@ def tick(db, settings):
     automatic.tick(sessions(db.get_bind()), settings)
     db.expire_all()
     return db.scalars(select(PostPromotion)).all()
+
+
+def published_copy(db, source, platform):
+    copy = draft(db, platform, source.campaign, source.asset_ids, source.facts_id, source.product)
+    copy.caption, copy.parts, copy.fact_ids = (
+        source.caption + " Explore the project.",
+        source.parts,
+        source.fact_ids,
+    )
+    copy.published_at, copy.remote_id, copy.status, copy.dry_run = now(), "123_456", "published", False
+    db.commit()
+    return copy
+
+
+@pytest.mark.parametrize("batch", [True, False])
+def test_cross_posts_make_one_google_ad_and_one_content_group(db, settings, post, launch, batch):
+    from social.ads.promotion_content import recent_groups
+
+    advertiser = launch("google")
+    rule = db.get(PromotionRule, "google")
+    rule.source_platform = ""
+    other = published_copy(db, post, "facebook")
+    if batch:
+        # A Studio idea can produce different platform-specific files.
+        other.asset_ids = [
+            ingest(db, settings, house_video(), "version.mp4", rights="public", tags=HOUSE_TAGS).id
+        ]
+        for src in (post, other):
+            db.add(
+                MediaJob(platform=src.platform, post_id=src.id, batch_key="idea:1:" + src.platform, brief={})
+            )
+    db.commit()
+    [job] = tick(db, settings)
+    assert job.status == "launched", job.detail
+    assert len(tick(db, settings)) == len(advertiser.writes) == 1
+    [group] = recent_groups(db)
+    assert set(group["sources"]) == {post.id, other.id}
+    with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
+        client.auth = ("tester", "test-password")
+        promotion_list = (
+            client.get("/admin/ads?tab=creative")
+            .text.split("Recent automatic promotions</h3>")[1]
+            .split("Studio ad drafts</h2>")[0]
+        )
+        assert promotion_list.count("Source posts ·") == 1
+        assert f'/posts/{post.id}"' in promotion_list and f'/posts/{other.id}"' in promotion_list
+
+
+def test_same_campaign_with_different_content_queues_both(db, settings, post, launch):
+    launch("google")
+    db.get(PromotionRule, "google").source_platform = ""
+    copy = published_copy(db, post, "facebook")
+    copy.asset_ids = [ingest(db, settings, house_video(), "room.mp4", rights="public", tags=HOUSE_TAGS).id]
+    db.commit()
+    automatic.discover(db, settings)
+    jobs = db.scalars(select(PostPromotion)).all()
+    assert {j.source_id for j in jobs} == {post.id, copy.id} and all(j.status == "queued" for j in jobs)
+
+
+def test_concurrent_discovery_reserves_one_source(db, settings, post, launch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    launch("google")
+    db.get(PromotionRule, "google").source_platform = ""
+    published_copy(db, post, "facebook")
+    factory = sessions(db.get_bind())
+    start = Barrier(2)
+
+    def discover():
+        with factory() as session:
+            start.wait(timeout=10)
+            automatic.discover(session, settings)
+            session.commit()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = [pool.submit(discover) for _ in range(2)]
+        for run in runs:
+            run.result(timeout=30)
+    assert len(db.scalars(select(PostPromotion)).all()) == 1
+
+
+def test_old_duplicate_cannot_retry_or_send_after_an_uncertain_create(db, settings, post, launch):
+    advertiser = launch("google")
+    advertiser.lost = True
+    [first] = tick(db, settings)
+    assert len(advertiser.writes) == 1 and db.get(AdCreative, first.creative_id).status == "uncertain"
+    db.get(PromotionRule, "google").source_platform = ""
+    other = published_copy(db, post, "facebook")
+    duplicate = PostPromotion(
+        platform=first.platform,
+        variant=first.variant,
+        revision=first.revision,
+        line_id=first.line_id,
+        source_id=other.id,
+        source_digest="legacy",
+        status="held",
+    )
+    db.add(duplicate)
+    db.commit()
+    with pytest.raises(ValueError, match="already represents"):
+        automatic.retry(db, duplicate, "tester")
+    db.rollback()
+    tick(db, settings)
+    assert duplicate.status == "cancelled" and first.id in duplicate.detail
+    assert len(advertiser.writes) == 1
+
+
+def test_existing_ad_matched_to_a_sibling_blocks_the_google_placement(db, settings, post, launch):
+    advertiser = launch("google")
+    sibling = published_copy(db, post, "instagram")
+    db.add(
+        PlatformAd(
+            network=advertiser.line.network,
+            account=advertiser.line.account,
+            platform="google",
+            line_id=advertiser.line.id,
+            remote_id="123",
+            state="active",
+            post_id=sibling.id,
+        )
+    )
+    db.commit()
+    assert tick(db, settings) == [] and not advertiser.writes
+
+
+def test_google_and_youtube_get_one_placement_each_for_shared_content(db, settings, post, launch):
+    launch("google")
+    launch("youtube", campaign_id="47")
+    for rule in db.scalars(select(PromotionRule)):
+        rule.source_platform = ""
+    published_copy(db, post, "facebook")
+    automatic.discover(db, settings)
+    automatic.discover(db, settings)
+    assert sorted(db.scalars(select(PostPromotion.platform))) == ["google", "youtube"]
+
+
+@pytest.mark.parametrize("historical", [True, False])
+def test_identical_search_fields_are_reserved_even_for_other_content(db, settings, post, launch, historical):
+    from social.ads.promotion_content import DuplicatePlacement, reserve_creative
+    from social.storage import load_assets
+
+    advertiser = launch("google")
+    [job] = tick(db, settings)
+    assert job.status == "launched"
+    delivered = db.get(AdCreative, job.creative_id)
+    assert delivered.evidence["placement_signature"]
+    if historical:
+        delivered.evidence = {k: v for k, v in delivered.evidence.items() if k != "placement_signature"}
+    original = db.get(Post, job.post_id)
+    asset = ingest(db, settings, house_video(), "different.mp4", rights="public", tags=HOUSE_TAGS)
+    another = draft(db, "google", "Different idea", [asset.id], post.facts_id, ad_only=True)
+    another.parts = list(reversed(original.parts))
+    another.fact_ids = original.fact_ids
+    row = AdCreative(post_id=another.id, line_id=advertiser.line.id, status="reviewed", evidence={})
+    db.add(row)
+    db.flush()
+    with pytest.raises(DuplicatePlacement, match="already uses this ad content"):
+        reserve_creative(db, row, advertiser.line, another, load_assets(db, another.asset_ids))
+    assert len(advertiser.writes) == 1
 
 
 @pytest.mark.parametrize("platform", ["google", "microsoft", "chatgpt", "reddit", "youtube"])

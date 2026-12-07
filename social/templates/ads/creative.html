@@ -43,8 +43,12 @@
     </form></details>
   {% endfor %}
   <a href="/admin/ads?tab=reporting#ads-lines">Register a core advertising line</a>
-  {% if ads.promotions %}<h3>Recent automatic promotions</h3><div class="ads-table"><table><thead><tr><th>Source post</th><th>Ad caption</th><th>Promotion status</th></tr></thead><tbody>
-  {% for job, campaign, remote_id, creative_status in ads.promotions %}<tr><td><a href="/posts/{{ job.source_id }}">{{ campaign }}</a><small>{{ job.platform|platform }}</small></td>
+  {% if ads.promotions %}<h3>Recent automatic promotions</h3>
+  <p>Each piece of content can run once per advertiser destination. A caption comparison uses two versions from the same source.</p>
+  {% for group in ads.promotions %}<details class="inline-help" open><summary>{{ group.post.campaign }} · {{ group.post.caption|truncate(80) }}</summary>
+  <p>Source posts · {% for post in group.sources.values() %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  <div class="ads-table"><table><thead><tr><th>Ad destination</th><th>Ad caption</th><th>Promotion status</th></tr></thead><tbody>
+  {% for job, remote_id, creative_status in group.placements %}<tr><td>{{ line_name(lines_by_id.get(job.line_id)) }}</td>
     <td>{% if job.post_id %}<a href="/posts/{{ job.post_id }}?source=ad-creative">{{ job.variant|capitalize }}</a>{% else %}{{ job.variant|capitalize }}{% endif %}</td>
     <td>{{ 'Submitted to LinkedIn' if job.platform == 'linkedin' and job.status == 'launched' else job.status|capitalize }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
       {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}
@@ -55,13 +59,14 @@
         {% if creative_status in ('sending','uncertain') %}<label><input type="checkbox" name="checked_absent" value="yes" required> I checked the original ad set{% if lines_by_id.get(job.line_id) %} {{ lines_by_id[job.line_id].budget_id }}{% endif %} for creative {{ job.creative_id }} and confirmed the ad is absent.</label>{% endif %}
         <button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[rule.line_id].budget_id }}</button>
       </form>{% endif %}{% endfor %}{% endif %}</td>
-  </tr>{% endfor %}</tbody></table></div>{% endif %}
+  </tr>{% endfor %}</tbody></table></div></details>{% endfor %}{% endif %}
   <div class="section-head"><h2 id="ads-creative-title">Studio ad drafts</h2><div class="ads-buttons"><a class="button" href="/admin/posts">Choose a Studio post</a><a class="button" href="/admin/create?destination=ad">New ad from an idea</a><a class="button" href="/admin/media-studio?destination=ad">New ad campaign</a></div></div>
   <details class="inline-help"><summary>How paid review works</summary><p>Social Studio supplies the media, caption and approved facts. Assign a checked ad draft to a core advertising line, then review it for paid use. Published social posts with measured engagement can also qualify for promotion.</p></details>
-  {% if ads.studio_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Platform</th><th>Content status</th><th>Paid review</th></tr></thead><tbody>
-  {% for post, lines in ads.studio_ads %}<tr>
-    <td><a href="/posts/{{ post.id }}?source=ad-creative">{{ post.campaign }}</a>{% if post.style_tags.source_post_id %}<small><a href="/posts/{{ post.style_tags.source_post_id }}">Source post</a></small>{% endif %}</td>
-    <td>{{ post.platform|platform }}</td><td><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></td>
+  {% if ads.studio_ads %}<div class="ads-table"><table><thead><tr><th>Content</th><th>Ad draft</th><th>Content status</th><th>Paid review</th></tr></thead><tbody>
+  {% for drafts in ads.studio_ads.values() %}{% for post, lines in drafts %}<tr>
+    {% if loop.first %}<th scope="rowgroup" rowspan="{{ drafts|length }}">{{ post.campaign }}<small>{{ post.caption|truncate(80) }}</small></th>{% endif %}
+    <td><a href="/posts/{{ post.id }}?source=ad-creative">{{ post.platform|platform }}</a>{% if post.style_tags.source_post_id %}<small><a href="/posts/{{ post.style_tags.source_post_id }}">Source post</a></small>{% endif %}</td>
+    <td><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></td>
     {% set console_ad = post.platform in paid_only_platforms %}
     {% set reviewable = post.status == 'approved' or (post.status == 'awaiting_review' and not console_ad) %}
     <td>{% if console_ad %}<a href="/posts/{{ post.id }}?source=ad-creative#console-ad">{{ 'Open console ad content' if post.status == 'approved' else 'Review console ad draft' }}</a>
@@ -73,12 +78,12 @@
       <button class="compact-button">Propose for paid review</button></form>
     {% elif not console_ad %}{% if ads.lines|selectattr('platform', 'equalto', post.platform)|selectattr('pool', 'equalto', 'core')|list %}<a href="/admin/ads?tab=reporting#ads-lines">Add this campaign to a {{ post.platform|platform }} core line</a>{% else %}<a href="/admin/ads?tab=reporting#ads-lines">Register a {{ post.platform|platform }} core line</a>{% endif %}
     {% endif %}{% endif %}</td>
-  </tr>{% endfor %}</tbody></table></div>
+  </tr>{% endfor %}{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">Choose “Ad creative only” on a Studio idea or campaign, or open a social post and choose “Create ad from post.”</p>{% endif %}
   <h3>Promotion candidates</h3>
   <details><summary>Which posts qualify?</summary><p>Live posts published 3 to 7 days ago that are still up and cite active approved facts. Their media rights must be current, and the caption needs a link or a call to action. Ranked by engagement rate: interactions divided by views.</p></details>
-  {% if ads.candidates %}<div class="ads-table"><table><thead><tr><th>Post</th><th>Platform</th><th>Engagement rate</th></tr></thead><tbody>
-  {% for c in ads.candidates %}<tr><td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ c.campaign }}</a><small>{{ c.post_id }}</small></td><td>{{ c.platform|platform }}</td><td class="num">{{ "%.1f"|format(c.rate*100) }}%</td></tr>{% endfor %}
+  {% if ads.candidates %}<div class="ads-table"><table><thead><tr><th>Content</th><th>Source post</th><th>Engagement rate</th></tr></thead><tbody>
+  {% for group in ads.candidate_groups.values() %}{% for c in group %}<tr>{% if loop.first %}<th scope="rowgroup" rowspan="{{ group|length }}">{{ c.campaign }}</th>{% endif %}<td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ c.platform|platform }}</a></td><td class="num">{{ "%.1f"|format(c.rate*100) }}%</td></tr>{% endfor %}{% endfor %}
   </tbody></table></div>{% else %}<p class="muted">No measured live posts qualify this week.</p>{% endif %}
   <details><summary>Prepare a promotion or event creative</summary>
     <datalist id="ads-candidate-posts">{% for c in ads.candidates %}<option value="{{ c.post_id }}">{{ c.platform|platform }} · {{ c.campaign }}</option>{% endfor %}</datalist>
