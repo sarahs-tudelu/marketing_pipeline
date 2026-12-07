@@ -14,7 +14,7 @@ from social.ads.models import AdCreative, PostPromotion, PromotionRule
 from social.app import create_app
 from social.db import now, sessions
 from social.facts import save_facts
-from social.models import Asset, FactSheet, Post
+from social.models import Asset, CheckResult, FactSheet, Post
 from social.providers import Providers
 from social.storage import ingest
 
@@ -275,7 +275,7 @@ def launch(db, settings, post, monkeypatch):
                 "destination": f"{platform}/{line.id}/500",
                 "caption_mode": "optimize",
                 "selection": "all",
-                "source_platform": "linkedin",
+                "source_platform": post.platform,
             }
             if platform == "reddit":
                 form["profile_id"] = "t2_actor"
@@ -343,6 +343,27 @@ def test_one_source_can_queue_for_multiple_destinations(db, settings, post, laun
     assert db.execute(
         select(PostPromotion.source_id, PostPromotion.platform).order_by(PostPromotion.platform)
     ).all() == [(post.id, "chatgpt"), (post.id, "google")]
+
+
+def test_google_promotes_an_ai_video_using_a_verified_disclosure_copy(db, settings, post, launch):
+    post.platform, post.remote_id = "facebook", "123_456"
+    provider = launch("google", video_source=True)
+    original = db.get(Asset, post.asset_ids[0])
+    original.source, original.generator, original.prompt = "ai_edited", "video model", "Show a partition"
+    post.ai_disclosure = True
+    db.commit()
+    [job] = tick(db, settings)
+    paid = db.get(Post, job.post_id)
+    assert job.status == "launched", job.detail
+    assert post.asset_ids == [original.id] and paid.asset_ids != post.asset_ids
+    disclosure = db.scalars(
+        select(CheckResult)
+        .where(CheckResult.post_id == paid.id, CheckResult.name == "disclosure")
+        .order_by(CheckResult.id.desc())
+    ).first()
+    assert disclosure.passed and disclosure.details["metadata_verified"]
+    assert disclosure.details["embedded_evidence"][0]["derived_from"] == "urn:sha256:" + original.checksum
+    assert provider.uploads == 0 and len(provider.writes) == 1
 
 
 def test_retry_reads_saved_ad_after_lost_confirmation(db, settings, launch):

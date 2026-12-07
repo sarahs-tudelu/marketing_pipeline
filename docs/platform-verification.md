@@ -26,7 +26,7 @@ The Page guide and video guide differ in their listed permissions; the guide nam
 
 ## LinkedIn
 
-Studio embeds an IPTC DigitalSourceType declaration in the MP4 delivery copy of an unmarked AI video. Existing held posts use the same correction when rechecked. The review and upload checks verify the declaration against the recorded source and the stored file's checksum. [MP4 disclosure and review](runway.md)
+Studio embeds an IPTC DigitalSourceType declaration in a separate MP4 when an unmarked AI video is reviewed for LinkedIn or used in a Google Search, Microsoft Search, YouTube, or Reddit ad draft. Rechecking a held draft applies the same correction. Automatic promotions verify that the marked copy can be reproduced from the published source. For search ads the video is a Studio reference for the text. [MP4 disclosure and review](runway.md)
 
 Sources: [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-09), [Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api?view=li-lms-2026-09), [image binary upload requirements linked by Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/vector-asset-api?view=li-lms-2026-09#upload-the-image), [Videos API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api?view=li-lms-2026-09), [three-legged OAuth](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow), [refresh tokens](https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens), [rate limits](https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/rate-limits).
 

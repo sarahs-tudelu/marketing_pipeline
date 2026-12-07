@@ -33,6 +33,8 @@ GENERATED = {"ai_generated", "ai_edited"}
 
 def source_job(db, post):
     """The media job whose finished video or image this post uses, or None."""
+    from .video_provenance import uses_video_declaration
+
     if not post.asset_ids:
         return None
     bound = db.scalar(select(MediaJob).where(MediaJob.post_id == post.id).order_by(MediaJob.created_at.desc()).limit(1))
@@ -44,10 +46,10 @@ def source_job(db, post):
         MediaJob.brief["media_owner_id"].as_string().is_(None),
     ).order_by(MediaJob.created_at.desc(), MediaJob.id.desc()).limit(1)
     direct = db.scalar(jobs.where(MediaJob.output_asset_id.in_(post.asset_ids)))
-    if direct or post.platform != "linkedin":
+    if direct or not uses_video_declaration(post):
         return direct
 
-    # LinkedIn's metadata-only MP4 copy has identical video samples and its own asset ID.
+    # A metadata-only MP4 copy has identical video samples and its own asset ID.
     # Resolve only that verified derivation. An arbitrary ancestor can be a reference photo or soundtrack.
     original = aliased(Asset)
     sources = (
@@ -57,11 +59,12 @@ def source_job(db, post):
         .where(
             Asset.id.in_(post.asset_ids),
             Asset.tags[("rendition", "purpose")].as_string() == "embedded_video_disclosure",
-            Asset.tags[("rendition", "platform")].as_string() == post.platform,
             Asset.tags[("source_asset_ids", 0)].as_string() == original.id,
             Asset.media[("embedded_provenance", "derived_from")].as_string() == "urn:sha256:" + original.checksum,
         )
     )
+    if not post.ad_only:
+        sources = sources.where(Asset.tags[("rendition", "platform")].as_string() == post.platform)
     if bound and bound.output_asset_id in db.scalars(sources).all():
         return db.get(MediaJob, owner_id)
     return db.scalar(jobs.where(MediaJob.output_asset_id.in_(sources)))

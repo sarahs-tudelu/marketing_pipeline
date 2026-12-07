@@ -76,14 +76,54 @@ def declared_video(data, source, generator, checksum):
     return data + box
 
 
+def matches_video_declaration(db, settings, original, copy):
+    """Accept only the exact MP4 that Studio can reproduce from this published source."""
+    from .storage import storage
+
+    rendition = copy.tags.get("rendition") or {}
+    if (
+        original.media.get("mime") != "video/mp4"
+        or copy.media.get("mime") != "video/mp4"
+        or original.source not in TYPES
+        or (copy.source, copy.generator, copy.prompt) != (original.source, original.generator, original.prompt)
+        or rendition.get("purpose") != "embedded_video_disclosure"
+        or rendition.get("original_asset_id") != original.id
+        or copy.tags.get("source_asset_ids") != [original.id]
+    ):
+        return False
+    # Authorization runs several times per worker session. Only cache the expected immutable digest.
+    expected = db.info.setdefault("video_declaration_digests", {})
+    key = (original.checksum, original.source, original.generator)
+    if key not in expected:
+        store = storage(settings)
+        try:
+            data = store.read(original.storage_key)
+        finally:
+            if hasattr(store, "client"):
+                store.client.close()
+        if hashlib.sha256(data).hexdigest() != original.checksum:
+            return False
+        marked = declared_video(data, original.source, original.generator, original.checksum)
+        if marked is None:
+            return False
+        expected[key] = hashlib.sha256(marked).hexdigest()
+    return copy.checksum == expected[key]
+
+
+def uses_video_declaration(post):
+    from .ads.console import SEARCH
+
+    return post.platform == "linkedin" or (post.ad_only and post.platform in SEARCH | {"youtube", "reddit"})
+
+
 def prepare_video_declarations(db, settings, post):
-    """Bind LinkedIn review to the same immutable MP4 the adapter will upload."""
+    """Bind review to a verifiable MP4 for destinations that rely on embedded disclosure."""
     from .human_review import require_unpublished
     from .models import Transition
     from .provenance import asset_source_error
     from .storage import ingest, load_assets, storage
 
-    if post.platform != "linkedin":
+    if not uses_video_declaration(post):
         return False
     ids = list(post.asset_ids)
     for i, asset in enumerate(load_assets(db, ids)):

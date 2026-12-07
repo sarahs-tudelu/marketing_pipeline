@@ -15,6 +15,7 @@ from ..models import Account, Control, FactSheet, Post
 from ..monitoring import event
 from ..pipeline import draft, generate
 from ..storage import load_assets
+from ..video_provenance import matches_video_declaration
 from . import console, creative, crm, linkedin, meta_promotions, native_ads, trafficking
 from .campaign_providers import CampaignRejected
 from .data import audit, locked_policy
@@ -167,9 +168,13 @@ def authorize(db, settings, job, line):
         if job.platform in PAID_ONLY:
             selected = selected_assets(job.platform, assets)
             media_match = len(selected) == len(paid_assets) and all(
-                copy and (copy.id == original.id or (job.platform == "chatgpt" and
-                    (copy.tags.get("rendition") or {}).get("original_asset_id") == original.id
-                    and copy.tags.get("source_asset_ids") == [original.id]))
+                copy and (
+                    copy.id == original.id
+                    or matches_video_declaration(db, settings, original, copy)
+                    or (job.platform == "chatgpt"
+                        and (copy.tags.get("rendition") or {}).get("original_asset_id") == original.id
+                        and copy.tags.get("source_asset_ids") == [original.id])
+                )
                 for original, copy in zip(selected, paid_assets)
             )
         else:

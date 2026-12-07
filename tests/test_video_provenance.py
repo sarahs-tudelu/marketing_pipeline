@@ -13,15 +13,18 @@ from social.adapters.base import PublishError
 from social.app import create_app
 from social.clip_replace import source_job
 from social.facts import content_digest
-from social.gate import check_disclosure
+from social.gate import check_disclosure, run_gate
 from social.human_review import approve
 from social.image_provenance import TYPES, declaration_xmp, inspect_xmp
 from social.models import Asset, MediaJob, RequestRecord
+from social.pipeline import draft, generate
+from social.providers import Providers
 from social.storage import ingest, storage
 from social.video_provenance import (
     C2PA_UUID,
     XMP_UUID,
     declared_video,
+    matches_video_declaration,
     prepare_video_declarations,
     read_video_provenance,
 )
@@ -137,7 +140,9 @@ def test_held_post_recheck_prepares_verified_copy_for_review(db, settings, old_p
 
 def test_generation_lookup_follows_only_the_recorded_disclosure_source(db, settings, old_post):
     post, source = old_post
-    job = MediaJob(platform=post.platform, batch_key="source", brief={}, output_asset_id=source.id, state="complete")
+    job = MediaJob(
+        platform=post.platform, batch_key="source", brief={}, output_asset_id=source.id, state="complete"
+    )
     db.add(job)
     assert prepare_video_declarations(db, settings, post)
     copy = db.get(Asset, post.asset_ids[0])
@@ -186,3 +191,56 @@ def test_other_routes_keep_original_asset(db, settings, old_post, platform):
     post, source = old_post
     post.platform = platform
     assert not prepare_video_declarations(db, settings, post) and post.asset_ids == [source.id]
+
+
+@pytest.mark.parametrize("platform", ["google", "microsoft", "reddit", "youtube"])
+def test_paid_destination_rechecks_the_exact_disclosure_copy(db, settings, old_post, platform):
+    original_post, source = old_post
+    post = draft(db, platform, original_post.campaign, [source.id], original_post.facts_id, ad_only=True)
+    post.ai_disclosure = True
+    assert prepare_video_declarations(db, settings, post)
+    copy = db.get(Asset, post.asset_ids[0])
+    assert check_disclosure(post, [copy], live=True, settings=settings)[0]
+    assert matches_video_declaration(db, settings, source, copy)
+    assert not prepare_video_declarations(db, settings, post)
+
+    # A correctly declared copy used by another destination can be reused, but tags alone
+    # cannot authorize different footage even when the embedded source ID is the same.
+    copy.tags = copy.tags | {"rendition": copy.tags["rendition"] | {"platform": "linkedin"}}
+    assert matches_video_declaration(db, settings, source, copy)
+    job = MediaJob(
+        platform=original_post.platform,
+        batch_key="source",
+        brief={},
+        output_asset_id=source.id,
+        state="complete",
+    )
+    db.add(job)
+    assert source_job(db, post) == job
+    copy.checksum = source.checksum
+    assert not matches_video_declaration(db, settings, source, copy)
+
+
+def test_paid_recheck_in_live_mode_holds_conflicting_declaration(db, settings, old_post, mp4, monkeypatch):
+    original_post, source = old_post
+    marked = declared_video(mp4, "ai_generated", source.generator, source.checksum)
+    conflict = ingest(
+        db,
+        settings,
+        marked,
+        "conflict.mp4",
+        source=source.source,
+        generator=source.generator,
+        prompt=source.prompt,
+        rights=source.rights,
+        tags=HOUSE_TAGS,
+    )
+    post = draft(db, "google", original_post.campaign, [conflict.id], original_post.facts_id, ad_only=True)
+    generate(db, settings, post)
+    providers = Providers(settings.model_copy())
+    monkeypatch.setattr("social.gate.Providers", lambda _: providers)
+    settings.ai_mode = "live"
+    checks = run_gate(db, settings, post)
+    disclosure = next(c for c in checks if c.name == "disclosure")
+    assert post.status == "held" and post.asset_ids == [conflict.id]
+    assert not disclosure.passed and not disclosure.details["metadata_verified"]

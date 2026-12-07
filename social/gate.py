@@ -509,6 +509,12 @@ def run_gate(db, settings, post, *, human_actor=None, **kwargs):
         # The approval was for the old file. Show the checked delivery copy for a fresh approval.
         human_actor = None
         post.human_review_required = True
+    if post.ad_only and "live" not in kwargs and settings.ai_mode == "live":
+        from .ads.platforms import PAID_ONLY
+        from .delivery_privacy import requires_simulation
+
+        if post.platform in PAID_ONLY:
+            kwargs["live"] = not requires_simulation(db, post)
     results, assets = evaluate(db, settings, post, **kwargs)
     transition(db, post, "checked", "Automated checks completed")
     failures = [c.name for c in results if not c.passed]
