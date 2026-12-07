@@ -11,6 +11,7 @@ Use **Budgets** for allocation and rollout controls, **Reporting** for ad lines 
 | Module | What it does |
 | --- | --- |
 | `web.py` | Ads page data, form actions, the creative delivery packet and tagged tracking links |
+| `console.py` | Destination-specific copy fields, media preparation and reviewed content for manual placement in the five ads-only platforms |
 | `models.py` | Tables for budget controls, lines, daily results, leads, weekly decisions and reports, experiments, playbook, creatives, signals and the activity log |
 | `data.py` | Budget controls, line registration, daily reporting rows, CRM lead import, UTM tracking links and the activity log |
 | `providers.py` | Each platform's USD reporting (spend, impressions, clicks, conversions) and daily budget reads and writes |

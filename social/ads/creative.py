@@ -17,6 +17,7 @@ from ..storage import load_assets
 from . import meta_promotions
 from .data import audit, locked_policy, require_registered
 from .models import AdCreative, AdEvent, AdLine
+from .platforms import PAID_ONLY
 
 NOT_CARRIED = ("This line doesn't run the post's Studio campaign. Add the campaign with Change campaigns "
                "on the Reporting tab, or choose another line.")
@@ -81,31 +82,48 @@ def candidates(db, at=None):
     return sorted(rows, key=lambda r: (r["platform"], -r["rate"]))
 
 
-def from_studio_post(db, source, actor):
+def from_studio_post(db, source, actor, destination=None, *, asset_id=None, settings=None):
     from ..pipeline import draft
 
     lock_post(db, source)
     db.refresh(source)
     if source.ad_only or source.status == "deleted":
         raise ValueError("Choose a current social post to create an ad draft.")
+    destination = destination or source.platform
+    if destination != source.platform and destination not in PAID_ONLY:
+        raise ValueError("Choose this post's platform or a listed ad destination.")
     assets = load_assets(db, source.asset_ids)
-    if not assets or any(asset is None for asset in assets):
+    if not assets or any(asset is None or asset.removed_at for asset in assets):
         raise ValueError("The source post needs its original Studio media.")
+    if asset_id and asset_id not in source.asset_ids:
+        raise ValueError("Select media attached to this Studio post.")
     source_version = content_digest(source, assets)
     existing = db.scalar(
         select(Post).where(
             Post.ad_only.is_(True), Post.status != "deleted",
+            Post.platform == destination,
             Post.style_tags["studio_ad"].as_boolean().is_(True),
             Post.style_tags["automatic_promotion"].as_string().is_(None),
             Post.style_tags["source_post_id"].as_string() == source.id,
             Post.style_tags["source_version"].as_string() == source_version,
+            Post.style_tags["source_asset_id"].as_string() == (asset_id or None),
         )
     )
     if existing:
         return existing
-    post = draft(db, source.platform, source.campaign, list(source.asset_ids), source.facts_id,
+    if asset_id:
+        assets = [a for a in assets if a.id == asset_id]
+    if destination in PAID_ONLY:
+        from .console import prepare_media
+
+        assets = prepare_media(db, settings, destination, assets)
+    post = draft(db, destination, source.campaign, [a.id for a in assets], source.facts_id,
                  source.product, source.kind, commit=False, ad_only=True)
     post.style_tags = post.style_tags | {"source_post_id": source.id, "source_version": source_version}
+    if destination in PAID_ONLY:
+        post.style_tags = post.style_tags | {"source_caption": source.caption, "source_platform": source.platform}
+    if asset_id:
+        post.style_tags = post.style_tags | {"source_asset_id": asset_id}
     post.simulation_only = requires_simulation(db, source)
     post.prompted_by, post.prompted_by_label = source.prompted_by, source.prompted_by_label
     # The draft keeps the source's media and facts but gets its own ad copy: the worker writes it
@@ -141,7 +159,9 @@ def carries(db, line, post, campaigns=None):
     campaigns = campaign_membership(db, [post])[post.id] if campaigns is None else campaigns
     if campaigns:
         return bool(campaigns & set(line.campaign_ids))
-    if post.ad_only and (post.style_tags or {}).get("studio_ad"):
+    if post.ad_only and (post.style_tags or {}).get("studio_ad") and not (
+        post.platform in PAID_ONLY and post.style_tags.get("source_post_id")
+    ):
         return True  # An ad written straight from an idea belongs to no campaign.
     # Older posts carry only the campaign's name. A name shared by two campaigns can't be placed.
     named = db.scalars(select(MediaCampaign.id).where(MediaCampaign.name == post.campaign)).all()
@@ -164,6 +184,8 @@ def propose(db, line, p, actor, *, promotion=None):
             raise ValueError("This Studio post is marked for internal use.")
         if studio_ad and line.pool != "core":
             raise ValueError("Choose a core advertising line for this Studio ad.")
+        if p.platform in PAID_ONLY and p.status != "approved":
+            raise ValueError("Approve the console ad's copy and media in Studio first.")
         if (not studio_ad and line.pool not in {"test", "event"}) or p.status not in {"approved", "awaiting_review"}:
             raise ValueError("Complete the ad-only creative checks first.")
     elif promotion:
@@ -229,6 +251,12 @@ def paid_checks(db, p, line, assets):
         source = db.get(Post, source_id) if source_id else None
     if p.status == "deleted":
         failed.append("deleted_post")
+    if p.platform in PAID_ONLY:
+        from ..asset_edit import ancestry
+
+        assets, missing = ancestry(db, assets)
+        if missing:
+            failed.append("missing_source_media")
     for asset in assets:
         if (
             asset.removed_at
@@ -240,7 +268,7 @@ def paid_checks(db, p, line, assets):
             asset.tags.get("music") and not asset.tags.get("business_audio_license")
         ):
             failed.append("business_audio_license")
-    if line.event_id:
+    if line and line.event_id:
         event = db.get(AdEvent, line.event_id)
         if not p.ad_only or not event or event.status != "confirmed" or event.ends < now().date():
             failed.append("event_eligibility")
@@ -289,6 +317,8 @@ def existing_payload(db, api, p, line):
 
 def delivery_access(db, settings, line, state, *, promotion=None):
     require_registered(db, line)
+    if line.platform in PAID_ONLY:
+        raise ValueError("Open the reviewed ad content and place it in the advertiser's console.")
     if promotion:
         from .automatic import authorize
 

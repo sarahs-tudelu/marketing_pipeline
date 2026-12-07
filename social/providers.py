@@ -48,6 +48,11 @@ FIXTURE_HOOKS = {
     "x": ["Worth a closer look?", "Look closer. Stay curious."],
     "tiktok": ["Wait—take a look.", "Your next scroll can wait 👀"],
     "pinterest": ["An idea worth saving.", "Save this for your next project."],
+    "google": ["Explore the possibilities.", "See the options."],
+    "microsoft": ["Find a project idea.", "Browse the possibilities."],
+    "youtube": ["Watch it in motion.", "See the details."],
+    "chatgpt": ["Explore the details.", "Consider the options."],
+    "reddit": ["A closer look at the design.", "Something for your next project."],
 }
 FIXTURE_CTAS = ["Explore Tudelu.", "What catches your eye?", "Take another look."]
 FIXTURE_AD_HEADLINE = "See what Tudelu makes."
@@ -127,6 +132,7 @@ AD_COPY_INSTRUCTIONS = (
     "works, exploring the options or talking to Tudelu about a project; never an urgency or hard-sell "
     "push. Write like a person, specific and vivid, never a specification sheet, a compliance note or a "
     "corporate announcement. "
+    "If source_post is present, adapt its message to the ad format and verify any claims against the supplied facts. "
     "FIT THE MEDIA. media lists each photo or video and visual_context holds observations of what is "
     "actually on screen. The copy must suit what people see, though it need not describe it. Describe "
     "only what media and visual_context support; never invent people, places, weather, activities or "
@@ -329,6 +335,17 @@ class Claude:
     @labelled("caption")
     def generate(self, context):
         if context.get("content_destination") == PAID_DESTINATION:
+            if (context.get("ad_format") or {}).get("responsive_search"):
+                result = self.call(AD_COPY_INSTRUCTIONS + (
+                    " For a responsive search ad use this output format instead: parts contains exactly two "
+                    "distinct standalone descriptions. Replace the singular headline with a headlines array "
+                    "containing three distinct objects, each with text and fact_ids. Each headline "
+                    "is 30 characters or fewer. Each description including all required disclaimers fits 90. "
+                    "Treat source_post as creative context only. Every specific statement needs approved facts."
+                ), context)
+                headlines = [{"kind": "headline", "text": item["text"].strip(), "fact_ids": item["fact_ids"]}
+                             for item in result["headlines"]]
+                return [*result["parts"], *headlines]
             result = self.call(AD_COPY_INSTRUCTIONS, context)
             title = result.get("headline")
             limit = (context.get("ad_format") or {}).get("headline_limit", 0)
@@ -884,6 +901,11 @@ class Providers:
             if context.get("content_destination") == PAID_DESTINATION:
                 # Short enough for the tightest ad text limit.
                 heading = (context.get("ad_format") or {}).get("headline_limit", 0)
+                if (context.get("ad_format") or {}).get("responsive_search"):
+                    return [{"kind": "claim", "text": facts[0]["text"], "fact_ids": [facts[0]["id"]]},
+                            {"kind": "copy", "text": hooks[0], "fact_ids": []},
+                            *[{"kind": "headline", "text": t, "fact_ids": []} for t in
+                              [FIXTURE_AD_HEADLINE, hooks[1], FIXTURE_CTAS[0]]]]
                 return [
                     {"kind": "copy", "text": hooks[variant % len(hooks)], "fact_ids": []},
                     *[{"kind": "claim", "text": f["text"], "fact_ids": [f["id"]]} for f in facts[:1]],

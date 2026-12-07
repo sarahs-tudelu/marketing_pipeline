@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from . import usage
 from .audio_review import review_audio
-from .config import REAL_MEDIA_ONLY, profiles
+from .config import REAL_MEDIA_ONLY, platform_profile
 from .db import now, uid
 from .facts import (
     Facts,
@@ -174,7 +174,10 @@ def check_rights(db, assets, at, live):
 def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=False, *, caption_only=False):
     at = at or now()
     providers = providers or Providers(settings)
-    profile = profiles(settings)[post.platform]
+    from .ads import console
+    from .ads.platforms import PAID_ONLY
+
+    profile = platform_profile(settings, post.platform)
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     assets = load_assets(db, post.asset_ids)
     run_id = uid()
@@ -244,6 +247,11 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         }
 
     check("length", length)
+    if post.ad_only and post.platform in PAID_ONLY:
+        check("console_ad_format", lambda: (not (errors := console.format_errors(post, facts, assets)), {"errors": errors}))
+        from .ads.creative import paid_checks
+
+        check("paid_media", lambda: (not (errors := paid_checks(db, post, None, assets)), {"errors": errors}))
     hashtags = re.findall(r"#\w+", post.caption)
 
     def hashtag_rules():

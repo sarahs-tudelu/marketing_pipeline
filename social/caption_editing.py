@@ -5,7 +5,7 @@ supporting facts; the caller then checks and saves (unpublished) or previews and
 """
 
 from . import usage
-from .config import profiles
+from .config import platform_profile
 from .db import now
 from .facts import Facts, active, caption_footer, composed, hashtag_line, part_fact_ids
 from .lifecycle import PostConflict
@@ -35,12 +35,12 @@ def editable_parts(settings, post, facts):
         last = post.caption.rsplit("\n\n", 1)[-1]
         brand = facts.hashtags.get(post.platform, [])
         topical = [t for t in last.split() if t.lstrip("#") not in brand] if hashtag_line(last) else []
-        footer = caption_footer(ids, profiles(settings)[post.platform], facts, post.platform, settings,
+        footer = caption_footer(ids, platform_profile(settings, post.platform), facts, post.platform, settings,
                                 [t.lstrip("#") for t in topical])
         text = post.caption.removesuffix("\n\n" + "\n\n".join(footer)) if footer else post.caption
         return [{"text": text, "fact_ids": ids}] + ([{"text": " ".join(topical), "fact_ids": []}] if topical else [])
     if not composed(post.parts):
-        parts.insert(0, {"text": profiles(settings)[post.platform].lead_in, "fact_ids": []})
+        parts.insert(0, {"text": platform_profile(settings, post.platform).lead_in, "fact_ids": []})
     return parts
 
 
@@ -63,6 +63,9 @@ def form_parts(form):
     if title := str(form.get("headline_text") or "").strip():
         ids = list(dict.fromkeys(form.getlist("citations_headline")))
         result.append({"kind": "headline", "text": title, "fact_ids": ids})
+    for i, value in enumerate(form.getlist("search_headline")):
+        if title := value.strip():
+            result.append({"kind": "headline", "text": title, "fact_ids": list(dict.fromkeys(form.getlist(f"headline_facts_{i}")))})
     return result
 
 

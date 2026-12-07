@@ -9,18 +9,32 @@
   <h3>Edit the wording</h3>
   {% set paragraphs = edit_parts|rejectattr('kind', 'equalto', 'headline')|list %}
   {% set heading = (edit_parts|selectattr('kind', 'equalto', 'headline')|list or [{'text': '', 'fact_ids': []}])|first %}
-  {% if post.ad_only %}<p class="muted">Select a supporting fact for each product claim. The ad adds its tracked link and button itself, and any required disclosures after your paragraphs. Ads don’t carry links or hashtags.</p>
+  {% if post.ad_only and post.platform in paid_only_platforms %}<p class="muted">Select the facts supporting each claim. Studio adds required wording to the copy. Enter the landing page separately in the advertiser’s console.</p>
+  {% elif post.ad_only %}<p class="muted">Select a supporting fact for each product claim. The ad adds its tracked link and button itself, and any required disclosures after your paragraphs. Ads don’t carry links or hashtags.</p>
   {% else %}<p class="muted">Select a supporting fact for each product claim. The platform’s links, disclosures and hashtags are added after your paragraphs. A paragraph of only #Hashtags is shown after the brand hashtag.</p>{% endif %}
-  {% set rows = paragraphs + ([{'text': '', 'fact_ids': []}] if edit_parts|length < 12 else []) %}
+  {% set search_ad = post.ad_only and post.platform in ['google','microsoft'] %}
+  {% if search_ad %}{% set extra_rows = [2 - paragraphs|length, 1]|max if paragraphs|length < 4 else 0 %}
+  {% else %}{% set extra_rows = 1 if edit_parts|length < 12 else 0 %}{% endif %}
+  {% set rows = paragraphs + ([{'text': '', 'fact_ids': []}] * extra_rows) %}
   {% for part in rows %}{% set index = loop.index0 %}
-    <label for="caption-paragraph-{{ index }}">{{ 'Additional paragraph (optional)' if not part.text else 'Paragraph ' ~ loop.index }}</label>
+    <label for="caption-paragraph-{{ index }}">{{ 'Search description ' ~ loop.index if search_ad else 'Additional paragraph (optional)' if not part.text else 'Paragraph ' ~ loop.index }}</label>
     <textarea id="caption-paragraph-{{ index }}" name="part_text" rows="2" maxlength="5000">{{ part.text }}</textarea>
     <details><summary>Supporting facts ({{ part.fact_ids|length }})</summary>
       {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="citations_{{ index }}" value="{{ fact.id }}" {% if fact.id in part.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}
     </details>
   {% endfor %}
-  {% if post.ad_only %}
-    <label for="caption-headline">Ad headline (optional; shown beside the link on Facebook, Instagram and Pinterest)</label>
+  {% if post.ad_only and post.platform in ['google','microsoft'] %}
+    {% set headings = edit_parts|selectattr('kind', 'equalto', 'headline')|list %}
+    {% set empty_headings = [3 - headings|length, 1]|max if headings|length < 15 else 0 %}
+    {% for part in headings + ([{'text':'','fact_ids':[]}] * empty_headings) %}
+      {% set index = loop.index0 %}
+      <label>Search headline {{ loop.index }}<input name="search_headline" maxlength="30" value="{{ part.text }}"></label>
+      <details><summary>Supporting facts ({{ part.fact_ids|length }})</summary>
+        {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="headline_facts_{{ index }}" value="{{ fact.id }}" {% if fact.id in part.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}
+      </details>
+    {% endfor %}
+  {% elif post.ad_only and post.platform != 'reddit' %}
+    <label for="caption-headline">{{ 'Ad headline' if post.platform in paid_only_platforms else 'Ad headline (optional; shown beside the link on Facebook, Instagram and Pinterest)' }}</label>
     <input id="caption-headline" name="headline_text" maxlength="200" value="{{ heading.text }}">
     <details><summary>Supporting facts ({{ heading.fact_ids|length }})</summary>
       {% for fact in edit_facts %}<label class="checkbox"><input type="checkbox" name="citations_headline" value="{{ fact.id }}" {% if fact.id in heading.fact_ids %}checked{% endif %}>{{ fact.text }}</label>{% endfor %}

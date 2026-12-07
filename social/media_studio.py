@@ -1440,11 +1440,12 @@ def platform_copy(db, settings, asset, platform):
 
     A video always gets sound and the logo ending as well (see finish_video).
     """
+    from .config import platform_profile
     from .gate import media_errors
 
     if asset.media["mime"].startswith("video/"):
         return finish_video(db, settings, asset, platform)
-    profile = profiles(settings)[platform]
+    profile = platform_profile(settings, platform)
     if not media_errors([asset], profile, platform):
         return asset
     data, extension, _ = fitted_copy(settings, asset, profile, platform)
@@ -1454,6 +1455,8 @@ def platform_copy(db, settings, asset, platform):
         data,
         f"{platform}-{asset.id}.{extension}",
         source=asset.source,
+        generator=asset.generator,
+        prompt=asset.prompt,
         rights=asset.rights,
         owner=asset.owner,
         rights_expire_at=asset.rights_expire_at,

@@ -46,14 +46,19 @@ def flight(db, p, line):
     raise ValueError("This paid draft needs a matching event or experiment flight.")
 
 
+def landing_page(facts, fact_ids, at):
+    for fact in facts.facts:
+        if fact.id in fact_ids and fact.url and active(fact, at):
+            return fact.url
+    return next(iter(facts.canonical_urls), "")
+
+
 def destination(db, p, line, row):
     facts = Facts.model_validate(db.get(FactSheet, p.facts_id).document)
-    urls = [
-        f.url for f in facts.facts if f.id in p.fact_ids and f.url and active(f, now())
-    ] or facts.canonical_urls
-    if not urls:
+    url = landing_page(facts, p.fact_ids, now())
+    if not url:
         raise ValueError("Select a current approved destination in the Studio facts.")
-    return tracking(line, urls[0], row.id)
+    return tracking(line, url, row.id)
 
 
 def checked_media(asset, line):

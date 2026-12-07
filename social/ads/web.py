@@ -41,7 +41,7 @@ from .models import (
     PostPromotion,
     PromotionRule,
 )
-from .platforms import AD_OAUTH, AD_PLATFORMS
+from .platforms import AD_OAUTH, AD_PLATFORMS, PAID_ONLY
 from .providers import AdsAPI
 from .trends import recent_signals, record_signal
 
@@ -257,7 +257,7 @@ def install(app, settings, db_session, csrf):
 
         assets = load_assets(db, p.asset_ids)
         if (
-            content_digest(p, assets) != row.evidence["digest"]
+            None in assets or content_digest(p, assets) != row.evidence["digest"]
             or (not p.ad_only and not creative.eligible(db, p, now(), require_cta=not row.evidence.get("automatic_promotion")))
             or creative.paid_checks(db, p, line, assets)
         ):
@@ -265,12 +265,23 @@ def install(app, settings, db_session, csrf):
         from .trafficking import flight as current_flight
 
         flight = current_flight(db, p, line) if p.ad_only else None
+        console_fields = {}
+        if line.platform in PAID_ONLY:
+            from .console import material
+            from .trafficking import destination
+
+            prepared = material(db, p, assets)
+            if not prepared["ready"] or row.evidence.get("review_mode") != "live":
+                raise ValueError(prepared.get("issue", "Approve the current ad for console placement first."))
+            console_fields = {"fields": prepared["fields"], "final_url": destination(db, p, line, row),
+                              "console_url": prepared["console_url"], "source_post_id": p.style_tags.get("source_post_id"),
+                              "ai_disclosure": p.ai_disclosure, "delivery_status": "manual_placement"}
         return {
             "creative": row.id,
             "platform": p.platform,
             "ad_only": p.ad_only,
             "campaign": p.campaign,
-            "ad_group": line.report_id,
+            ("campaign_id" if line.platform in {"google", "youtube", "microsoft", "chatgpt"} else "ad_group"): line.report_id,
             "account": line.account,
             "post_reference": creative.post_id(db, p),
             "caption": p.caption,
@@ -293,6 +304,7 @@ def install(app, settings, db_session, csrf):
             "flight": flight,
             "delivery_status": "active" if row.status == "active" else "paused",
             "review": row.evidence,
+            **console_fields,
         }
 
     @app.post("/forms/ads/{action}", dependencies=[Depends(csrf)])
@@ -477,9 +489,10 @@ def perform(db, settings, action, f, request):
             if action == "creative_review":
                 creative.review(db, settings, row, actor)
             elif action == "deliver":
-                creative.deliver(
-                    db, settings, row, AdsAPI(db, settings, required(db, AdLine, row.line_id), client), actor
-                )
+                line = required(db, AdLine, row.line_id)
+                if line.platform in PAID_ONLY:
+                    raise ValueError("Open the reviewed ad content and place it in the advertiser's console.")
+                creative.deliver(db, settings, row, AdsAPI(db, settings, line, client), actor)
                 if row.status == "created_paused":
                     return "Paused promotion created and confirmed."
                 return "Promotion status: " + row.status

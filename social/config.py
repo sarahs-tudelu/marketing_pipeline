@@ -326,6 +326,14 @@ class Profile(BaseModel):
         return self
 
 
+def platform_profile(settings, platform):
+    if platform in PLATFORMS:
+        return profiles(settings)[platform]
+    from .ads.console import profile
+
+    return profile(platform)
+
+
 def profiles(settings: Settings) -> dict[str, Profile]:
     raw = yaml.safe_load(settings.profiles_path.read_text(encoding="utf-8"))
     result = {p: Profile.model_validate(raw[p]) for p in PLATFORMS}

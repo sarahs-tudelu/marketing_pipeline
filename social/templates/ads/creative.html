@@ -26,18 +26,23 @@
     <td>{{ job.status|capitalize }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
       {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}</td>
   </tr>{% endfor %}</tbody></table></div>{% endif %}
-  <div class="section-head"><h2 id="ads-creative-title">Studio ad drafts</h2><div class="ads-buttons"><a class="button" href="/admin/create?destination=ad">New ad from an idea</a><a class="button" href="/admin/media-studio?destination=ad">New ad campaign</a></div></div>
+  <div class="section-head"><h2 id="ads-creative-title">Studio ad drafts</h2><div class="ads-buttons"><a class="button" href="/admin/posts">Choose a Studio post</a><a class="button" href="/admin/create?destination=ad">New ad from an idea</a><a class="button" href="/admin/media-studio?destination=ad">New ad campaign</a></div></div>
   <details class="inline-help"><summary>How paid review works</summary><p>Social Studio supplies the media, caption and approved facts. Assign a checked ad draft to a core advertising line, then review it for paid use. Published social posts with measured engagement can also qualify for promotion.</p></details>
   {% if ads.studio_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Platform</th><th>Content status</th><th>Paid review</th></tr></thead><tbody>
   {% for post, lines in ads.studio_ads %}<tr>
     <td><a href="/posts/{{ post.id }}?source=ad-creative">{{ post.campaign }}</a>{% if post.style_tags.source_post_id %}<small><a href="/posts/{{ post.style_tags.source_post_id }}">Source post</a></small>{% endif %}</td>
     <td>{{ post.platform|platform }}</td><td><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></td>
-    <td>{% if post.status not in ['approved', 'awaiting_review'] %}<a href="/posts/{{ post.id }}?source=ad-creative">Open in Studio</a>
-    {% elif post.simulation_only %}Internal use only
+    {% set console_ad = post.platform in paid_only_platforms %}
+    {% set reviewable = post.status == 'approved' or (post.status == 'awaiting_review' and not console_ad) %}
+    <td>{% if console_ad %}<a href="/posts/{{ post.id }}?source=ad-creative#console-ad">{{ 'Open console ad content' if post.status == 'approved' else 'Review console ad draft' }}</a>
+    {% elif not reviewable %}<a href="/posts/{{ post.id }}?source=ad-creative">Open in Studio</a>{% endif %}
+    {% if reviewable %}
+    {% if post.simulation_only %}Internal use only
     {% elif lines %}<form method="post" action="/forms/ads/promote">{{ token() }}<input type="hidden" name="post_id" value="{{ post.id }}">
       <label>Core advertising line<select name="line_id" required>{% for line in lines %}<option value="{{ line.id }}">{{ line_label(line) }}</option>{% endfor %}</select></label>
       <button class="compact-button">Propose for paid review</button></form>
-    {% elif ads.lines|selectattr('platform', 'equalto', post.platform)|selectattr('pool', 'equalto', 'core')|list %}<a href="/admin/ads?tab=reporting#ads-lines">Add this campaign to a {{ post.platform|platform }} core line</a>{% else %}<a href="/admin/ads?tab=reporting#ads-lines">Register a {{ post.platform|platform }} core line</a>{% endif %}</td>
+    {% elif not console_ad %}{% if ads.lines|selectattr('platform', 'equalto', post.platform)|selectattr('pool', 'equalto', 'core')|list %}<a href="/admin/ads?tab=reporting#ads-lines">Add this campaign to a {{ post.platform|platform }} core line</a>{% else %}<a href="/admin/ads?tab=reporting#ads-lines">Register a {{ post.platform|platform }} core line</a>{% endif %}
+    {% endif %}{% endif %}</td>
   </tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">Choose “Ad creative only” on a Studio idea or campaign, or open a social post and choose “Create ad from post.”</p>{% endif %}
   <h3>Promotion candidates</h3>
@@ -57,7 +62,8 @@
     <td><div class="ads-buttons">{% if c.evidence.automatic_promotion and c.status in ['pending','held','reviewed'] %}See recent automatic promotions.
       {% elif c.status in ['pending','held','reviewed'] %}{{ button('creative_review','Review for paid use',c.id,'compact-button') }}{% endif %}
       {% if c.status=='reviewed' and not c.evidence.automatic_promotion %}<a class="button compact-button" href="/api/ads/creatives/{{ c.id }}/packet">Delivery packet</a>
-        {% if meta_core and not manual_meta and not (writes_on and p.mode == 'managed') %}
+        {% if line.platform in paid_only_platforms %}<a class="button compact-button" href="/posts/{{ c.post_id }}?source=ad-creative#console-ad">Open console ad content</a>
+        {% elif meta_core and not manual_meta and not (writes_on and p.mode == 'managed') %}
           <small>Set META_PROMOTIONS_ENABLED=true to prepare and start this ad from Studio.</small>
         {% else %}{{ button('deliver','Prepare paused ad' if meta_core else 'Create paused promotion',c.id,'compact-button primary') }}{% endif %}
       {% endif %}

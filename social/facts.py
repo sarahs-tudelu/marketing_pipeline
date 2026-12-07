@@ -164,14 +164,16 @@ def headline(parts):
     )
 
 
-def validate_parts(parts, facts):
-    if not isinstance(parts, list) or not parts or len(parts) > 12:
+def validate_parts(parts, facts, *, search_ad=False):
+    if search_ad and (not isinstance(parts, list) or not 1 <= len(parts) <= 19):
+        raise ValueError("A responsive search ad can contain up to 15 headlines and four descriptions.")
+    if not search_ad and (not isinstance(parts, list) or not parts or len(parts) > 12):
         raise ValueError("A caption needs between one and twelve source-linked parts")
     by_id = {f.id: f for f in facts.facts}
     creative = composed(parts)
     if sum(isinstance(p, dict) and p.get("kind") == "hashtags" for p in parts) > 1:
         raise ValueError("Topical hashtags must be one part of #Tags with no citations")
-    if sum(isinstance(p, dict) and p.get("kind") == "headline" for p in parts) > 1:
+    if not search_ad and sum(isinstance(p, dict) and p.get("kind") == "headline" for p in parts) > 1:
         raise ValueError("An ad has at most one headline")
     for part in parts:
         if not isinstance(part, dict):
@@ -213,7 +215,9 @@ def validate_parts(parts, facts):
 
 
 def render(parts, profile, facts, platform, settings, *, paid=False):
-    validate_parts(parts, facts)
+    from .ads.console import SEARCH
+
+    validate_parts(parts, facts, search_ad=paid and platform in SEARCH)
     kinds = {part.get("kind") for part in parts}
     if paid and composed(parts):
         # The ad attaches its own tracked link and button. A link or hashtag in the copy would

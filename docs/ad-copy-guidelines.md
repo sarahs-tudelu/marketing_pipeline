@@ -1,6 +1,6 @@
 # Ad text guidelines
 
-Ads reach people who don't follow Tudelü and may never have heard of it. Studio writes and checks the ad text for Facebook, Instagram, LinkedIn, X, TikTok and Pinterest. For Google Search, Microsoft Search, YouTube, ChatGPT and Reddit, you write the ad in that platform's console. The same rules apply to both.
+Ads reach people who don't follow Tudelü and may never have heard of it. Studio writes and checks paid copy for its social platforms and prepares existing posts for placement in the Google, Microsoft, YouTube, ChatGPT and Reddit advertising consoles.
 
 ## Rules for every ad
 
@@ -19,7 +19,7 @@ Ads reach people who don't follow Tudelü and may never have heard of it. Studio
 
 ## Ads Studio writes
 
-Each network's limits and guidance are in `config/platforms.yaml`: `ad_max_length`, `ad_preview_length`, `ad_headline_length` and `ad_guidance`. Studio's ad writer receives the guidance; organic captions don't. An experiment's copy direction or an approved playbook change takes priority over the guidance.
+The six social platforms use the paid-copy settings in `config/platforms.yaml`. The five console destinations use the formats in `social/ads/console.py`. The ad writer receives the destination’s guidance along with any experiment direction or approved playbook changes.
 
 | Platform | Who's reading | Text | Headline |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ Each network's limits and guidance are in `config/platforms.yaml`: `ad_max_lengt
 | TikTok | People watching the video | A creator-style caption, up to 100 characters. The video tells the story | None |
 | Pinterest | People planning a future project and saving ideas | The idea and where it fits, in words they would search for. Calm, never urgent | Up to 100 characters: a descriptive name for the idea, not a slogan |
 
-## Ads you write in each platform's console
+## Ads prepared for placement in an advertiser’s console
 
 ### Google Search and Microsoft Search
 

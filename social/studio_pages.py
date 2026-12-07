@@ -128,6 +128,10 @@ def post_context(db, settings, post, *, editor):
     context = {"post": post, "posting_assets": [asset for asset in assets if asset is not None]}
     if editor:
         return context
+    from .ads import console
+
+    if post.ad_only and post.platform in console.CONSOLES:
+        context["console_ad"] = console.material(db, post, assets)
     if post.status == "awaiting_review":
         context["reviewed_digest"] = content_digest(post, assets) if None not in assets else ""
         context["post_wants_live"] = not requires_simulation(db, post) and settings.wants_live(post.platform, db.get(Account, post.platform))

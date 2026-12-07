@@ -25,7 +25,7 @@ from .attention import attention_query
 from .campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
 from .charts import chart_value, spark
 from .clip_replace import needs_runway_music, replace_part
-from .config import PLATFORMS, REAL_MEDIA_ONLY, get_settings, profiles
+from .config import PLATFORMS, REAL_MEDIA_ONLY, get_settings, platform_profile, profiles
 from .db import make_engine, now, schema_gaps, sessions
 from .facts import Facts, caption_fact_ids, load_facts, render, save_facts
 from .gate import run_gate
@@ -130,6 +130,7 @@ def create_app(settings=None):
     factory = sessions(engine)
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     from .ads.platforms import AD_OAUTH, PAID_ONLY
+    templates.env.globals["paid_only_platforms"] = PAID_ONLY
 
     templates.env.filters["platform"] = lambda name: {**PAID_ONLY, "linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}.get(
         name, str(name).title()
@@ -1141,7 +1142,8 @@ def create_app(settings=None):
             raise HTTPException(400, str(exc)) from None
         return {"id": post.id, "status": post.status}
 
-    def action_impl(db, post, action, actor, parts=None, revision_request="", reviewed_digest="", confirmed_removed=False):
+    def action_impl(db, post, action, actor, parts=None, revision_request="", reviewed_digest="", confirmed_removed=False,
+                    ad_platform=None, source_asset_id=None):
         if action in {"check", "approve", "reject", "edit", "tiktok_status"}:
             lock_post(db, post)
         if action in {"check", "approve"} and not post.caption:
@@ -1152,7 +1154,7 @@ def create_app(settings=None):
         elif action == "create-ad":
             from .ads.creative import from_studio_post
 
-            post = from_studio_post(db, post, actor)
+            post = from_studio_post(db, post, actor, ad_platform, asset_id=source_asset_id, settings=settings)
         elif action == "rewrite":
             rewrite_caption(db, settings, post, actor, revision_request)
         elif action == "retry":
@@ -1198,7 +1200,7 @@ def create_app(settings=None):
             post.parts = parts
             post.fact_ids = caption_fact_ids(parts)
             post.ai_disclosure = any(requires_ai_review(a) for a in load_assets(db, post.asset_ids))
-            post.caption = render(parts, profiles(settings)[post.platform], facts, post.platform, settings,
+            post.caption = render(parts, platform_profile(settings, post.platform), facts, post.platform, settings,
                                   paid=post.ad_only)
             post.approved_digest = ""
             post.human_review_required, post.human_approved_digest = True, ""
@@ -1273,11 +1275,14 @@ def create_app(settings=None):
         return {"id": post.id, "status": post.status}
 
     @app.post("/api/posts/{post_id}/{action}", dependencies=mutation)
-    def post_action(post_id: str, action: str, request: Request, db: DB, parts: list[dict] | None = None, revision_request: str = "", reviewed_digest: str = "", confirmed_removed: bool = False):
+    def post_action(post_id: str, action: str, request: Request, db: DB, parts: list[dict] | None = None,
+                    revision_request: str = "", reviewed_digest: str = "", confirmed_removed: bool = False,
+                    ad_platform: str | None = None, source_asset_id: str | None = None):
         post = db.get(Post, post_id)
         if not post or post.status == "deleted":
             raise HTTPException(404)
-        return action_impl(db, post, action, request.state.actor, parts, revision_request, reviewed_digest, confirmed_removed)
+        return action_impl(db, post, action, request.state.actor, parts, revision_request, reviewed_digest,
+                           confirmed_removed, ad_platform, source_asset_id)
 
     def compose_post(db, values):
         asset_ids = values["asset_ids"]
@@ -1471,7 +1476,11 @@ def create_app(settings=None):
         try:
             if post_processing(engine, post_id):
                 raise PostBusy("This post is being processed")
-            result = await run_in_threadpool(action_impl, db, post, action, request.state.actor, parts, str(form.get("revision_request", "")), str(form.get("reviewed_digest", "")), form.get("confirmed_removed") == "on")
+            result = await run_in_threadpool(
+                action_impl, db, post, action, request.state.actor, parts, str(form.get("revision_request", "")),
+                str(form.get("reviewed_digest", "")), form.get("confirmed_removed") == "on",
+                form.get("ad_platform"), form.get("source_asset_id") or None,
+            )
         except PostBusy:
             db.rollback()
             if queue_delete:

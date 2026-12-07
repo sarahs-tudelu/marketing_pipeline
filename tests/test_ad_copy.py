@@ -230,6 +230,10 @@ def test_writer_routes_ads_to_the_ad_brief(settings, monkeypatch):
 
     def call(self, system, context):
         calls.append(system)
+        if context.get("ad_format", {}).get("responsive_search"):
+            return {"parts": [{"kind": "claim", "text": "Tudelu.", "fact_ids": ["company.name"]}],
+                    "headlines": [{"text": " Tudelu ", "fact_ids": ["company.name"]},
+                                  {"text": "Learn more", "fact_ids": []}, {"text": "See the options", "fact_ids": []}]}
         return {"parts": [{"kind": "claim", "text": "Tudelu.", "fact_ids": ["company.name"]}],
                 "headline": {"text": " See it ", "fact_ids": []}, "hashtags": ["Pergolas"]}
 
@@ -239,6 +243,9 @@ def test_writer_routes_ads_to_the_ad_brief(settings, monkeypatch):
     assert writer.generate(paid)[-1] == {"kind": "headline", "text": "See it", "fact_ids": []}
     assert calls[-1] == AD_COPY_INSTRUCTIONS
     assert all(p["kind"] != "headline" for p in writer.generate(paid | {"ad_format": {"headline_limit": 0}}))
+    search = writer.generate(paid | {"ad_format": {"responsive_search": True}})
+    assert [p["text"] for p in search if p["kind"] == "headline"] == ["Tudelu", "Learn more", "See the options"]
+    assert search[1]["fact_ids"] == ["company.name"]
     organic = writer.generate({"hashtag_rules": {"brand": [], "content_slots": 2}})
     assert organic[-1]["kind"] == "hashtags" and "style_brief.structure and style_brief.focus" in calls[-1]
     assert "warm, descriptive voice" in calls[-1]

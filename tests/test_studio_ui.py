@@ -493,7 +493,7 @@ def test_long_video_progress_refreshes_between_clips(db, settings, assets, house
         asyncio.run(exercise(client))
 
 
-async def serve_studio_request(route, client):
+async def serve_studio_request(route, client, *, follow_redirects=True):
     request = route.request
     assert urlsplit(request.url).netloc == "studio.test"
     # Use only the browser's cookies; the test client's jar must not hide cookie loss.
@@ -503,7 +503,7 @@ async def serve_studio_request(route, client):
         request.url,
         content=request.post_data_buffer,
         headers=await request.all_headers(),
-        follow_redirects=True,
+        follow_redirects=follow_redirects,
     )
     headers = {
         key: value
@@ -512,6 +512,32 @@ async def serve_studio_request(route, client):
     }
     await route.fulfill(status=response.status_code, headers=headers, body=response.content)
     return response
+
+
+def test_create_and_edit_search_ad_from_a_studio_post(db, settings, post):
+    playwright = pytest.importorskip("playwright.async_api")
+
+    async def exercise(client):
+        async with playwright.async_playwright() as driver:
+            browser = await driver.chromium.launch(executable_path=os.environ["BROWSER_BINARY"], headless=True)
+            page = await browser.new_page()
+            page.set_default_timeout(8000)
+            await page.route("**/*", lambda route: serve_studio_request(route, client, follow_redirects=False))
+            await page.goto(f"http://studio.test/posts/{post.id}")
+            await page.get_by_label("Ad destination").select_option("google")
+            await page.get_by_role("button", name="Create ad from post").click()
+            await page.get_by_role("button", name="Generate caption", exact=True).click()
+            await page.get_by_role("button", name="Run automated checks").click()
+            title = "Take another look."
+            await page.get_by_label("Search headline 2", exact=True).fill(title)
+            await page.get_by_role("button", name="Save & recheck").click()
+            await playwright.expect(page.get_by_role("textbox", name="Headlines 2", exact=True)).to_have_value(title)
+            await page.get_by_role("button", name="Approve ad creative").click()
+            await page.get_by_text("Internal preview.", exact=False).wait_for()
+            await browser.close()
+
+    with TestClient(create_app(settings)) as client:
+        asyncio.run(exercise(client))
 
 
 @pytest.mark.parametrize("session_state", ["missing", "expired", "replaced"])

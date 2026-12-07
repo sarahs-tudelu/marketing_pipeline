@@ -4,7 +4,8 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from . import usage
-from .config import PLATFORMS, REAL_MEDIA_ONLY, profiles
+from .ads.platforms import AD_PLATFORMS, PAID_ONLY
+from .config import PLATFORMS, REAL_MEDIA_ONLY, platform_profile, profiles
 from .db import now
 from .facts import Facts, active, caption_fact_ids, content_digest, render
 from .gate import evaluate, run_gate
@@ -28,7 +29,8 @@ def bootstrap(db):
 
 
 def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="promotional", *, commit=True, human_review_required=True, ad_only=False):
-    if platform not in PLATFORMS or kind not in {"promotional", "non_promotional"}:
+    supported = AD_PLATFORMS if ad_only else PLATFORMS
+    if platform not in supported or kind not in {"promotional", "non_promotional"}:
         raise ValueError("Invalid platform/content kind")
     assets = load_assets(db, asset_ids or [])
     if not assets or None in assets or not db.get(FactSheet, facts_id):
@@ -37,6 +39,13 @@ def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="
         raise ValueError("Audio must be combined with a video in Media Studio before creating a post")
     if platform in REAL_MEDIA_ONLY and (error := real_drive_media_error(db, assets)):
         raise ValueError(error)
+    if platform in PAID_ONLY:
+        from .ads.data import locked_policy
+
+        locked_policy(db)
+        if not db.get(Account, platform):
+            db.add(Account(platform=platform, live_enabled=False))
+            db.flush()
     post = Post(
         platform=platform,
         campaign=campaign,
@@ -111,7 +120,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
     providers = providers or Providers(settings)
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     assets = load_assets(db, post.asset_ids)
-    profile = profiles(settings)[post.platform]
+    profile = platform_profile(settings, post.platform)
     variant = int(hashlib.sha256(post.id.encode()).hexdigest()[:8], 16)
     recent = db.scalars(
         select(Post)
@@ -203,6 +212,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         "recent_captions": [p.caption for p in recent],
     }
     if post.ad_only:
+        from .ads.console import SEARCH
         from .ads.experiments import copy_style, writer_brief
         from .providers import PAID_DESTINATION
 
@@ -214,9 +224,14 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
             "primary_text_limit": profile.ad_max_length or profile.max_length,
             "shown_before_more": profile.ad_preview_length,
             "headline_limit": profile.ad_headline_length,
-            "button": "Learn more" if post.platform in {"facebook", "instagram"} else None,
+            "button": "Learn more" if post.platform in {"facebook", "instagram", "youtube", "chatgpt"} else None,
             "platform_guidance": profile.ad_guidance,
         }
+        if post.platform in SEARCH:
+            context["ad_format"]["responsive_search"] = True
+        tags = post.style_tags or {}
+        if post.platform in PAID_ONLY and "source_caption" in tags:
+            context["source_post"] = {"platform": tags["source_platform"], "caption": tags["source_caption"]}
     from .visual_context import current_summary, ensure_visual_summary
 
     # Uploaded AI media gets observed context too, regardless of generator vendor. Real-media-only

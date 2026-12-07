@@ -2,6 +2,12 @@
 
 These connections bring existing USD advertising campaigns into **Ads Optimizer → Reporting**. Create campaigns, targeting and ads in the provider's console, with text written by the [ad text guidelines](ad-copy-guidelines.md). Studio imports daily performance, attributes CRM leads using the line's tracking URL, and applies approved changes to supported daily budgets. Google Ads and YouTube Ads use one authorization and share the Google network allocation ceiling.
 
+## Prepare an ad from a Studio post
+
+To prepare content for these platforms, open a post in **Social Studio → All posts**, select its **Ad destination**, and choose **Create ad from post**. For a post with multiple assets, you can select one attachment. Review the new draft’s copy and media, then choose **Approve ad creative**. The approved draft provides the individual text fields, downloadable media and a link to the advertiser’s console. You can prepare it before registering an advertising line.
+
+Google Ads and Microsoft Advertising drafts use the responsive search format. YouTube Ads uses a source video. ChatGPT Ads uses one image or four to six images and fits them to a square. Reddit Ads uses one image or video. The source post retains its own media, caption and publication history. To attribute a placed ad to a registered core line, propose the approved draft for that line under **Ads Optimizer → Ad creative**, complete paid review and use the delivery packet’s tracked final URL.
+
 ## Developer console setup
 
 The callback URLs below use Tudelu's documented production origin, `https://social.tudelu.com`. If your `APP_BASE_URL` differs, replace the origin and keep the path exactly as printed. Studio also shows the configured callback under each connection. Register an HTTPS web application callback and complete consent in the same browser session you used to sign in to Studio.
