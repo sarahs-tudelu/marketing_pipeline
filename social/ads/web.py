@@ -12,7 +12,7 @@ from ..config import PLATFORMS
 from ..connections import ready
 from ..db import now
 from ..models import MediaCampaign, Post
-from . import allocation, automatic, creative, crm, events, experiments, flights, jobs, research
+from . import ad_results, allocation, automatic, creative, crm, events, experiments, flights, jobs, research
 from .data import (
     LeadBatch,
     LineInput,
@@ -158,6 +158,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None):
         "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
         "campaign_results": insights.campaigns(db, state, today, insights.period(days)) if tab == "campaigns" else None,
         "campaign": insights.campaign(db, state, selected, today, insights.period(days)) if selected else None,
+        "ad_results": ad_results.report(db, state, today, insights.period(days)) if tab == "reporting" else None,
         "campaign_ads": db.execute(select(AdCreative, Post).join(Post, Post.id == AdCreative.post_id)
                                    .where(AdCreative.line_id == selected.id)
                                    .order_by(Post.created_at.desc()).limit(50)).all() if selected else [],
@@ -246,6 +247,18 @@ def install(app, settings, db_session, csrf):
             spending_csv(app.state.factory, start, end),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="tudelu-ad-spend_{start}_{end}.csv"'},
+        )
+
+    @app.get("/api/ads/reports/ads.csv", response_class=StreamingResponse)
+    def download_ad_results(start: date, end: date):
+        from .spending import ad_results_csv
+
+        if start > end or end >= now().date():
+            raise HTTPException(422, "Choose a date range that ends on or before yesterday and starts on or before its end.")
+        return StreamingResponse(
+            ad_results_csv(app.state.factory, start, end),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="tudelu-ad-results_{start}_{end}.csv"'},
         )
 
     @app.get("/api/ads/creatives/{key}/packet")

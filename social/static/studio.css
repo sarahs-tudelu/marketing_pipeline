@@ -602,6 +602,18 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .campaign-table th.num{white-space:normal}
 .campaign-table tr.selected>*{background:var(--accent-tint)}
 .campaign-table tfoot>tr>*{font-weight:600;border-top:1px solid var(--border)}
+#ads-promoted .ads-table table,#ads-other .ads-table table{min-width:940px}
+.promoted-table th.num{white-space:normal}
+.promoted-table tbody th,.promoted-table tfoot th{padding:12px 14px;background:none;border-bottom:1px solid var(--divider);border-radius:0;font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink);vertical-align:top}
+.promoted-table tbody th,.promoted-table td:first-child{min-width:280px}
+.promoted-table .content-row>*{background:var(--surface);border-top:1px solid var(--border)}
+.promoted-table .ad-row>td:first-child{padding-left:36px}
+.promoted-table tfoot>tr>*{font-weight:600;border-top:1px solid var(--border)}
+.content-cell{display:flex;align-items:flex-start;gap:12px}
+.promoted-table td.num{min-width:104px}
+.promoted-table .interaction-mix{max-width:190px;margin-left:auto;white-space:normal}
+.content-cell>div>a{font-weight:600}
+.content-thumb{flex-shrink:0;width:56px;height:56px;border-radius:var(--radius-sm);object-fit:cover;background:var(--divider)}
 .meter-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;align-items:baseline;margin:4px 0 18px}
 .meter-row strong{font-size:22px;font-weight:600}
 .meter-row span{font-size:13.5px;color:var(--muted)}

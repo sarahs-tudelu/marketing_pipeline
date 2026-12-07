@@ -306,16 +306,20 @@ def import_leads(db, batch, actor, *, reclassify=False):
         current = db.get(AdLead, item.id)
         line = db.get(AdLine, item.utm_campaign) if item.utm_medium == "paid_social" else None
         line_id = line.id if line and item.utm_source == line.platform else None
+        ad = db.get(AdCreative, item.utm_content) if line_id and item.utm_content else None
+        creative_id = ad.id if ad and ad.line_id == line_id else None
         if current and current.updated_at > stamp:
             continue
         if current and current.updated_at == stamp:
             if (current.day, current.qualified, current.line_id) == (item.day, item.qualified, line_id):
+                if current.creative_id is None and creative_id:
+                    current.creative_id = creative_id  # Leads imported before ads were recorded.
+                    count += 1
                 continue
             if not reclassify:
                 raise ValueError("Conflicting CRM records share a revision.")
-        db.merge(
-            AdLead(id=item.id, line_id=line_id, day=item.day, qualified=item.qualified, updated_at=stamp)
-        )
+        db.merge(AdLead(id=item.id, line_id=line_id, creative_id=creative_id, day=item.day,
+                        qualified=item.qualified, updated_at=stamp))
         count += 1
     state.crm_through = max(state.crm_through or batch.through, batch.through)
     audit(db, actor, "crm_import", "ads", {"updated": count, "through": str(batch.through)})

@@ -133,6 +133,68 @@ def seed(db, settings, today):
     return report
 
 
+def seed_ad_results(db, settings, today):
+    """Two pieces of content promoted on several platforms, and one ad Studio didn't create."""
+    from sqlalchemy import select
+
+    from ..facts import load_facts
+    from ..models import MediaJob
+    from .ad_results import replace_items
+    from .models import AdCreative, AdDay, AdLead, AdLine
+
+    sheet = load_facts(db, settings.facts_path)
+    campaign = db.scalar(select(MediaCampaign).order_by(MediaCampaign.name))
+    lines = {line.platform: line for line in db.scalars(select(AdLine))}
+    pieces = [
+        ("Built to spec, on schedule", (34, 81, 72), ["linkedin", "facebook", "x"], 0.55),
+        ("See a finished remodel up close", (176, 98, 52), ["linkedin", "facebook", "tiktok"], 0.35),
+    ]
+    first = today - timedelta(days=42)
+    creatives = {}
+    for n, (title, colour, platforms, share) in enumerate(pieces):
+        img = io.BytesIO()
+        Image.new("RGB", (720, 720), colour).save(img, format="JPEG")
+        asset = ingest(db, settings, img.getvalue(), f"sample-content-{n}.jpg", rights="Owned by company",
+                       tags={"sample": True})
+        for platform in platforms:
+            post = draft(db, platform, campaign.name, [asset.id], sheet.id, commit=False)
+            post.parts = [{"kind": "headline", "text": title}]
+            post.caption = title + ". Ask for a walkthrough."
+            post.status, post.published_at = "published", datetime.combine(first, time(15))
+            db.add(MediaJob(campaign_id=campaign.id, batch_key=f"sample:{n}:{platform}", platform=platform,
+                            brief={}, state="done", post_id=post.id))
+            line = lines[platform]
+            row = AdCreative(post_id=post.id, line_id=line.id, status="active", remote_id=f"{line.report_id}{n}7",
+                             evidence={"origin": "organic", "delivery_state": "ACTIVE"})
+            db.add(row)
+            db.flush()
+            creatives.setdefault(line.id, []).append((row, share))
+    for line in lines.values():
+        days = {d.day: d for d in db.scalars(select(AdDay).where(AdDay.line_id == line.id))}
+        ads = creatives.get(line.id, []) + [(None, 0.1)]
+        rows = []
+        for day, total in days.items():
+            for k, (row, share) in enumerate(ads):
+                spend = round(total.spend * share)
+                impressions = round(total.impressions * share)
+                rows.append({
+                    "remote_id": row.remote_id if row else f"{line.report_id}99", "day": day,
+                    "name": "" if row else "Retargeting test (made in the ads manager)", "spend": spend,
+                    "impressions": impressions, "clicks": round(total.clicks * share),
+                    "conversions": total.conversions if k == 0 else 0,
+                    "engagements": round(impressions * 0.031), "reactions": round(impressions * 0.012),
+                    "comments": round(impressions * 0.002), "shares": round(impressions * 0.003),
+                    "saves": None if line.network == "x" else round(impressions * 0.001),
+                    "video_views": round(impressions * 0.2) if line.network == "tiktok" else None,
+                })
+        replace_items(db, line, first, today - timedelta(days=1), rows)
+        for k, lead in enumerate(db.scalars(select(AdLead).where(AdLead.line_id == line.id).order_by(AdLead.id))):
+            owners = creatives.get(line.id)
+            if owners:
+                lead.creative_id = owners[k % len(owners)][0].id
+    db.commit()
+
+
 def build(folder):
     # Supply all settings explicitly to keep the preview independent of the environment and secret backend.
     defaults = {k: v.get_default(call_default_factory=True) for k, v in Settings.model_fields.items()}
@@ -149,6 +211,7 @@ def build(folder):
         Base.metadata.create_all(engine)
         with sessions(engine)() as db:
             seed(db, settings, now().date())
+            seed_ad_results(db, settings, now().date())
             from .research import weekly_agent
 
             weekly_agent(db, settings, None, now().date())

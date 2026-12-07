@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from ..db import now
 from ..monitoring import alert
-from . import creative, crm, limits, linkedin, research
+from . import ad_reports, ad_results, creative, crm, limits, linkedin, research
 from .allocation import agent_selected, apply_budget, monday, plan_week
 from .data import audit, locked_policy, policy, replace_days, reported_days
 from .events import discover, official_calendar
@@ -135,6 +135,8 @@ def run_daily(db, settings, client, today):
     registered = select(AdLine).where(AdLine.deleted_at.is_(None))
     for line in db.scalars(registered.order_by(AdLine.id)).all():
         attempt("metrics " + line.id, lambda: sync_line(db, settings, line, client, today))
+        if ad_reports.supported(line):
+            attempt("ad results " + line.id, lambda: ad_results.sync_items(db, settings, line, client, today))
     for row in db.scalars(select(AdCreative).join(AdLine).where(AdLine.deleted_at.is_(None), AdCreative.remote_id != "")).all():
 
         def observe():

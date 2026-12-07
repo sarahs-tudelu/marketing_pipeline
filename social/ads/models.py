@@ -89,6 +89,8 @@ class AdLead(Base):
     day: Mapped[date]  # Paid touch date for attribution and maturity.
     qualified: Mapped[bool]
     updated_at: Mapped[datetime]
+    # The Studio ad named in the touch's utm_content, when it is an ad on the same line.
+    creative_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class AdDecision(Base):
@@ -201,3 +203,42 @@ class PostPromotion(Base):
     attempts: Mapped[int] = mapped_column(default=0)
     next_attempt: Mapped[datetime] = mapped_column(default=now)
     created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class AdItem(Base):
+    """One ad on an advertising line, as the platform's ad-level report names it."""
+
+    __tablename__ = "ad_items"
+    __table_args__ = (UniqueConstraint("line_id", "remote_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"))
+    remote_id: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(300), default="")
+    # The Studio ad it delivers, matched by provider ID, by the Studio ID in its name or by its tracking link.
+    creative_id: Mapped[str | None] = mapped_column(ForeignKey("ad_creatives.id"))
+
+
+class AdItemDay(Base):
+    """One ad's delivery on one day. Interaction counts are None where the platform doesn't report them."""
+
+    __tablename__ = "ad_item_days"
+    item_id: Mapped[str] = mapped_column(ForeignKey("ad_items.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    spend: Mapped[int]
+    impressions: Mapped[int]
+    clicks: Mapped[int]
+    conversions: Mapped[float]
+    engagements: Mapped[int | None]
+    reactions: Mapped[int | None]
+    comments: Mapped[int | None]
+    shares: Mapped[int | None]
+    saves: Mapped[int | None]
+    video_views: Mapped[int | None]
+
+
+class AdItemSync(Base):
+    """How far each line's ad-level results reach."""
+
+    __tablename__ = "ad_item_syncs"
+    line_id: Mapped[str] = mapped_column(ForeignKey("ad_lines.id"), primary_key=True)
+    through: Mapped[date | None] = mapped_column(Date)
