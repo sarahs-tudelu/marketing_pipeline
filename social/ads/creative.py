@@ -355,7 +355,10 @@ def deliver(db, settings, row, api, actor, *, promotion=None):
     payload = None if p.ad_only else existing_payload(db, api, p, line)
     budget = api.budget(line, require_active=True) if promotion else api.budget(line, include_paused=line.pool == "event")
     if budget != line.daily_cents:
-        raise ValueError("Reconcile the destination budget first.")
+        raise ValueError(
+            f"Reconcile the destination budget first. Studio has ${line.daily_cents / 100:.2f}/day "
+            f"and the destination has ${budget / 100:.2f}/day available."
+        )
     video = None
     media_id = None
     if promotion and p.ad_only:

@@ -365,6 +365,12 @@ class SocialAdsAPI:
         if self.network == "linkedin":
             r = self.request("GET", self.path)
             if unavailable(r):
+                if require_active:
+                    status = r.get("status") or "UNKNOWN"
+                    raise ValueError(
+                        f"LinkedIn ad set {line.budget_id} is {status}. "
+                        "Automatic promotion requires an active ad set in LinkedIn Campaign Manager."
+                    )
                 return 0
             if r["dailyBudget"]["currencyCode"] != "USD":
                 raise ValueError("Unsupported LinkedIn currency.")

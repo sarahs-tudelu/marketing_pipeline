@@ -291,6 +291,30 @@ def test_automatic_launch_requires_current_native_destination(db, settings, setu
         assert api.budget(line, require_active=True) == 0
 
 
+@pytest.mark.parametrize(("status", "amount", "expected"), [
+    ("DRAFT", "2.00", "LinkedIn ad set 20 is DRAFT"),
+    ("PAUSED", "2.00", "LinkedIn ad set 20 is PAUSED"),
+    ("ACTIVE", "5.00", "Studio has $2.00/day and the destination has $5.00/day available"),
+])
+def test_linkedin_promotion_explains_why_delivery_stopped(db, settings, setup, monkeypatch, status, amount, expected):
+    line, _ = setup("linkedin")
+    requests = []
+
+    def linkedin(req):
+        requests.append((req.method, req.url.path))
+        data = {"currency": "USD"} if req.url.path.endswith("/adAccounts/10") else {
+            "status": status, "dailyBudget": {"currencyCode": "USD", "amount": amount},
+        }
+        return httpx.Response(200, json=data)
+
+    with httpx.Client(transport=httpx.MockTransport(linkedin)) as client:
+        [job] = worker(db, settings, monkeypatch, AdsAPI(db, settings, line, client))
+
+    assert expected in job.detail
+    assert job.status != "launched" and line.daily_cents == 200
+    assert requests == [("GET", "/rest/adAccounts/10"), ("GET", "/rest/adAccounts/10/adCampaigns/20")]
+
+
 def test_held_rewrite_leaves_organic_source_and_budget_intact(db, settings, post, setup, monkeypatch):
     setup("facebook", "optimize")
     caption = post.caption
