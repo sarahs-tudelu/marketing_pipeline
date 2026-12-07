@@ -89,6 +89,11 @@ def platform(name, req):
     if name == "linkedin":
         if path.endswith("/adAnalytics"):
             assert params["pivot"] == "CREATIVE" and params["accounts"] == "List(urn:li:sponsoredAccount:100)"
+            # Checking decoded params alone misses the malformed requests LinkedIn rejects.
+            assert req.headers["X-RestLi-Method"] == "FINDER"
+            assert b"accounts=List(urn%3Ali%3AsponsoredAccount%3A100)" in req.url.query
+            assert b"dateRange=(start:(year:2026,month:11,day:22),end:(year:2026,month:11,day:22))" in req.url.query
+            assert b"fields=dateRange,pivotValues,costInLocalCurrency,impressions,clicks," in req.url.query
             full = "totalEngagements" in params["fields"]
             return {"elements": [{"dateRange": {"start": {"year": DAY.year, "month": DAY.month, "day": DAY.day}},
                                   "pivotValues": ["urn:li:sponsoredCreative:77"], "costInLocalCurrency": "12.34",
@@ -96,6 +101,14 @@ def platform(name, req):
                                  | ({"totalEngagements": 9, "likes": 4, "comments": 2, "shares": 1, "videoViews": 30}
                                     if full else {})]}
         if path.endswith("/creatives"):
+            assert req.headers["X-RestLi-Method"] == "FINDER"
+            if "intendedStatuses" in params:
+                assert b"intendedStatuses=List(ACTIVE)" in req.url.query
+                if "pageToken" not in params:
+                    return {"elements": [], "metadata": {"nextPageToken": "a+/b="}}
+                assert b"pageToken=a%2B%2Fb%3D" in req.url.query
+            else:
+                assert b"creatives=List(urn%3Ali%3AsponsoredCreative%3A77)" in req.url.query
             return {"elements": [{"id": "urn:li:sponsoredCreative:77", "campaign": "urn:li:sponsoredCampaign:9",
                                   "intendedStatus": "ACTIVE", "isServing": True, "review": {"status": "APPROVED"},
                                   "content": {"reference": "urn:li:share:555"}, "name": "Studio ad"}], "metadata": {}}

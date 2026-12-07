@@ -38,14 +38,39 @@ def check_sponsored_scope(db, settings):
         )
 
 
+def restli_list(values):
+    # Rest.li parses the list delimiters on the wire. Encode the values inside them.
+    return "List(" + ",".join(quote(value, safe="") for value in values) + ")"
+
+
+def daily_analytics(api, start, end, fields, *, campaign_id=None):
+    def li_date(day):
+        return f"(year:{day.year},month:{day.month},day:{day.day})"
+
+    if campaign_id is None:
+        pivot, facet, urn = "CREATIVE", "accounts", "urn:li:sponsoredAccount:" + api.line.account
+    else:
+        pivot, facet, urn = "CAMPAIGN", "campaigns", "urn:li:sponsoredCampaign:" + campaign_id
+    path = (f"/adAnalytics?q=analytics&pivot={pivot}&timeGranularity=DAILY"
+            f"&dateRange=(start:{li_date(start)},end:{li_date(end)})"
+            f"&{facet}={restli_list([urn])}&fields={fields}")
+    return api.request("GET", path, headers={"X-RestLi-Method": "FINDER"})
+
+
+def creative_page(api, account, facet, values, token=None):
+    path = f"/adAccounts/{account}/creatives?q=criteria&{facet}={restli_list(values)}&pageSize=100"
+    if token:
+        path += "&pageToken=" + quote(token, safe="")
+    return api.request("GET", path, headers={"X-RestLi-Method": "FINDER"})
+
+
 def find_creative(api, line, name):
     campaign = "urn:li:sponsoredCampaign:" + line.budget_id
-    path = f"/adAccounts/{line.account}/creatives?q=criteria&campaigns=List({quote(campaign, safe='')})&pageSize=100"
-    cursor = ""
+    token = None
     seen = set()
     matches = set()
     while True:
-        page = api.request("GET", path + cursor, headers={"X-RestLi-Method": "FINDER"})
+        page = creative_page(api, line.account, "campaigns", [campaign], token)
         for item in page["elements"]:
             if item.get("name") != name:
                 continue
@@ -59,7 +84,6 @@ def find_creative(api, line, name):
         if token in seen:
             raise ValueError("LinkedIn could not finish searching this ad set. Recheck after the search is available.")
         seen.add(token)
-        cursor = "&pageToken=" + quote(token, safe="")
     if len(matches) > 1:
         raise LinkedInPlacementError("Multiple LinkedIn ads have this Studio creative name. Check the original ad set in Campaign Manager.")
     return next(iter(matches), "")

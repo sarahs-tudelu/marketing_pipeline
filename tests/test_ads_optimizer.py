@@ -672,6 +672,10 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
                 data = {"account_id": "100", "status": "ACTIVE", "daily_budget": str(amount)}
         elif platform == "linkedin":
             if "Analytics" in path:
+                assert req.headers["X-RestLi-Method"] == "FINDER"
+                assert b"pivot=CAMPAIGN" in req.url.query
+                assert b"campaigns=List(urn%3Ali%3AsponsoredCampaign%3A" + line.report_id.encode() + b")" in req.url.query
+                assert b"fields=dateRange,costInLocalCurrency,impressions,clicks," in req.url.query
                 data = {
                     "elements": [
                         {

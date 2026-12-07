@@ -11,8 +11,9 @@ Microsoft Advertising and ChatGPT Ads report whole campaigns only.
 import json
 from datetime import date, datetime, time, timedelta, timezone
 
+from . import linkedin
 from .campaign_providers import CampaignRejected, GoogleAds, RedditAds, match_id, usd
-from .providers import MetaRequestRejected, SocialAdsAPI, cents, li_date
+from .providers import MetaRequestRejected, SocialAdsAPI, cents
 
 PAGES = 100
 SUPPORTED = {"meta", "linkedin", "x", "tiktok", "pinterest", "google", "reddit"}
@@ -194,18 +195,7 @@ def _linkedin(api, start, end, full):
     fields = "dateRange,pivotValues,costInLocalCurrency,impressions,clicks,externalWebsiteConversions"
     if full:
         fields += ",totalEngagements,likes,comments,shares,videoViews"
-    data = api.request(
-        "GET",
-        "/adAnalytics",
-        params={
-            "q": "analytics",
-            "pivot": "CREATIVE",
-            "timeGranularity": "DAILY",
-            "dateRange": f"(start:{li_date(start)},end:{li_date(end)})",
-            "accounts": f"List(urn:li:sponsoredAccount:{api.line.account})",
-            "fields": fields,
-        },
-    )
+    data = linkedin.daily_analytics(api, start, end, fields)
     result = []
     for r in data["elements"]:
         [creative] = r["pivotValues"]
@@ -228,8 +218,7 @@ def _linkedin(api, start, end, full):
 def _linkedin_campaigns(api, creatives):
     found = {}
     for i in range(0, len(creatives), 50):
-        data = api.request("GET", f"/adAccounts/{api.line.account}/creatives", params={
-            "q": "criteria", "creatives": "List(" + ",".join(creatives[i:i + 50]) + ")", "pageSize": 100})
+        data = linkedin.creative_page(api, api.line.account, "creatives", creatives[i:i + 50])
         found.update({r["id"]: str(r.get("campaign", "")).rsplit(":", 1)[-1] for r in data.get("elements", [])})
     return found
 
@@ -237,10 +226,7 @@ def _linkedin_campaigns(api, creatives):
 def _linkedin_ads(api, full):
     result, token = [], None
     for _ in range(PAGES):
-        params = {"q": "criteria", "intendedStatuses": "List(ACTIVE)", "pageSize": 100}
-        if token:
-            params["pageToken"] = token
-        data = api.request("GET", f"/adAccounts/{api.line.account}/creatives", params=params)
+        data = linkedin.creative_page(api, api.line.account, "intendedStatuses", ["ACTIVE"], token)
         for r in data.get("elements", []):
             reference = ((r.get("content") or {}).get("reference") or "") if full else ""
             serving = r.get("isServing")

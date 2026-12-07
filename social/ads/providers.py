@@ -30,10 +30,6 @@ def metric(day, spend, views, clicks, conversions):
     )
 
 
-def li_date(day):
-    return f"(year:{day.year},month:{day.month},day:{day.day})"
-
-
 def AdsAPI(db, settings, line, client):
     from .campaign_providers import ChatGPTAds, GoogleAds, RedditAds
     from .report_providers import MicrosoftAds
@@ -218,18 +214,8 @@ class SocialAdsAPI:
             return result
         if self.network == "linkedin":
             self.request("GET", self.path)  # An unauthorized analytics read can look like an empty report.
-            data = self.request(
-                "GET",
-                "/adAnalytics",
-                params={
-                    "q": "analytics",
-                    "pivot": "CAMPAIGN",
-                    "timeGranularity": "DAILY",
-                    "dateRange": f"(start:{li_date(start)},end:{li_date(end)})",
-                    "campaigns": f"List(urn:li:sponsoredCampaign:{line.report_id})",
-                    "fields": "dateRange,costInLocalCurrency,impressions,clicks,externalWebsiteConversions",
-                },
-            )
+            fields = "dateRange,costInLocalCurrency,impressions,clicks,externalWebsiteConversions"
+            data = linkedin.daily_analytics(self, start, end, fields, campaign_id=line.report_id)
             return [
                 metric(
                     date(**r["dateRange"]["start"]),
