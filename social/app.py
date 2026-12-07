@@ -1832,9 +1832,9 @@ def create_app(settings=None):
         return RedirectResponse("/admin/assets", status_code=303)
 
     @app.post("/oauth/{platform}/connect", dependencies=mutation)
-    def connect(platform: str, request: Request, db: DB):
+    def connect(platform: str, request: Request, db: DB, sponsored_posts: bool = False):
         request.session.setdefault("browser_nonce", secrets.token_urlsafe(32))
-        url = connections.begin(db, settings, platform, request.session["browser_nonce"])
+        url = connections.begin(db, settings, platform, request.session["browser_nonce"], sponsored_posts=sponsored_posts)
         # Chrome applies form-action 'self' to cross-origin POST redirects too.
         # Finish the protected POST here, then navigate from a same-origin page.
         return templates.TemplateResponse(

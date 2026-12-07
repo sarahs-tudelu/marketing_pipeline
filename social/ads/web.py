@@ -172,7 +172,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None):
                             for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
                                                    .order_by(PromotionRule.platform))]
                            if tab == "creative" else [],
-        "promotions": db.execute(select(PostPromotion, Post.campaign, AdCreative.remote_id).join(Post, Post.id == PostPromotion.source_id)
+        "promotions": db.execute(select(PostPromotion, Post.campaign, AdCreative.remote_id, AdCreative.status).join(Post, Post.id == PostPromotion.source_id)
                                  .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
                                  .order_by(PostPromotion.created_at.desc()).limit(50)).all() if tab == "creative" else [],
         "today": today,
@@ -487,6 +487,10 @@ def perform(db, settings, action, f, request):
             automatic.disable(db, required(db, PromotionRule, key), actor)
         elif action == "retry_post_promotion":
             automatic.retry(db, required(db, PostPromotion, key), actor)
+        elif action == "move_linkedin_promotion":
+            automatic.move_linkedin(db, settings, required(db, PostPromotion, key), int(f["revision"]),
+                                    f.get("checked_absent") == "yes", actor, client)
+            return "Queued for the selected LinkedIn ad set. The worker will recheck the post before submission."
         elif action == "promote":
             creative.propose(db, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor)
         elif action in {"creative_review", "deliver", "start_meta", "pause_meta", "refresh_meta"}:

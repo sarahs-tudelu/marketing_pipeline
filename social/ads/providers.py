@@ -10,6 +10,7 @@ from oauthlib.oauth1 import Client as OAuth1
 
 from ..models import Account
 from ..security import Vault
+from . import linkedin
 
 
 class MetaRequestRejected(ValueError):
@@ -164,6 +165,15 @@ class SocialAdsAPI:
             path += "?action=createInline"
             payload = {"creative": payload}
         req = self.client.post(self.base + path, headers=self.headers, json=payload, follow_redirects=False)
+        if "/creatives" in path and req.status_code in {400, 401, 403, 404, 422}:
+            detail = {
+                400: "Check the campaign format, landing page and creative settings.",
+                401: "Reconnect the LinkedIn Advertising account in Reporting.",
+                403: "Check the member's ad account and Page roles and authorize sponsored posts for paid captions.",
+                404: "Check that the ad account, ad set and media are accessible to the connected member.",
+                422: "Check the campaign format, landing page and creative settings.",
+            }[req.status_code]
+            raise linkedin.LinkedInPlacementError(f"LinkedIn rejected the ad (HTTP {req.status_code}). {detail}")
         if req.status_code != 201 or not req.headers.get("x-restli-id"):
             raise ValueError("LinkedIn creative creation requires provider reconciliation.")
         return req.headers["x-restli-id"]
@@ -350,7 +360,7 @@ class SocialAdsAPI:
                 )
         return result
 
-    def budget(self, line, *, include_paused=False, require_active=False):
+    def budget(self, line, *, include_paused=False, require_active=False, linkedin_media=None):
         def unavailable(record, key="status", active="ACTIVE", paused="PAUSED"):
             if require_active:
                 return record.get(key) != active
@@ -374,6 +384,8 @@ class SocialAdsAPI:
                 return 0
             if r["dailyBudget"]["currencyCode"] != "USD":
                 raise ValueError("Unsupported LinkedIn currency.")
+            if linkedin_media is not None:
+                linkedin.check_format(line, r.get("format"), linkedin_media)
             return cents(r["dailyBudget"]["amount"])
         if self.network == "tiktok":
             rows = self.request(

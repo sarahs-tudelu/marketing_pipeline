@@ -125,13 +125,20 @@ def saved_pinterest_scope_error(settings, account):
     return ""
 
 
-def begin(db, settings, platform, browser_nonce):
+LINKEDIN_SPONSORED_SCOPE = "w_organization_social"
+
+
+def begin(db, settings, platform, browser_nonce, *, sponsored_posts=False):
     if not ready(settings, platform):
         raise ValueError("Not connected: configure app URL, client ID/secret and encryption key first")
     if not settings.app_base_url.startswith("https://"):
         raise ValueError("OAuth redirect requires HTTPS APP_BASE_URL")
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64) if platform == "x" else ""
+    scope = requested_scopes(settings, platform)
+    if platform == "linkedin_ads" and sponsored_posts:
+        scope += " " + LINKEDIN_SPONSORED_SCOPE
+        verifier = LINKEDIN_SPONSORED_SCOPE
     db.add(
         OAuthState(
             state_hash=digest(state),
@@ -145,7 +152,7 @@ def begin(db, settings, platform, browser_nonce):
         "response_type": "code",
         "client_key" if platform == "tiktok" else "client_id": getattr(settings, platform + "_client_id"),
         "redirect_uri": settings.app_base_url.rstrip("/") + f"/oauth/{platform}/callback",
-        "scope": requested_scopes(settings, platform),
+        "scope": scope,
         "state": state,
     }
     if platform == "google_ads":
@@ -264,6 +271,11 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
     if platform == "x":
         data["code_verifier"] = verifier
     payload = token_call(settings, platform, data, client)
+    if platform == "linkedin_ads" and verifier == LINKEDIN_SPONSORED_SCOPE:
+        # OAuth may omit scope when the grant is identical to the request (RFC 6749 section 5.1).
+        granted = payload.setdefault("scope", requested_scopes(settings, platform) + " " + verifier)
+        if verifier not in (granted or "").replace(",", " ").split():
+            raise OAuthStateError("LinkedIn did not grant w_organization_social. Check the app's permissions and authorize sponsored posts again.")
     from .ads.platforms import AD_OAUTH
 
     if platform in AD_OAUTH:

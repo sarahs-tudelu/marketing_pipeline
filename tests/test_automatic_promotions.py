@@ -8,7 +8,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from social import gate, pipeline
-from social.ads import automatic, creative, trafficking
+from social.ads import automatic, creative, linkedin, trafficking
 from social.ads.data import LineInput, policy, register, set_line_campaigns
 from social.ads.models import AdCreative, PostPromotion, PromotionRule
 from social.ads.providers import AdsAPI
@@ -157,6 +157,8 @@ def test_comparison_uses_own_ad_draft_and_reuses_published_media(db, settings, p
     paid_payload = next(write["inlineContent"]["post"] for write in api.writes if "inlineContent" in write)
     assert paid_payload["commentary"].startswith(copy.caption) and paid_payload["distribution"]["feedDistribution"] == "NONE"
     assert paid_payload["content"]["media"]["id"] == "urn:li:image:asset"
+    assert paid_payload["contentLandingPage"] in paid_payload["commentary"]
+    assert paid_payload["contentCallToActionLabel"] == "LEARN_MORE"
     assert len(worker(db, settings, monkeypatch, api)) == len(api.writes) == 2
 
 
@@ -313,6 +315,114 @@ def test_linkedin_promotion_explains_why_delivery_stopped(db, settings, setup, m
     assert expected in job.detail
     assert job.status != "launched" and line.daily_cents == 200
     assert requests == [("GET", "/rest/adAccounts/10"), ("GET", "/rest/adAccounts/10/adCampaigns/20")]
+
+
+@pytest.mark.parametrize(("ad_format", "response", "expected", "writes"), [
+    ("SINGLE_VIDEO", 201, "Single image ad set", 0),
+    ("STANDARD_UPDATE", 403, "LinkedIn rejected the ad (HTTP 403)", 1),
+    ("STANDARD_UPDATE", 422, "LinkedIn rejected the ad (HTTP 422)", 1),
+])
+def test_linkedin_holds_a_known_placement_failure(db, settings, setup, monkeypatch, ad_format, response, expected, writes):
+    line, _ = setup("linkedin")
+    requests = []
+
+    def advertiser(req):
+        requests.append(req.method)
+        if req.url.path.endswith("/10"):
+            return httpx.Response(200, json={"currency": "USD"})
+        if req.url.path.endswith("/20"):
+            return httpx.Response(200, json={"status": "ACTIVE", "format": ad_format,
+                                             "dailyBudget": {"currencyCode": "USD", "amount": "2"}})
+        return httpx.Response(response)
+
+    with httpx.Client(transport=httpx.MockTransport(advertiser)) as client:
+        [job] = worker(db, settings, monkeypatch, AdsAPI(db, settings, line, client))
+    assert job.status == "held" and expected in job.detail and requests.count("POST") == writes
+    assert db.get(AdCreative, job.creative_id).status == "reviewed"
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_linkedin_lost_response_before_changing_destination(db, settings, post, setup, monkeypatch, found):
+    line, _ = setup("linkedin", "optimize")
+    db.add(RequestRecord(post_id=post.id, step="publish", state="done", dry_run=False,
+                         request={"json": {"content": {"media": {"id": "urn:li:image:asset"}}}}))
+    db.commit()
+    monkeypatch.setattr(pipeline, "caption_proposal", lambda *args, **kwargs: (
+        [{"kind": "claim", "text": "Tudelu.", "fact_ids": ["company.name"]}], "Planning your space? Explore Tudelu."))
+    writes, searches = [], []
+
+    def advertiser(req):
+        if req.method == "POST":
+            writes.append(req)
+            return httpx.Response(503)
+        if req.url.path.endswith("/10"):
+            return httpx.Response(200, json={"currency": "USD"})
+        if "/adCampaigns/" in req.url.path:
+            return httpx.Response(200, json={"status": "ACTIVE", "format": "STANDARD_UPDATE",
+                                             "dailyBudget": {"currencyCode": "USD", "amount": "2"}})
+        if req.url.path.endswith("/creatives"):
+            assert req.headers["X-RestLi-Method"] == "FINDER"
+            assert req.url.params["campaigns"] == "List(urn:li:sponsoredCampaign:20)"
+            searches.append(req)
+            if not req.url.params.get("pageToken"):
+                return httpx.Response(200, json={"elements": [], "metadata": {"nextPageToken": "a+/b"}})
+            assert req.url.params["pageToken"] == "a+/b"
+            item = {"name": job.creative_id if found else "someone else's ad", "id": "urn:li:sponsoredCreative:42",
+                    "account": "urn:li:sponsoredAccount:10", "campaign": "urn:li:sponsoredCampaign:20"}
+            return httpx.Response(200, json={"elements": [item], "metadata": {}})
+        assert req.url.path.endswith("urn:li:sponsoredCreative:42")
+        return httpx.Response(200, json={"intendedStatus": "ACTIVE", "review": {"status": "PENDING"}})
+
+    with httpx.Client(transport=httpx.MockTransport(advertiser)) as client:
+        api = AdsAPI(db, settings, line, client)
+        [job] = worker(db, settings, monkeypatch, api)
+        approved_draft = job.post_id
+        old_row = db.get(AdCreative, job.creative_id)
+        assert old_row.status == "uncertain" and not old_row.remote_id
+        if found:
+            job.status = "held"  # Some legacy submissions already exhausted their readback retries.
+        new = register(db, LineInput(platform="linkedin", account="10", report_id="21", budget_id="21",
+                                     daily_cents=200, currency="USD"), "admin")
+        rule = automatic.configure(db, settings, new, 200, "published", "optimize", "Try a question.", "admin")
+        db.commit()
+        with pytest.raises(ValueError, match="Confirm in Campaign Manager"):
+            automatic.move_linkedin(db, settings, job, rule.revision, False, "admin", client)
+        if found:
+            with pytest.raises(ValueError, match="already has ad"):
+                automatic.move_linkedin(db, settings, job, rule.revision, True, "admin", client)
+            automatic.retry(db, job, "admin")
+            db.commit()
+            [job] = worker(db, settings, monkeypatch, api)
+            assert job.status == "launched" and job.line_id == line.id and old_row.remote_id.endswith(":42")
+        else:
+            settings.admin_username, settings.admin_password = "operator", SecretStr("test-password")
+            db.rollback()
+            with TestClient(create_app(settings)) as studio:
+                studio.auth = ("operator", "test-password")
+                page = studio.get("/admin/ads?tab=creative")
+                assert "Move to LinkedIn ad set 21" in page.text and old_row.id in page.text
+                page = studio.post("/forms/ads/move_linkedin_promotion", data={
+                    "tab": "creative", "csrf": studio.get("/api/session").json()["csrf"],
+                    "id": job.id, "revision": rule.revision, "checked_absent": "yes",
+                })
+                assert "Queued for the selected LinkedIn ad set" in page.text
+            db.expire_all()
+            assert job.status == "queued" and job.line_id == new.id and not job.creative_id
+            assert old_row.status == "superseded"
+            [job] = worker(db, settings, monkeypatch, Advertiser("linkedin"))
+            assert job.status == "launched" and job.creative_id != old_row.id and job.post_id == approved_draft
+        assert len(writes) == 1 and len(searches) >= 2
+
+
+def test_linkedin_paid_captions_require_page_write_grant(db, settings, setup):
+    setup("linkedin")
+    settings.ads_linkedin_token = SecretStr("")
+    payload = {"access_token": "paid", "expires_in": 86400, "scope": "r_ads rw_ads r_ads_reporting"}
+    linkedin.save_authorization(db, settings, payload)
+    with pytest.raises(linkedin.LinkedInPlacementError, match="Authorize sponsored posts"):
+        linkedin.check_sponsored_scope(db, settings)
+    linkedin.save_authorization(db, settings, payload | {"scope": payload["scope"] + ",w_organization_social"})
+    linkedin.check_sponsored_scope(db, settings)
 
 
 def test_held_rewrite_leaves_organic_source_and_budget_intact(db, settings, post, setup, monkeypatch):

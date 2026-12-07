@@ -145,6 +145,8 @@ def dark_payload(db, settings, api, row, line, p, *, meta_video=None, media_id=N
                 "post": {
                     "author": author,
                     "commentary": p.caption + "\n" + url,
+                    "contentLandingPage": url,
+                    "contentCallToActionLabel": "LEARN_MORE",
                     "visibility": "PUBLIC",
                     "lifecycleState": "PUBLISHED",
                     "distribution": {"feedDistribution": "NONE"},

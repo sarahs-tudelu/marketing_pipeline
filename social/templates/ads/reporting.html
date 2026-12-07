@@ -38,7 +38,10 @@
     <input type="hidden" name="currency" value="USD"><button>Register line</button></form></details>
   <details><summary>LinkedIn Advertising connection</summary>
     {% if ads.linkedin_static %}<p>Using the configured advertising access token.</p>{% elif ads.linkedin_auth %}<p>Member authorization expires {{ ads.linkedin_auth.expires_at }} UTC.</p>{% endif %}
-    {% if ads.linkedin_ready %}<form method="post" action="/oauth/linkedin_ads/connect">{{ token() }}<button>Authorize LinkedIn Advertising</button></form>{% elif not ads.linkedin_static %}<p>Configure the LinkedIn Ads client ID and secret, Studio HTTPS URL and encryption key to enable authorization.</p>{% endif %}</details>
+    {% if ads.linkedin_ready %}<form method="post" action="/oauth/linkedin_ads/connect">{{ token() }}<button>Authorize LinkedIn Advertising</button></form>
+    {% if not ads.linkedin_static %}<p>For rewritten ad captions, authorize a member who can create ads in the account and post sponsored content for the company Page.</p>
+    <form method="post" action="/oauth/linkedin_ads/connect?sponsored_posts=true">{{ token() }}<button>Authorize sponsored posts</button></form>{% endif %}
+    {% elif not ads.linkedin_static %}<p>Configure the LinkedIn Ads client ID and secret, Studio HTTPS URL and encryption key to enable authorization.</p>{% endif %}</details>
   <details><summary>Google, YouTube, Microsoft, ChatGPT and Reddit connections</summary>
     <p><a href="https://github.com/sarahs-tudelu/marketing_pipeline/blob/main/docs/ad-platform-setup.md">Developer console setup and advertising line IDs</a></p>
     {% for key, label, configured, grant in ads.ad_connections %}

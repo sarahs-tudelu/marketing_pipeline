@@ -15,7 +15,7 @@ from ..models import Account, Control, FactSheet, Post
 from ..monitoring import event
 from ..pipeline import draft, generate
 from ..storage import load_assets
-from . import console, creative, crm, meta_promotions, native_ads, trafficking
+from . import console, creative, crm, linkedin, meta_promotions, native_ads, trafficking
 from .campaign_providers import CampaignRejected
 from .data import audit, locked_policy
 from .insights import credentials_ready
@@ -379,7 +379,18 @@ def advance(db, settings, job, client):
         return  # Another worker has just reserved the external write.
     if row and row.status in {"sending", "uncertain"}:
         # Read-only recovery after a lost response or interrupted process.
+        if line.network == "linkedin":
+            linkedin.refresh(db, settings, client)
         api = AdsAPI(db, settings, line, client)
+        if line.network == "linkedin" and not row.remote_id:
+            remote = linkedin.find_creative(api, line, row.id)
+            if not remote:
+                raise PromotionHeld(
+                    f"LinkedIn has no ad named {row.id} in ad set {line.budget_id}. Check that ad set "
+                    "in Campaign Manager before moving this promotion to a compatible destination."
+                )
+            row.remote_id = remote
+            db.flush()
         if line.platform in PAID_ONLY:
             confirm_native(db, row, api)
         elif line.network == "meta":
@@ -390,6 +401,9 @@ def advance(db, settings, job, client):
             row.evidence = row.evidence | {"delivery_state": delivery}
             if active:
                 row.status = "active"
+            elif line.network == "linkedin":
+                result(db, job, "held", f"LinkedIn has ad {row.remote_id}. Check its status in Campaign Manager ({delivery}).")
+                return
         if row.status in {"sending", "uncertain"}:
             raise ValueError("Delivery is unconfirmed. Check the creative in the advertiser account.")
     if row and row.status not in {"pending", "held", "reviewed"}:
@@ -406,9 +420,7 @@ def advance(db, settings, job, client):
         db.commit()
         return
     if line.network == "linkedin":
-        from .linkedin import refresh
-
-        refresh(db, settings, client)
+        linkedin.refresh(db, settings, client)
     authorize(db, settings, job, line)
     post = paid_copy(db, settings, db.get(Post, job.source_id), rule, job)
     authorize(db, settings, job, line)
@@ -445,6 +457,42 @@ def retry(db, job, actor):
     audit(db, actor, "post_promotion_retry", job.id)
 
 
+def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, client):
+    """Move a stopped job only after reconciling any attempt on its original destination."""
+    linkedin.refresh(db, settings, client)
+    state = locked_policy(db)
+    db.refresh(job)
+    rule = db.get(PromotionRule, "linkedin", populate_existing=True)
+    row = db.get(AdCreative, job.creative_id) if job.creative_id else None
+    waiting_for_readback = job.status == "queued" and row and row.status == "uncertain"
+    if (job.platform != "linkedin" or (job.status not in {"held", "cancelled"} and not waiting_for_readback)
+            or not rule or not rule.enabled
+            or rule.revision != rule_revision or rule.line_id == job.line_id or job.variant not in VARIANTS[rule.caption_mode]):
+        raise ValueError("Save a compatible LinkedIn rule with a different destination and refresh the promotion list.")
+    line = db.get(AdLine, rule.line_id)
+    issue = destination_issue(db, settings, state, line, rule.daily_cents, job.platform)
+    if issue:
+        raise ValueError(issue)
+    previous = db.get(AdLine, job.line_id)
+    if row:
+        if row.remote_id or row.status not in {"pending", "reviewed", "held", "sending", "uncertain"}:
+            raise ValueError("This creative already has a delivery record. Check the original ad set in Campaign Manager.")
+        if row.status in {"sending", "uncertain"}:
+            if not checked_absent:
+                raise ValueError("Confirm in Campaign Manager that the original ad set does not contain this ad.")
+            remote = linkedin.find_creative(AdsAPI(db, settings, previous, client), previous, row.id)
+            if remote:
+                raise ValueError(f"LinkedIn already has ad {remote} in ad set {previous.budget_id}. Recheck the original promotion.")
+        row.status = "superseded"
+    if job.variant == "optimized" and job.post_id and db.get(Post, job.post_id).style_tags.get("copy_brief") != rule.copy_brief:
+        job.post_id = None
+    job.line_id, job.revision, job.creative_id = line.id, rule.revision, None
+    job.status, job.attempts, job.next_attempt, job.detail = "queued", 0, now(), ""
+    db.flush()
+    authorize(db, settings, job, line)
+    audit(db, actor, "post_promotion_moved", job.id, {"from": previous.id, "to": line.id, "previous_creative": row.id if row else None})
+
+
 def tick(factory, settings):
     if settings.ai_mode != "live" or settings.auth_mode == "dev":
         return
@@ -469,7 +517,7 @@ def tick(factory, settings):
                     job.attempts += 1
                     event("post_promotion_failed", promotion_id=job.id, attempt=job.attempts, error_type=type(exc).__name__)
                     detail = str(exc) if isinstance(exc, ValueError) else "Promotion could not complete. Check the worker log."
-                    if job.attempts >= 5 or isinstance(exc, PromotionHeld):
+                    if job.attempts >= 5 or isinstance(exc, (PromotionHeld, linkedin.LinkedInPlacementError)):
                         result(db, job, "held", detail)
                     else:
                         job.detail = detail[:500]

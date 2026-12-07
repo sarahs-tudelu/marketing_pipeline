@@ -251,6 +251,9 @@ def test_advertising_member_grant_refresh_and_static_token_precedence(db, settin
         settings.app_base_url + "/oauth/linkedin_ads/callback"
     ]
     state = query["state"][0]
+    sponsored = connections.begin(db, settings, "linkedin_ads", "browser", sponsored_posts=True)
+    upgraded = parse_qs(urlsplit(sponsored).query)
+    assert set(upgraded["scope"][0].split()) == set(scopes.split()) | {"w_organization_social"}
     sent = []
 
     def exchange(req):
@@ -279,6 +282,9 @@ def test_advertising_member_grant_refresh_and_static_token_precedence(db, settin
         linkedin.refresh(db, settings, client)
         assert sent[-1]["refresh_token"] == ["renew-ad"]
         db.commit()
+        assert AdsAPI(db, settings, line, client).headers["Authorization"] == "Bearer paid-2"
+        with pytest.raises(connections.OAuthStateError, match="did not grant"):
+            connections.callback(db, settings, "linkedin_ads", upgraded["state"][0], "code", "browser", client)
         assert AdsAPI(db, settings, line, client).headers["Authorization"] == "Bearer paid-2"
         settings.ads_linkedin_token = SecretStr("manual")
         assert AdsAPI(db, settings, line, client).headers["Authorization"] == "Bearer manual"

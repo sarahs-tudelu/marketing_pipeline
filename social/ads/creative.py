@@ -14,7 +14,7 @@ from ..lifecycle import lock_post
 from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post, PostAvailability
 from ..monitoring import alert
 from ..storage import load_assets
-from . import meta_promotions
+from . import linkedin, meta_promotions
 from .data import audit, locked_policy, require_registered
 from .models import AdCreative, AdEvent, AdLine
 from .platforms import PAID_ONLY
@@ -383,7 +383,10 @@ def deliver(db, settings, row, api, actor, *, promotion=None):
     if p.platform == "x":
         trafficking.verify_x_parent(api, line, active=bool(promotion))
     payload = None if p.ad_only else existing_payload(db, api, p, line)
-    budget = api.budget(line, require_active=True) if promotion else api.budget(line, include_paused=line.pool == "event")
+    budget_options = {"require_active": True} if promotion else {"include_paused": line.pool == "event"}
+    if line.network == "linkedin":
+        budget_options["linkedin_media"] = [a.media["mime"] for a in assets]
+    budget = api.budget(line, **budget_options)
     if budget != line.daily_cents:
         raise ValueError(
             f"Reconcile the destination budget first. Studio has ${line.daily_cents / 100:.2f}/day "
@@ -391,6 +394,8 @@ def deliver(db, settings, row, api, actor, *, promotion=None):
         )
     video = None
     media_id = None
+    if line.network == "linkedin" and p.ad_only:
+        linkedin.check_sponsored_scope(db, settings)
     if promotion and p.ad_only:
         if len(assets) != 1:
             raise ValueError("A rewritten paid caption needs a single image or video for this format.")
@@ -434,12 +439,12 @@ def deliver(db, settings, row, api, actor, *, promotion=None):
             "ad-comments:" + row.id,
         )
         db.commit()
-    except Exception:
+    except Exception as exc:
         db.rollback()
         locked_policy(db)
         db.refresh(row)
         meta_refused = line.network == "meta" and (row.status == "reviewed" or row.evidence.get("meta_stage") in {"rejected", "prepared"})
-        if (not attempted or meta_refused) and not row.remote_id:
+        if (not attempted or meta_refused or isinstance(exc, linkedin.LinkedInPlacementError)) and not row.remote_id:
             row.status = "reviewed"
             audit(db, actor, "creative_prepare_failed", row.id)
             db.commit()
