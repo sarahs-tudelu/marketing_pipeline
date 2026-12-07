@@ -7,19 +7,21 @@ from test_runway_media import brief_for
 
 from social import media_studio
 from social.app import create_app
-from social.clip_replace import replace_part, source_job
+from social.clip_replace import auto_regenerate, replace_part, source_job
 from social.clip_replace import replacement as pending_replacement
 from social.config import PLATFORMS, profiles
 from social.db import now
 from social.facts import content_digest
 from social.gate import media_errors, run_gate
-from social.human_review import approve
+from social.human_review import approve, stop
+from social.lifecycle import transition
 from social.media_changes import request_changes
 from social.media_queue import in_progress_count, recent_media_jobs
 from social.media_studio import process_jobs, queue_jobs, resume_job
-from social.models import Account, Asset, MediaJob, Post
+from social.models import Account, Asset, CheckResult, MediaCampaign, MediaJob, Post
 from social.pipeline import generate, publish_due
 from social.scheduler import schedule
+from social.worker import advance_queue
 
 
 def finish(db, settings, jobs):
@@ -29,6 +31,47 @@ def finish(db, settings, jobs):
         process_jobs(db, settings)
         db.expire_all()
     assert all(j.state == "complete" for j in jobs), [(j.platform, j.state, j.error) for j in jobs]
+
+
+def test_campaign_repair_schedules_passing_destinations_and_honors_a_stop(db, settings):
+    brief = brief_for(db, settings, platforms=["facebook", "instagram", "linkedin"])
+    campaign = MediaCampaign(name=brief.campaign, brief=brief.model_dump())
+    db.add(campaign)
+    db.flush()
+    jobs = queue_jobs(db, settings, brief, campaign=campaign)
+    db.commit()
+    finish(db, settings, jobs)
+    posts = {j.platform: db.get(Post, j.post_id) for j in jobs}
+    stopped = posts["instagram"]
+    generate(db, settings, stopped)
+    run_gate(db, settings, stopped)
+    schedule(db, settings, stopped)
+    stop(db, stopped, "operator")
+
+    for attempt in (1, 2):
+        original = posts["facebook"]
+        transition(db, original, "held", "Visual check failed")
+        db.add(CheckResult(post_id=original.id, run_id=str(attempt), name="vision_review", passed=False,
+                           details={"reasons": ["Garbled lettering on the sign."]}))
+        db.commit()
+        revision = auto_regenerate(db, settings, original)
+        assert revision.brief["replaces"]["auto_attempt"] == attempt
+        jobs = [db.get(MediaJob, key) for key in revision.brief["media_destinations"].values()]
+        finish(db, settings, jobs)
+        posts = {j.platform: db.get(Post, j.post_id) for j in jobs}
+        assert posts["instagram"].human_review_required
+        assert not posts["facebook"].human_review_required and not posts["linkedin"].human_review_required
+
+    settings.auto_advance = False
+    advance_queue(db, settings)
+    assert posts["facebook"].status == posts["linkedin"].status == "draft"
+    settings.auto_advance = True
+    advance_queue(db, settings)
+    assert posts["instagram"].status == "awaiting_review"
+    assert posts["facebook"].status == posts["linkedin"].status == "scheduled"
+    facebook = posts["facebook"]
+    publish_due(db, settings, at=facebook.scheduled_at)
+    assert facebook.status == "published" and facebook.dry_run
 
 
 def test_one_video_three_independently_reviewable_posts(db, settings, house_logo):

@@ -91,6 +91,15 @@ def share_revision(db, post, created, actor):
                      if k not in {"media_destinations", "media_owner_id", "rendition_of_job_id"}}
     if not member:
         return
+
+    # Capture each destination's review policy before putting its old version on hold.
+    def revision_workflow(original):
+        if not created.brief["replaces"].get("auto_attempt"):
+            return "immediate"
+        db.refresh(original, ["human_review_required", "ad_only"])
+        return "immediate" if original.human_review_required or original.ad_only else "automatic"
+
+    created.brief = created.brief | {"workflow": revision_workflow(post)}
     peers = db.scalars(select(Post).join(MediaJob, MediaJob.post_id == Post.id).where(
         occurrence_jobs(db, member), Post.id != post.id,
         Post.status.in_(UNPUBLISHED_STATES), Post.id.not_in(possible_delivery_requests())
@@ -108,6 +117,7 @@ def share_revision(db, post, created, actor):
         require_unpublished(db, peer)
         if replacement(db, peer):
             raise ValueError("Another revision is already in progress for this idea. Open its current media job.")
+        workflow = revision_workflow(peer)
         peer.human_review_required = True
         peer.human_approved_digest = peer.approved_digest = ""
         peer.scheduled_at = peer.next_attempt_at = None
@@ -117,7 +127,7 @@ def share_revision(db, post, created, actor):
             platform=peer.platform, campaign_id=created.campaign_id,
             batch_key=created.batch_key.rsplit(":", 1)[0] + ":" + peer.platform,
             brief={"platforms": [peer.platform], "campaign": peer.campaign, "kind": peer.kind,
-                   "ad_only": peer.ad_only, "workflow": "immediate",
+                   "ad_only": peer.ad_only, "workflow": workflow,
                    "replaces": created.brief["replaces"] | {"post_id": peer.id}}, state="waiting_media",
         )
         db.add(destination)

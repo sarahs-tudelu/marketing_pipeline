@@ -153,8 +153,10 @@ def test_review_uses_the_published_caption_editor(db, settings, post):
 
 
 @pytest.mark.parametrize('automated', [False, True])
-def test_media_origin_controls_human_review(db, settings, automated):
-    brief = brief_for(db, settings, workflow='immediate')
+@pytest.mark.parametrize('uploaded', [False, True])
+def test_media_origin_controls_human_review(db, settings, assets, automated, uploaded):
+    brief = brief_for(db, settings, workflow='immediate', as_uploaded=uploaded,
+                      reference_ids=[assets[0].id] if uploaded else [])
     campaign = None
     if automated:
         campaign = MediaCampaign(name='Recurring', brief=brief.model_dump())

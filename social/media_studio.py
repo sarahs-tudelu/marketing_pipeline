@@ -420,9 +420,9 @@ def queue_jobs(db, settings, brief, *, campaign=None, sequence=0, snapshot=None)
     brief = CreativeBrief.model_validate(brief)
     live = any(settings.wants_live(p, db.get(Account, p)) for p in brief.platforms)
     sources = validate_sources(db, brief, live=live)
-    if brief.as_uploaded:
-        return _queue_uploaded(db, settings, brief, snapshot, live=live)
     batch = f"{campaign.id}:{sequence}" if campaign else uid()
+    if brief.as_uploaded:
+        return _queue_uploaded(db, settings, brief, snapshot, campaign, batch, live=live)
     platform_profiles = profiles(settings)
     video = brief.operation in {"video", "video_edit"} or brief.real_format == "video" or "tiktok" in brief.platforms
     platform = render_platform(brief.platforms, platform_profiles, video=video)
@@ -720,9 +720,8 @@ def _real_values(db, settings, brief, values, real, platform, profile, batch, st
     return values
 
 
-def _queue_uploaded(db, settings, brief, snapshot, *, live=False):
+def _queue_uploaded(db, settings, brief, snapshot, campaign, batch, *, live=False):
     """Prepare the uploaded master once, keeping a binding for each destination."""
-    batch = uid()
     # A video ends on the logo. The app's ambient music replaces its sound when chosen, and is
     # added anyway when the video turns out to be silent.
     logo = ending_logo(db, brief, live=live) if brief.operation == "video" else None
@@ -750,14 +749,8 @@ def _queue_uploaded(db, settings, brief, snapshot, *, live=False):
             "ambient_track_id": tracks[0].id if tracks else "",
             "fallback_ambient_style": style,
         }
-        job = MediaJob(
-            batch_key=f"{batch}:{platform}",
-            platform=platform,
-            brief=values,
-            state="planned" if brief.workflow == "next" else "queued",
-            source_asset_ids=brief.reference_ids + brief.audio_reference_ids,
-        )
-        db.add(job)
+        job = _add_job(db, brief, campaign, batch, platform, values)
+        job.source_asset_ids = brief.reference_ids + brief.audio_reference_ids
         result.append(job)
     platform = render_platform(brief.platforms, platform_profiles, video=brief.operation == "video")
     bind_destinations(db, next(j for j in result if j.platform == platform), result)
@@ -1277,6 +1270,12 @@ def _bind_post(db, job, result):
             # The shared master can belong to another platform with a different caption brief.
             job.brief = brief = brief | {"kind": held.kind, "campaign": held.campaign,
                                          "facts_id": held.facts_id, "product": held.product}
+        automatic = bool(job.campaign_id)
+        if replaced:
+            automatic = bool(
+                held and held.status == "held" and replaced.get("auto_attempt") and brief.get("workflow") == "automatic"
+            )
+        ad_only = bool(brief.get("ad_only") or (held and held.ad_only))
         post = draft(
             db,
             job.platform,
@@ -1286,8 +1285,8 @@ def _bind_post(db, job, result):
             brief["product"],
             brief["kind"],
             commit=False,
-            human_review_required=bool(replaced or brief.get("ad_only")) or not job.campaign_id,
-            ad_only=bool(brief.get("ad_only") or (held and held.ad_only)),
+            human_review_required=ad_only or not automatic,
+            ad_only=ad_only,
         )
         if held and held.ad_only:
             post.style_tags = dict(held.style_tags or {})
