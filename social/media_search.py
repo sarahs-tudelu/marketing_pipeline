@@ -16,9 +16,9 @@ import httpx
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from .ai.structured import response_json, strict_schema
 from .library import drive_search_text
 from .models import Asset, Control
-from .real_edit import _strict
 from .real_sources import _cleared, _product_rank, real_asset
 
 LIBRARY_LIMIT = 2000  # Newest real files considered.
@@ -225,7 +225,7 @@ def word_rank(idea, records, want="any"):
 
 
 def model_rank(settings, idea, records, want="any"):
-    from .providers import OpenAI, parse_json
+    from .providers import OpenAI
 
     post = {"video": "video", "photo": "photo"}.get(want, "video or photo")
     content = RANK_INSTRUCTIONS + " Input: " + json.dumps({"idea": idea, "post": post, "files": records})
@@ -241,7 +241,7 @@ def model_rank(settings, idea, records, want="any"):
                         "type": "json_schema",
                         "name": "media_search",
                         "strict": True,
-                        "schema": _strict(SearchResult.model_json_schema()),
+                        "schema": strict_schema(SearchResult.model_json_schema()),
                     }
                 },
                 "max_output_tokens": 2500,
@@ -249,14 +249,7 @@ def model_rank(settings, idea, records, want="any"):
         )
     if result.get("status") != "completed":
         raise ValueError("The library search didn't finish. Plan the idea again.")
-    answer = "".join(
-        p["text"]
-        for o in result.get("output", [])
-        if o.get("type") == "message"
-        for p in o.get("content", [])
-        if p.get("type") == "output_text"
-    )
-    return SearchResult.model_validate(parse_json(answer))
+    return SearchResult.model_validate(response_json(result))
 
 
 def shortlist(idea, records):

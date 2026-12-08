@@ -10,6 +10,7 @@ import httpx
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from .ai.structured import response_json
 from .db import now
 from .storage import storage
 
@@ -120,7 +121,7 @@ def ensure_visual_summary(db, settings, asset):
         basis, timestamps, limitations = "fixture", [], []
         model = "fixture/visual-summary-v1"
     else:
-        from .providers import OpenAI, parse_json
+        from .providers import OpenAI
 
         store = storage(settings)
         try:
@@ -178,14 +179,7 @@ def ensure_visual_summary(db, settings, asset):
             )
         if response.get("status") != "completed":
             raise ValueError("Visual summary was incomplete; resume the saved output to retry")
-        text = "".join(
-            part["text"]
-            for output in response.get("output", [])
-            if output.get("type") == "message"
-            for part in output.get("content", [])
-            if part.get("type") == "output_text"
-        )
-        result = VisualSummary.model_validate(parse_json(text))
+        result = VisualSummary.model_validate(response_json(response))
         if not result.summary.strip():
             raise ValueError("The visual summary was empty")
         model = settings.openai_vision_model

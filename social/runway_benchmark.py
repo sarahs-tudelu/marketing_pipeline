@@ -19,6 +19,7 @@ import portalocker
 from PIL import Image, ImageDraw
 from sqlalchemy import select
 
+from .ai.structured import response_json
 from .config import Settings
 from .db import Base, make_engine, now, sessions
 from .models import Asset, CheckResult, MediaJob, Post
@@ -177,7 +178,7 @@ class MeasuredRunway(Runway):
 
 
 def strict_vision(settings, prompt, records, schema):
-    from .providers import OpenAI, parse_json
+    from .providers import OpenAI
     from .reference_grounding import read_reference
     from .visual_context import visual_inputs
 
@@ -194,9 +195,7 @@ def strict_vision(settings, prompt, records, schema):
         })
     if result.get("status") != "completed":
         raise ValueError("Benchmark visual diagnosis did not finish")
-    answer = "".join(c["text"] for o in result.get("output", []) if o.get("type") == "message"
-                     for c in o.get("content", []) if c.get("type") == "output_text")
-    return parse_json(answer)
+    return response_json(result)
 
 
 def additional_references(db, settings, job, ids, journal):

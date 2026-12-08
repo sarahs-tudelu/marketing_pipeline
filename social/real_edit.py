@@ -26,6 +26,7 @@ from botocore.exceptions import ClientError
 from PIL import Image, ImageFilter, ImageOps
 from pydantic import BaseModel, Field, model_validator
 
+from .ai.structured import response_json, strict_schema
 from .db import now
 from .idea_plan import END_CARD_SECONDS
 from .library import drive_search_text
@@ -533,22 +534,6 @@ def _nothing(plan, *, video=False):
     return "No real photo fits this post. Add photos of completed projects to the asset library."
 
 
-def _strict(schema):
-    """OpenAI's strict JSON schema: every object closed, every field required, no defaults."""
-    if isinstance(schema, dict):
-        if "properties" in schema:
-            schema["additionalProperties"] = False
-            schema["required"] = list(schema["properties"])
-            for field in schema["properties"].values():
-                field.pop("default", None)
-        for value in schema.values():
-            _strict(value)
-    elif isinstance(schema, list):
-        for value in schema:
-            _strict(value)
-    return schema
-
-
 def _candidate_preview(settings, asset):
     data = _read(settings, asset)
     photo = asset.media["mime"].startswith("image/")
@@ -586,7 +571,7 @@ def ask_planner(
     holds an admin's change request and the previous edit it changes.
     """
     from .audio_review import observe_audio
-    from .providers import OpenAI, Providers, parse_json
+    from .providers import OpenAI, Providers
 
     bites = []
     for sound in sounds:
@@ -645,7 +630,7 @@ def ask_planner(
                         "type": "json_schema",
                         "name": "real_media_edit",
                         "strict": True,
-                        "schema": _strict(RealEditPlan.model_json_schema()),
+                        "schema": strict_schema(RealEditPlan.model_json_schema()),
                     }
                 },
                 "max_output_tokens": 3000,
@@ -653,14 +638,7 @@ def ask_planner(
         )
     if result.get("status") != "completed":
         raise ValueError("The edit planner didn't finish. Resume the job to plan the edit again.")
-    answer = "".join(
-        p["text"]
-        for o in result.get("output", [])
-        if o.get("type") == "message"
-        for p in o.get("content", [])
-        if p.get("type") == "output_text"
-    )
-    plan = RealEditPlan.model_validate(parse_json(answer))
+    plan = RealEditPlan.model_validate(response_json(result))
     plan.items = [item for item in plan.items if item.asset_id in shown]
     return plan
 
@@ -906,7 +884,7 @@ def soundtrack(plan, clips, has_sound, bites, footage, card):
 
 def video_post(settings, plan, media, bites, width, height, logo, card, ambient, seed):
     """MP4 bytes and sound tags: the clips in order with their edits, the sound, then the logo."""
-    from .media_studio import ambient_sound
+    from .platform_media import ambient_sound
 
     clips, transforms, sounding = [], [], []
     for item in plan.items:
@@ -943,7 +921,7 @@ def real_copy(db, settings, job):
     """Render the saved edit into a platform-ready company asset linked to everything it was made from."""
     from .config import profiles
     from .gate import media_errors
-    from .media_studio import music_asset, real_ambient
+    from .platform_media import music_asset, real_ambient
 
     brief = job.brief
     saved = brief["real_edit"]

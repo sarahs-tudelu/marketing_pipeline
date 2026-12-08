@@ -187,6 +187,17 @@ Use **Post performance** in Social Studio or `tudelu analytics`. Metrics are pla
 
 ## Configuration and development
 
+### Where to find the code
+
+| Area | Starting point |
+| --- | --- |
+| Studio web app | [Application startup and page rendering](social/app.py) and [routes grouped by feature](social/web/) |
+| Post composition and review actions | [Shared form and API actions](social/post_actions.py) |
+| Media jobs | [Brief and source validation](social/creative_brief.py), [batch planning](social/media_planning.py), [worker processing](social/media_studio.py), and [platform renditions](social/platform_media.py) |
+| AI providers | [Provider selection and offline fixtures](social/providers.py) and [provider clients, response parsing and review models](social/ai/) |
+
+### Development checks
+
 [`.env.example`](.env.example) lists every environment variable with comments. [Configuration reference](docs/configuration.md) lists defaults and profile fields. [Platform verification](docs/platform-verification.md) records current official references, conflicts and supported API flows. The source contains no real tokens or product claims.
 
 Run `pytest`, `ruff check social tests migrations`, and `alembic check`. Tests use mocked HTTP, local fixtures and temporary databases. The end-to-end test actively forbids network requests. Live accounts, credentials, scopes, app-review approvals and production S3/SMTP are intentionally untested until provided.

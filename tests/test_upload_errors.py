@@ -91,7 +91,7 @@ def test_upload_other_failures_are_sanitized(db, settings, monkeypatch, error, h
     def fail(*args, **kwargs):
         raise error
 
-    monkeypatch.setattr("social.app.ingest", fail)
+    monkeypatch.setattr("social.web.assets.ingest", fail)
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         response = upload(client, seed_media()[1])
     assert response.status_code == 503 and hint in response.text

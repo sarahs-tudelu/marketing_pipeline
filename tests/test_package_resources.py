@@ -64,8 +64,14 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from social import reference_grounding as refs
 from social.ads.research import allocation_instructions
+from social.ai.openai import OpenAI
+from social.app import create_app
 from social.product_rules import VisualGuidance
+from social.providers import OpenAI as selected_client
+from social.web import posts
 assert Path(refs.__file__).is_relative_to(Path(sys.argv[1]))
+assert Path(posts.__file__).is_relative_to(Path(sys.argv[1]))
+assert callable(create_app) and selected_client is OpenAI
 guidance = VisualGuidance.model_validate(refs.reference_config('visual-guidance.builder.yaml'))
 catalog = refs.reference_config('website-product-references.yaml')
 assert any(p.product_id == 'canopies' for p in guidance.products)

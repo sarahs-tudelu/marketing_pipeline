@@ -15,6 +15,7 @@ from copy import deepcopy
 import httpx
 from pydantic import BaseModel
 
+from .ai.structured import response_json, strict_schema
 from .clip_replace import failed_check, failed_vision, parts, replace_parts, replacement, source_job
 from .config import REAL_MEDIA_ONLY, profiles
 from .db import uid
@@ -248,8 +249,7 @@ def fixture_changes(text, listed):
 
 
 def ask_changes(settings, text, listed):
-    from .providers import OpenAI, parse_json
-    from .real_edit import _strict
+    from .providers import OpenAI
 
     records = [
         {
@@ -276,7 +276,7 @@ def ask_changes(settings, text, listed):
                         "type": "json_schema",
                         "name": "media_changes",
                         "strict": True,
-                        "schema": _strict(PartChanges.model_json_schema()),
+                        "schema": strict_schema(PartChanges.model_json_schema()),
                     }
                 },
                 "max_output_tokens": 4000,
@@ -284,11 +284,4 @@ def ask_changes(settings, text, listed):
         )
     if result.get("status") != "completed":
         raise ValueError("Reading your changes didn't finish. Try again; nothing was generated.")
-    answer = "".join(
-        p["text"]
-        for o in result.get("output", [])
-        if o.get("type") == "message"
-        for p in o.get("content", [])
-        if p.get("type") == "output_text"
-    )
-    return PartChanges.model_validate(parse_json(answer))
+    return PartChanges.model_validate(response_json(result))

@@ -16,6 +16,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 
+from .ai.structured import response_json
 from .architectural_scale import PLANNING, SCALE_SYSTEMS, ScaleAnchor
 from .db import now
 from .facts import Facts
@@ -365,7 +366,7 @@ def video_reference_frame(db, settings, job, original):
 
 
 def select_reference(settings, records, context):
-    from .providers import OpenAI, parse_json
+    from .providers import OpenAI
 
     # Leave room for the mandatory product cues in the final 1,000-unit prompt.
     scene_budget = 310 if finish_and_scale_cue(context.get("system", "")) else 350
@@ -567,14 +568,7 @@ def select_reference(settings, records, context):
         )
     if result.get("status") != "completed":
         raise ValueError("Product reference review did not finish. Resume before generating the scene.")
-    answer = "".join(
-        p["text"]
-        for o in result.get("output", [])
-        if o.get("type") == "message"
-        for p in o.get("content", [])
-        if p.get("type") == "output_text"
-    )
-    result = parse_json(answer)
+    result = response_json(result)
     try:
         choice = Selection.model_validate(result)
     except ValidationError as exc:

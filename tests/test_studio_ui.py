@@ -359,7 +359,7 @@ def test_background_post_progress_disables_actions_and_updates_result(db, settin
     facts = load_facts(db, settings.facts_path)
     post = draft(db, "linkedin", "Background progress", [assets[0].id], facts.id, product="demo")
     busy = True
-    monkeypatch.setattr("social.app.post_processing", lambda *args: busy)
+    monkeypatch.setattr("social.lifecycle.post_processing", lambda *args: busy)
 
     async def exercise(client):
         nonlocal busy

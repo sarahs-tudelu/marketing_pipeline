@@ -7,6 +7,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, StrictBool
 
+from .ai.structured import response_json
 from .architectural_scale import REVIEW as SCALE_REVIEW
 from .architectural_scale import SCALE_SYSTEMS
 from .db import now
@@ -88,7 +89,7 @@ def earlier_defects(plan):
 
 
 def review_scene(settings, plan, guidance, scene):
-    from .providers import OpenAI, parse_json
+    from .providers import OpenAI
 
     scale_review = "Use not_comparable for scale_verdict and leave scale_observation empty."
     if plan.get("system") in SCALE_SYSTEMS:
@@ -205,14 +206,7 @@ def review_scene(settings, plan, guidance, scene):
         raise ValueError(
             "Scene review did not finish. Resume to review the saved scene without regenerating it."
         )
-    answer = "".join(
-        p["text"]
-        for o in result.get("output", [])
-        if o.get("type") == "message"
-        for p in o.get("content", [])
-        if p.get("type") == "output_text"
-    )
-    check = SceneCheck.model_validate(parse_json(answer))
+    check = SceneCheck.model_validate(response_json(result))
     if plan.get("system") in SCALE_SYSTEMS and check.scale_verdict == "mismatch":
         detail = check.scale_observation.strip() or plan.get("scale_cue") or "Check the member against its visible landmark."
         reason = f"{SCALE_RULE}: visible scale mismatch. {detail}"

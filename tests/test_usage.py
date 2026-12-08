@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from social import usage
-from social.app import create_app, money
+from social.app import compact, create_app, money
 from social.db import now
 from social.facts import load_facts
 from social.media_studio import process_jobs
@@ -207,3 +207,9 @@ def test_web_requests_save_the_ai_requests_they_made(db, settings):
 
 def test_money_reads_well_at_every_size():
     assert [money(v) for v in (None, 0, 0.0421, 12.345, 4321.9)] == ["—", "$0.00", "$0.042", "$12.35", "$4,322"]
+
+
+def test_compact_counts_keep_the_correct_magnitude():
+    assert [compact(v) for v in (None, 9999, 10_000, -12_900, 999_000, 4_200_000, 1_000_000_000)] == [
+        "—", "9,999", "10K", "-12.9K", "999K", "4.2M", "1B",
+    ]

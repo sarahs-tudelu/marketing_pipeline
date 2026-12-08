@@ -324,14 +324,24 @@ class Profile(BaseModel):
 
 def platform_profile(settings, platform):
     if platform in PLATFORMS:
-        return profiles(settings)[platform]
+        return _configured_profiles(settings)[platform].model_copy(deep=True)
     from .ads.console import profile
 
     return profile(platform)
 
 
 def profiles(settings: Settings) -> dict[str, Profile]:
-    raw = yaml.safe_load(settings.profiles_path.read_text(encoding="utf-8"))
+    return {name: profile.model_copy(deep=True) for name, profile in _configured_profiles(settings).items()}
+
+
+def _configured_profiles(settings):
+    # Key the cache by content so edits take effect even when the file timestamp is unchanged.
+    return _parse_profiles(settings.profiles_path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=4)
+def _parse_profiles(document):
+    raw = yaml.safe_load(document)
     result = {p: Profile.model_validate(raw[p]) for p in PLATFORMS}
     # These ceilings cannot be loosened via a YAML typo.
     ceilings = {"instagram": 49, "tiktok": 4, "x": 50, "linkedin": 10, "facebook": 10, "pinterest": 10}
@@ -344,8 +354,8 @@ def profiles(settings: Settings) -> dict[str, Profile]:
         "facebook": 5000,
         "pinterest": 500,
     }
+    max_assets = {"instagram": 10, "tiktok": 1, "x": 4, "linkedin": 9, "facebook": 1, "pinterest": 1}
     for name, profile in result.items():
-        max_assets = {"instagram": 10, "tiktok": 1, "x": 4, "linkedin": 9, "facebook": 1, "pinterest": 1}
         formats = {"image/jpeg"} if name == "instagram" else {"image/jpeg", "image/png"}
         minimum = 360 if name == "tiktok" else 320
         # Pinterest takes images up to 20 MB, tall 2:3 Pins and videos of at least 4 seconds.

@@ -9,7 +9,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import select
 
-from social import media_studio
+from social import media_studio, website_context
 from social.adapters import ADAPTERS
 from social.facts import save_facts
 from social.media_studio import CreativeBrief, WebsiteContextError, replenish_campaigns, website_snapshot
@@ -22,7 +22,7 @@ HTML = b'<meta name="description" content="Architectural systems"><p>Pergolas</p
 def website(monkeypatch):
     client_type = httpx.Client
     requests, pauses, responses = [], [], []
-    monkeypatch.setattr(media_studio, "time", SimpleNamespace(time=time.time, sleep=pauses.append))
+    monkeypatch.setattr(website_context, "time", SimpleNamespace(time=time.time, sleep=pauses.append))
 
     def install(handler):
         def respond(request):
@@ -30,7 +30,7 @@ def website(monkeypatch):
             response = handler(request, len(requests))
             responses.append(response)
             return response
-        monkeypatch.setattr(media_studio.httpx, "Client", lambda **options: client_type(
+        monkeypatch.setattr(website_context.httpx, "Client", lambda **options: client_type(
             transport=httpx.MockTransport(respond), **options,
         ))
         return requests, pauses, responses

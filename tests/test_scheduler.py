@@ -2,10 +2,28 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from social.config import Profile, profiles
+from social.config import Profile, platform_profile, profiles
 from social.gate import run_gate
 from social.scheduler import in_window, permitted, schedule
+
+
+def test_profile_reads_are_independent_and_pick_up_file_edits(settings, tmp_path):
+    path = tmp_path / "profiles.yaml"
+    document = yaml.safe_load(settings.profiles_path.read_text(encoding="utf-8"))
+    settings.profiles_path = path
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    original_window = list(platform_profile(settings, "x").windows[0])
+    profiles(settings)["x"].windows[0].clear()
+    assert platform_profile(settings, "x").windows[0] == original_window
+    document["x"]["tone"] = "A revised tone"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    assert platform_profile(settings, "x").tone == "A revised tone"
+    document["x"]["hard_cap"] = 999
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    with pytest.raises(ValueError):
+        profiles(settings)
 
 
 def record(at, platform="linkedin", campaign="other", status="published", kind="non_promotional"):

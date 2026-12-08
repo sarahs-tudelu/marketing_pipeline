@@ -234,7 +234,7 @@ def test_live_edit_submits_only_the_saved_30_second_input(db, settings, monkeypa
 def test_configured_lower_platform_duration_is_enforced_before_generation(db, settings, monkeypatch):
     p = profiles(settings)
     p['linkedin'] = p['linkedin'].model_copy(update={'max_duration': 60})
-    monkeypatch.setattr('social.media_studio.profiles', lambda _: p)
+    monkeypatch.setattr('social.media_planning.profiles', lambda _: p)
     with pytest.raises(ValueError, match='at most 60'):
         queue_jobs(db, settings, brief(db, settings))
 

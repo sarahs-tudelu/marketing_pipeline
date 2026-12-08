@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from test_runway_media import brief_for
@@ -240,12 +241,13 @@ def test_resume_after_destination_failure_uses_saved_master_without_duplicate_po
     assert set(db.scalars(select(Post.id))) == {j.post_id for j in jobs}
 
 
-def test_incompatible_image_size_reuses_generated_source(db, settings, monkeypatch):
-    configured = profiles(settings)
-    configured["facebook"] = configured["facebook"].model_copy(update={"image_height": 1350})
+def test_incompatible_image_size_reuses_generated_source(db, settings, tmp_path):
+    document = yaml.safe_load(settings.profiles_path.read_text(encoding="utf-8"))
+    document["facebook"]["image_height"] = 1350
     for platform in ("linkedin", "x"):
-        configured[platform] = configured[platform].model_copy(update={"image_min_ratio": 1})
-    monkeypatch.setattr(media_studio, "profiles", lambda _: configured)
+        document[platform]["image_min_ratio"] = 1
+    settings.profiles_path = tmp_path / "platforms.yaml"
+    settings.profiles_path.write_text(yaml.safe_dump(document), encoding="utf-8")
     jobs = queue_jobs(
         db, settings, brief_for(db, settings, platforms=["instagram", "facebook", "linkedin", "x"])
     )
@@ -258,7 +260,7 @@ def test_incompatible_image_size_reuses_generated_source(db, settings, monkeypat
     assert len(instagram.task_history) == 1 and not linkedin.task_history
     assert linkedin.source_asset_ids == instagram.source_asset_ids
     output = db.get(Asset, linkedin.output_asset_id)
-    assert not media_errors([output], configured["linkedin"], "linkedin")
+    assert not media_errors([output], profiles(settings)["linkedin"], "linkedin")
     assert source_job(db, db.get(Post, linkedin.post_id)).id == instagram.id
 
 

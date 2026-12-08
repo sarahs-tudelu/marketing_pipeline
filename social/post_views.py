@@ -115,3 +115,7 @@ def published_groups(db, campaign_id=None):
     for post in db.execute(query):
         groups[delivery_group(post)].setdefault(post.platform, []).append(post)
     return groups
+
+
+def queue_location(request):
+    return list_location("media-queue", request.query_params.get("campaign_id"))

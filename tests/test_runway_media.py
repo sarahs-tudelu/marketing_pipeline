@@ -8,9 +8,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from social.app import create_app
+from social.creative_brief import validate_sources
 from social.db import now
 from social.facts import load_facts
 from social.gate import media_errors
@@ -41,6 +42,35 @@ def wave_bytes():
         wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
         wav.writeframes(b"\0\0" * 48000 * 3)
     return output.getvalue()
+
+
+def test_reference_validation_batches_reads_and_preserves_order(db, settings, assets, house_logo):
+    ids = [house_logo.id, assets[0].id, house_logo.id]
+    brief = brief_for(db, settings, reference_ids=ids)
+    db.commit()
+    db.expunge_all()
+    asset_queries = []
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT") and "FROM assets" in statement:
+            asset_queries.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count_reads)
+    try:
+        assert [a.id for a in validate_sources(db, brief)] == ids[:2]
+    finally:
+        event.remove(engine, "before_cursor_execute", count_reads)
+    assert len(asset_queries) == 1
+
+
+def test_queue_refuses_a_removed_explicit_logo(db, settings, house_logo):
+    brief = brief_for(db, settings, operation="video", end_card_asset_id=house_logo.id, duration=10)
+    house_logo.removed_at = now()
+    db.commit()
+    with pytest.raises(ValueError, match="deleted from the asset library"):
+        queue_jobs(db, settings, brief)
+    assert db.scalar(select(MediaJob.id)) is None
 
 
 @pytest.mark.parametrize(
