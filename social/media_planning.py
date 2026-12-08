@@ -7,7 +7,7 @@ from datetime import timedelta
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from .config import REAL_MEDIA_ONLY, profiles
+from .config import REAL_MEDIA_ONLY, VIDEO_ONLY, platform_name, profiles
 from .creative_brief import REFERENCE_TYPES, CreativeBrief, ending_logo, validate_sources
 from .db import now, uid
 from .idea_plan import END_CARD_SECONDS, MIN_CLIP_SECONDS, campaign_video_signals
@@ -60,7 +60,8 @@ def queue_jobs(db, settings, brief, *, campaign=None, sequence=0, snapshot=None)
     if brief.as_uploaded:
         return _queue_uploaded(db, settings, brief, snapshot, campaign, batch, live=live)
     platform_profiles = profiles(settings)
-    video = brief.operation in {"video", "video_edit"} or brief.real_format == "video" or "tiktok" in brief.platforms
+    video = (brief.operation in {"video", "video_edit"} or brief.real_format == "video"
+             or bool(VIDEO_ONLY & set(brief.platforms)))
     platform = render_platform(brief.platforms, platform_profiles, video=video, shapes=requested_shapes(brief.prompt))
     values = _media_brief(db, settings, brief, sources, live, batch, platform, campaign, sequence, snapshot)
     jobs = []
@@ -137,7 +138,8 @@ def _media_brief(db, settings, brief, sources, live, batch, platform, campaign=N
     edit_sources = [a for a in campaign_media if a.media["mime"].startswith("video/")
                     and a.media["duration"] >= footage and scores[a.id] == best_score]
     signals = campaign_video_signals(brief.prompt) if brief.operation == "mixed" else {}
-    video_requested = signals.get("video") or ("tiktok" in brief.platforms and brief.operation in {"mixed", "real"})
+    video_requested = signals.get("video") or (
+        bool(VIDEO_ONLY & set(brief.platforms)) and brief.operation in {"mixed", "real"})
     platform_profiles = profiles(settings)
     profile = platform_profiles[platform]
     recent = _recent_choices(db, platform)
@@ -171,7 +173,7 @@ def _media_brief(db, settings, brief, sources, live, batch, platform, campaign=N
         if edit_sources and (not video_requested or signals["edit"]):
             # A Runway re-render of an uploaded video is AI media too.
             options.append("video_edit")
-        if platform == "tiktok" or video_requested:
+        if platform in VIDEO_ONLY or video_requested:
             options = [v for v in options if v != "image"]
         if real and (drive_only or sequence % 2 == 0):
             operation = "real"
@@ -379,8 +381,9 @@ def _queue_uploaded(db, settings, brief, snapshot, campaign, batch, *, live=Fals
         profile = platform_profiles[platform]
         if brief.operation == "video" and brief.duration > profile.max_duration:
             raise ValueError(f"{platform}: choose a duration of at most {profile.max_duration:g} seconds")
-        if brief.operation == "image" and platform == "tiktok":
-            raise ValueError("TikTok requires video; untick TikTok to post a photo")
+        if brief.operation == "image" and platform in VIDEO_ONLY:
+            name = platform_name(platform)
+            raise ValueError(f"{name} requires video; untick {name} to post a photo")
         values = brief.model_dump() | {
             "platforms": [platform],
             "generation_prompt": "",

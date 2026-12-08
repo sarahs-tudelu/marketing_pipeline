@@ -13,7 +13,7 @@
   </div>
   {% if ads.report.data.issue %}<div class="banner" role="status"><b>Proposals on hold</b><span>{{ ads.report.data.issue }}</span></div>{% endif %}
   {% set flagged = [] %}{% for key, flags in ads.report.data.flags.items() %}{% for flag in flags %}{% set _ = flagged.append((key, flag)) %}{% endfor %}{% endfor %}
-  {% if flagged %}<div class="banner" role="status"><b>Line alerts</b><ul class="ads-list">{% for key, flag in flagged %}<li>{{ lines_by_id[key].platform|platform if key in lines_by_id else key }} · {{ lines_by_id[key].report_id if key in lines_by_id else '' }}: {{ flag }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if flagged %}<div class="banner" role="status"><b>Line alerts</b><ul class="ads-list">{% for key, flag in flagged %}<li>{{ lines_by_id[key].platform|ad_platform if key in lines_by_id else key }} · {{ lines_by_id[key].report_id if key in lines_by_id else '' }}: {{ flag }}</li>{% endfor %}</ul></div>{% endif %}
   {% endif %}
   <div class="ads-table">
   <table><thead><tr><th>Advertising line</th><th>Measured · 28 mature days</th><th>Model estimate</th><th>Daily budget</th><th>Decision</th></tr></thead><tbody>
@@ -63,19 +63,19 @@
     {% if review %}<span>Reviewed by <b>{{ 'Claude agent' if review.review_mode == 'agent' else 'planner (no AI review)' }}</b></span>{% endif %}
   </div>
   {% if plan.data_health.issues or pace.lines_above_twice_current_daily_budget %}<ul class="ads-list">
-    {% for issue in plan.data_health.issues %}<li><b>{{ networks.get(issue.platform, issue.platform|platform) }}</b>: {{ issue.issue }}</li>{% endfor %}
-    {% for line_id in pace.lines_above_twice_current_daily_budget %}{% set l = lines_by_id.get(line_id) %}<li><b>{{ l.platform|platform if l else line_id }}{% if l %} · {{ l.report_id }}{% endif %}</b>: spent more than twice its daily budget yesterday.</li>{% endfor %}
+    {% for issue in plan.data_health.issues %}<li><b>{{ networks.get(issue.platform, issue.platform|ad_platform) }}</b>: {{ issue.issue }}</li>{% endfor %}
+    {% for line_id in pace.lines_above_twice_current_daily_budget %}{% set l = lines_by_id.get(line_id) %}<li><b>{{ l.platform|ad_platform if l else line_id }}{% if l %} · {{ l.report_id }}{% endif %}</b>: spent more than twice its daily budget yesterday.</li>{% endfor %}
   </ul>{% endif %}
   {% if ads.report and ads.report.narrative %}<details><summary>Weekly analysis</summary><p class="idea-quote">{{ ads.report.narrative }}</p></details>{% endif %}
   {% if review and review.allocation_summary %}
   <h3>Budget shares by network · 28 mature days</h3>
   <div class="ads-table"><table><thead><tr><th>Network</th><th>Share of spend</th><th>Share of qualified leads</th><th>Budget share now</th><th>{{ 'Share after selected changes' if review.review_mode == 'agent' else 'Proposed budget share' }}</th><th>CRM leads per platform conversion</th></tr></thead><tbody>
-  {% for n in review.allocation_summary %}<tr><td>{{ networks.get(n.network, n.network|platform) }}</td><td class="num">{{ pct(n.spend_share, 1) }}</td><td class="num">{{ pct(n.qualified_lead_share, 1) }}</td><td class="num">{{ pct(n.budget_share_before, 1) }}</td><td class="num">{{ pct(n.get('reviewed_budget_share') if review.review_mode == 'agent' else n.proposed_budget_share, 1) }}</td><td class="num">{{ "%.2f"|format(n.crm_to_reported_ratio) if n.crm_to_reported_ratio is not none else '—' }}</td></tr>{% endfor %}
+  {% for n in review.allocation_summary %}<tr><td>{{ networks.get(n.network, n.network|ad_platform) }}</td><td class="num">{{ pct(n.spend_share, 1) }}</td><td class="num">{{ pct(n.qualified_lead_share, 1) }}</td><td class="num">{{ pct(n.budget_share_before, 1) }}</td><td class="num">{{ pct(n.get('reviewed_budget_share') if review.review_mode == 'agent' else n.proposed_budget_share, 1) }}</td><td class="num">{{ "%.2f"|format(n.crm_to_reported_ratio) if n.crm_to_reported_ratio is not none else '—' }}</td></tr>{% endfor %}
   </tbody></table></div>
   <details><summary>Reading network shares</summary><p>Shares cover the 28 mature days. A network whose share of leads is larger than its share of spend brings in leads more cheaply than average. A sudden change in CRM leads per platform conversion often means tracking broke rather than performance changed.</p></details>
   {% endif %}
   {% if review %}
-  {% if review.watchlist %}<h3>Watchlist</h3><ul class="ads-list">{% for item in review.watchlist %}{% set l = lines_by_id.get(item.entity_id) %}<li><b>{{ (l.platform|platform ~ ' · ' ~ l.report_id) if l else item.entity_id }}</b>: {{ item.reason }}</li>{% endfor %}</ul>{% endif %}
+  {% if review.watchlist %}<h3>Watchlist</h3><ul class="ads-list">{% for item in review.watchlist %}{% set l = lines_by_id.get(item.entity_id) %}<li><b>{{ (l.platform|ad_platform ~ ' · ' ~ l.report_id) if l else item.entity_id }}</b>: {{ item.reason }}</li>{% endfor %}</ul>{% endif %}
   {% if review.convention_priorities %}<h3>Conventions worth a flight</h3><ul class="ads-list">{% for item in review.convention_priorities %}<li><a href="/admin/conventions?event={{ item.event_id|urlencode }}">Review {{ item.event_id }}</a>: {{ item.rationale }}</li>{% endfor %}</ul>{% endif %}
   {% if review.creative_briefs %}<h3>Creative briefs</h3><ul class="ads-list">{% for item in review.creative_briefs %}<li><b>{{ item.ad_set_id }}</b>: {{ item.brief }}<small>Based on {{ item.based_on }}</small></li>{% endfor %}</ul>{% endif %}
   {% if review.assumptions %}<details><summary>Review assumptions</summary><ul class="ads-list">{% for item in review.assumptions %}<li>{{ item }}</li>{% endfor %}</ul></details>{% endif %}

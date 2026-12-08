@@ -39,6 +39,7 @@ CHECKS = {
     "urls": ("A link in the caption isn't approved or doesn't load.", "caption"),
     "media_urls": ("The platform couldn't load the media file from storage.", "recheck"),
     "length": ("The caption is longer than this platform allows.", "caption"),
+    "title": ("The caption's first paragraph is the video's title, and it doesn't fit.", "caption"),
     "hashtags": (
         "The caption has too many hashtags, a banned phrase in a hashtag, or one that isn't the platform's "
         "brand hashtag or listed in the post's hashtags.",

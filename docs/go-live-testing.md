@@ -28,9 +28,10 @@ Keep these defaults: `LIVE_PLATFORMS=` (empty, so every platform is simulated), 
    | X | `/oauth/x/callback` | Needs prepaid API credits. |
    | TikTok | `/oauth/tiktok/callback` | Studio also asks for `video.list` while `POST_AVAILABILITY_ENABLED` or `ANALYTICS_ENABLED` is on; the app must be granted it. Posts go to the TikTok inbox for someone to finish. |
    | Pinterest | `/oauth/pinterest/callback` | Real Google Drive media only. Trial-access Pins are visible only to you. |
+   | YouTube | `/oauth/youtube/callback` | A Google OAuth web client with the YouTube Data API v3 enabled. Separate from the Google Ads sign-in, though the same client can hold both redirect addresses. Publish the consent screen: in Testing, Google ends the sign-in after seven days. |
    | Meta | none | Use **Connect with System User** with `META_SYSTEM_USER_TOKEN`, `META_PAGE_ID` and `INSTAGRAM_USER_ID`. |
 
-   The Droplet template has no `PINTEREST_*` lines, so copy them from `.env.example`.
+   The Droplet template has no `PINTEREST_*` lines, so copy them from `.env.example`. It has the `YOUTUBE_*` lines.
 3. **Automation & connections**: connect each account. Connecting doesn't publish anything.
 4. Choose **Enable live posting** for one platform. Posts that were already scheduled stay simulated, so create a new post. **Stop all publishing** stops everything.
 5. Set `ANALYTICS_ENABLED=true` so **Post performance** in Social Studio collects views and interactions once a day.

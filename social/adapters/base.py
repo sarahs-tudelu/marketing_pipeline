@@ -1,6 +1,7 @@
 import hashlib
+import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Protocol
 from urllib.parse import urlsplit
@@ -42,11 +43,38 @@ class PublishingAdapter(Protocol):
     def validate_credentials(self) -> dict: ...
 
 
+def youtube_error(status, error):
+    """Google's reason for refusing a YouTube request, where it changes what Studio does next.
+
+    A used-up API quota comes back as 403 like a permission problem, but it ends by itself."""
+    listed = error.get("errors") if isinstance(error, dict) else None
+    reasons = [str(e.get("reason", "")) for e in listed or [] if isinstance(e, dict)]
+    if {"quotaExceeded", "dailyLimitExceeded"} & set(reasons):
+        from zoneinfo import ZoneInfo
+
+        # The YouTube Data API's daily quota starts again at midnight Pacific time.
+        pacific = datetime.now(ZoneInfo("America/Los_Angeles"))
+        reset = (pacific + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+        return PublishError(
+            "transient", "YouTube API quota is used up until midnight Pacific time",
+            int((reset - pacific).total_seconds()),
+        )
+    if {"rateLimitExceeded", "userRateLimitExceeded"} & set(reasons):
+        return PublishError("transient", "Platform rate limit", 60)
+    # The reason is one of Google's listed codes, such as invalidTitle or uploadLimitExceeded.
+    reason = next((r for r in reasons if re.fullmatch(r"[A-Za-z]{1,40}", r)), "")
+    if reason and 400 <= status < 500 and status not in {401, 403}:
+        return PublishError("validation", f"YouTube rejected the request ({reason})")
+    return None
+
+
 def error_for(response, body, irreversible=False, *, platform=None):
     status = response.status_code
     error = body.get("error") if isinstance(body, dict) else None
     code = error.get("code") if isinstance(error, dict) else error
     serialized = str(error or body).lower()
+    if platform == "youtube" and (failure := youtube_error(status, error)):
+        return failure
     if status == 429 or code in {4, 17, 32, 613, "rate_limit_exceeded", "spam_risk_too_many_pending_share"}:
         delay = 60
         retry = response.headers.get("retry-after", "")
@@ -191,8 +219,12 @@ class BaseAdapter:
         irreversible=False,
         volatile=False,
         authorized=True,
+        capture=None,
     ):
-        """Durable step checkpoints; never replay an uncertain publish mutation."""
+        """Durable step checkpoints; never replay an uncertain publish mutation.
+
+        capture(response) adds values from a successful response to the saved body, which is encrypted,
+        for what a later step needs from a header that isn't kept."""
         if not self.dry:
             from ..human_review import lock_delivery
 
@@ -278,6 +310,8 @@ class BaseAdapter:
                 body = {}
                 if response.is_success and irreversible:
                     raise PublishError("ambiguous", "Publish returned an unreadable response")
+            if capture and response.is_success and isinstance(body, dict):
+                body = body | capture(response)
             response_headers = {
                 k: v
                 for k, v in response.headers.items()
@@ -334,6 +368,11 @@ class BaseAdapter:
                 self.platform == "facebook"
                 and p.hostname == "rupload.facebook.com"
                 and p.path.startswith("/video-upload/")
+            ) and not (
+                # Google serves many APIs from this host; the channel token goes to YouTube's only.
+                self.platform == "youtube"
+                and p.hostname == "www.googleapis.com"
+                and p.path.startswith(("/youtube/v3/", "/upload/youtube/v3/"))
             ):
                 raise PublishError("validation", "Refusing to send credentials outside official API hosts")
         # Pinterest returns a presigned S3 form for video bytes; it never receives the token.

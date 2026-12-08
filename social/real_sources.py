@@ -5,7 +5,7 @@ from itertools import islice
 
 from sqlalchemy import select
 
-from .config import REAL_MEDIA_ONLY
+from .config import REAL_MEDIA_ONLY, platform_name
 from .db import now
 from .library import products
 from .models import MediaCampaign, MediaJob
@@ -201,11 +201,11 @@ def job_batches(db, settings, job, initial, video):
 def no_real_media(platform):
     if platform in REAL_MEDIA_ONLY:
         return (
-            f"{platform.title()} only posts real photos and videos imported from Google Drive, and none fit "
+            f"{platform_name(platform)} only posts real photos and videos imported from Google Drive, and none fit "
             "this post. Import project photos or videos through Asset library → Automatic Google Drive imports, "
-            f"or untick {platform.title()}."
+            f"or untick {platform_name(platform)}."
         )
     return (
-        f"{platform.title()}: no real photos or videos fit this post. Add photos or videos of completed "
+        f"{platform_name(platform)}: no real photos or videos fit this post. Add photos or videos of completed "
         "projects to the asset library, or choose them in the brief."
     )

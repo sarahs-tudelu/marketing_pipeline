@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
-from .config import PLATFORMS, REAL_MEDIA_ONLY
+from .config import PLATFORMS, REAL_MEDIA_ONLY, VIDEO_ONLY, platform_name
 from .db import now
 from .idea_plan import END_CARD_SECONDS, MAX_CLIPS, MIN_CLIP_SECONDS, Shot
 from .models import Asset, FactSheet
@@ -83,6 +83,14 @@ class CreativeBrief(BaseModel):
             raise ValueError("Campaign, prompt and usage rights cannot be blank")
         if len(set(self.platforms)) != len(self.platforms) or set(self.platforms) - set(PLATFORMS):
             raise ValueError("Select distinct supported platforms")
+        from .ads.platforms import PAID_ONLY
+
+        # YouTube is posted to as a channel; its ads go through Google Ads and are made from a post.
+        if self.ad_only and (console := [p for p in self.platforms if p in PAID_ONLY]):
+            raise ValueError(
+                f"{PAID_ONLY[console[0]]} are made from a post with Create ad; choose another platform for "
+                "ad-only media"
+            )
         # Real project posts and varied campaigns give Pinterest real Google Drive media only.
         if set(self.platforms) & REAL_MEDIA_ONLY and self.operation not in {"real", "mixed"}:
             raise ValueError(
@@ -107,8 +115,9 @@ class CreativeBrief(BaseModel):
             raise ValueError("A planned edit is only for real project posts")
         if self.operation == "audio" and len(set(self.reference_ids + self.audio_reference_ids)) > 3:
             raise ValueError("Audio generation accepts at most three reference bites in total")
-        if self.operation == "image" and "tiktok" in self.platforms and self.create_posts:
-            raise ValueError("TikTok requires video; choose video or a mixed campaign")
+        video_only = [p for p in self.platforms if p in VIDEO_ONLY]
+        if self.operation == "image" and video_only and self.create_posts:
+            raise ValueError(f"{platform_name(video_only[0])} requires video; choose video or a mixed campaign")
         if self.audio_reference_ids and not self.audio_prompt.strip() and self.operation not in {"audio", "real"}:
             raise ValueError("Describe how to use or edit the audio references")
         if self.operation == "image" and (self.audio_prompt or self.audio_reference_ids):

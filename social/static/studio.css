@@ -528,6 +528,9 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .k-x{--series:#f2a600}
 .k-tiktok{--series:#ee7fac}
 .k-pinterest{--series:#6a4ce2}
+/* The YouTube channel's posts in Studio charts. Ads charts draw YouTube Ads in Google's slot, and Reddit
+   Ads, which shares this red, never appears beside a posting platform. */
+.k-youtube{--series:#bb402e}
 .k-google{--series:#18497a}
 .k-microsoft{--series:#55751e}
 .k-chatgpt{--series:#426861}

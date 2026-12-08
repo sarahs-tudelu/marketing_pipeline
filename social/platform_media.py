@@ -2,7 +2,7 @@
 
 import hashlib
 
-from .config import profiles
+from .config import platform_name, profiles
 from .idea_plan import END_CARD_SECONDS
 from .models import Account, Asset
 from .renditions import fitted_size, image_rendition, logo_card, video_rendition, video_sequence
@@ -148,7 +148,7 @@ def platform_copy(db, settings, asset, platform):
     )
     errors = media_errors([copy], profile, platform)
     if errors:
-        raise ValueError(f"{asset.original_name} can't be fitted for {platform.title()}: " + ", ".join(errors))
+        raise ValueError(f"{asset.original_name} can't be fitted for {platform_name(platform)}: " + ", ".join(errors))
     return copy
 
 

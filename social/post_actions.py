@@ -1,5 +1,6 @@
 """Compose posts and apply Studio actions from forms or the JSON API."""
 
+from .ads.platforms import PAID_ONLY
 from .clip_replace import needs_runway_music, replace_part
 from .config import PLATFORMS, REAL_MEDIA_ONLY, platform_profile
 from .facts import Facts, caption_fact_ids, render
@@ -94,7 +95,7 @@ def apply_action(
         post.ai_disclosure = any(requires_ai_review(a) for a in load_assets(db, post.asset_ids))
         post.caption = render(
             parts,
-            platform_profile(settings, post.platform),
+            platform_profile(settings, post.platform, paid=post.ad_only),
             facts,
             post.platform,
             settings,
@@ -185,8 +186,9 @@ def compose_post(db, settings, values):
         if error := real_drive_media_error(db, assets):
             raise ValueError(error)
         asset_ids = [platform_copy(db, settings, a, values["platform"]).id for a in assets]
-    elif values["platform"] in PLATFORMS:
+    elif values["platform"] in PLATFORMS and not (values.get("ad_only") and values["platform"] in PAID_ONLY):
         # Every video has sound and ends with the logo; a copy gets them when the original lacks them.
+        # A YouTube ad placed through Google Ads keeps its media as it is, like the other console ads.
         asset_ids = [finish_video(db, settings, a, values["platform"]).id for a in assets]
     return draft(
         db,

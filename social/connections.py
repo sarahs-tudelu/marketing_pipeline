@@ -55,6 +55,13 @@ OAUTH = {
         "token": "https://api.pinterest.com/v5/oauth/token",
         "scope": "boards:read,boards:write,pins:read,pins:write,user_accounts:read",
     },
+    # Uploads to the channel and reads its videos. A separate grant from google_ads, which carries only
+    # the advertising scope: the same Google Cloud OAuth client can serve both, each with its own consent.
+    "youtube": {
+        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token": "https://oauth2.googleapis.com/token",
+        "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+    },
 }
 
 
@@ -187,7 +194,8 @@ def begin(db, settings, platform, browser_nonce, *, sponsored_posts=False):
         "scope": scope,
         "state": state,
     }
-    if platform == "google_ads":
+    if platform in {"google_ads", "youtube"}:
+        # Google returns a refresh token only for offline access, and again only when consent is shown.
         params.update(access_type="offline", prompt="consent")
     if platform == "reddit_ads":
         params["duration"] = "permanent"
@@ -227,6 +235,9 @@ def token_call(settings, platform, data, client=None):
         raise ValueError("Token response is invalid")
     if platform in {"x", "pinterest"} and not payload.get("refresh_token"):
         raise ValueError(f"{platform.title()} did not return a refresh token; reconnect the account")
+    if platform == "youtube" and data["grant_type"] == "authorization_code" and not payload.get("refresh_token"):
+        # Access lasts an hour; without a refresh token the connection would stop working after it.
+        raise ValueError("YouTube did not return a refresh token; reconnect the account")
     if platform.endswith("_ads") and platform != "linkedin_ads" and data["grant_type"] == "authorization_code" and not payload.get("refresh_token"):
         raise ValueError("Reconnect the advertising account and grant offline access.")
     return payload
@@ -338,6 +349,19 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
         external_id = identity["data"]["user"]["open_id"]
     elif platform == "pinterest":
         external_id = identity["user"]["id"]
+    elif platform == "youtube":
+        channels = [c["id"] for c in identity.get("items", []) if c.get("id")]
+        if not channels:
+            db.rollback()
+            raise OAuthStateError(
+                "The Google account you chose has no YouTube channel. Select Connect and choose the channel."
+            )
+        if settings.youtube_channel_id and settings.youtube_channel_id not in channels:
+            db.rollback()
+            raise OAuthStateError(
+                "You chose a different channel than YOUTUBE_CHANNEL_ID. Select Connect and choose that channel."
+            )
+        external_id = settings.youtube_channel_id or channels[0]
     else:
         owner = "urn:li:organization:" + settings.linkedin_organization_id
         if not settings.linkedin_organization_id or not any(
@@ -503,6 +527,10 @@ def refresh_all(db, settings):
     for account in db.scalars(select(Account).where(Account.platform.in_(social_oauth))):
         platform = account.platform
         expiry = account.refresh_expires_at or account.expires_at
+        # YouTube access is renewed every hour from a refresh token that has no end date, unless Google
+        # reports one (an OAuth consent screen left in Testing ends it after seven days).
+        if platform == "youtube" and not account.refresh_expires_at:
+            expiry = None
         if expiry and expiry <= now() + timedelta(days=settings.expiry_alert_days):
             alert(
                 db,

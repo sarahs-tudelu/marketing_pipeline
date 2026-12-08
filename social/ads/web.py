@@ -270,7 +270,9 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                                    .where(AdCreative.line_id == selected.id)
                                    .order_by(Post.created_at.desc()).limit(50)).all() if selected else [],
         "studio_ads": studio_ads,
-        "promotion_lines": [(source, line) for line in lines if line.platform in PLATFORMS and line.pool == "core"
+        # Lines that promote a published post in place. A YouTube line takes a reviewed ad draft instead.
+        "promotion_lines": [(source, line) for line in lines if line.platform in PLATFORMS
+                            and line.platform not in PAID_ONLY and line.pool == "core"
                             and line.active and line.daily_cents > 0 for source in automatic.source_platforms(line)],
         "native_promotion_lines": {p: [line for line in lines if line.platform == p and line.pool == "core"
                                        and line.active and line.daily_cents > 0] for p in PAID_ONLY} if tab == "automatic" else {},

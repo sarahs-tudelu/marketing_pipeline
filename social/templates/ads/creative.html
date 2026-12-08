@@ -6,7 +6,7 @@
     {% set needs_studio_review = post.status in studio_review_states %}
     {% set draft_url = studio_review_url(post.id) if needs_studio_review else '/posts/' ~ post.id ~ '?source=ad-creative' %}
     {% if loop.first %}<th scope="rowgroup" rowspan="{{ drafts|length }}">{{ post.campaign }}<small>{{ post.caption|truncate(80) }}</small></th>{% endif %}
-    <td><a href="{{ draft_url }}">{{ post.platform|platform }}</a>{% if post.style_tags.source_post_id %}<small><a href="/posts/{{ post.style_tags.source_post_id }}">Source post</a></small>{% endif %}</td>
+    <td><a href="{{ draft_url }}">{{ post.platform|ad_platform }}</a>{% if post.style_tags.source_post_id %}<small><a href="/posts/{{ post.style_tags.source_post_id }}">Source post</a></small>{% endif %}</td>
     <td>{{ status_badge(post.status|replace('_',' '), post.status, draft_url if needs_studio_review else none) }}</td>
     {% set console_ad = post.platform in paid_only_platforms %}
     {% set reviewable = post.status == 'approved' %}
@@ -18,7 +18,7 @@
     {% elif lines %}<form method="post" action="/forms/ads/promote">{{ token() }}<input type="hidden" name="post_id" value="{{ post.id }}">
       <label>Core advertising line<select name="line_id" required>{% for line in lines %}<option value="{{ line.id }}">{{ line_label(line) }}</option>{% endfor %}</select></label>
       <button class="compact-button">Propose for paid review</button></form>
-    {% elif not console_ad %}{% if ads.lines|selectattr('platform', 'equalto', post.platform)|selectattr('pool', 'equalto', 'core')|list %}<a href="/admin/ads?tab=lines#ads-lines">Add this campaign to a {{ post.platform|platform }} core line</a>{% else %}<a href="/admin/ads?tab=lines#ads-lines">Register a {{ post.platform|platform }} core line</a>{% endif %}
+    {% elif not console_ad %}{% if ads.lines|selectattr('platform', 'equalto', post.platform)|selectattr('pool', 'equalto', 'core')|list %}<a href="/admin/ads?tab=lines#ads-lines">Add this campaign to a {{ post.platform|ad_platform }} core line</a>{% else %}<a href="/admin/ads?tab=lines#ads-lines">Register a {{ post.platform|ad_platform }} core line</a>{% endif %}
     {% endif %}{% endif %}</td>
   </tr>{% endfor %}{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">Choose “Ad creative only” on a Studio idea or campaign, or open a social post and choose “Create ad from post.”</p>{% endif %}

@@ -9,6 +9,7 @@ import yaml
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
 
+from .config import PLATFORMS
 from .media_studio import CreativeBrief, check_real_media, validate_sources
 from .models import FactSheet, MediaCampaign, MediaJob
 
@@ -113,8 +114,57 @@ def load_campaigns(path):
     return str(document.get("facts_version") or ""), [defaults | entry for entry in entries]
 
 
-def import_campaigns(db, settings, path):
-    """Save each campaign in the file that passes the form's checks; existing names are left unchanged."""
+def platform_ready(db, settings, platform):
+    """Live, connected and unpaused: what a campaign needs from every platform it lists before it runs."""
+    from .adapters import ADAPTERS
+    from .models import Account
+
+    account = db.get(Account, platform)
+    return bool(account and not account.paused and settings.wants_live(platform, account)
+                and not ADAPTERS[platform](settings, db, None).dry)
+
+
+def add_listed_platforms(db, settings, name, values):
+    """Give a saved campaign the platforms its file entry lists and it lacks. Nothing else in it changes.
+
+    A campaign waits until every platform it lists is live, so a platform that isn't ready yet is left out
+    and reported; run the import again once it is connected."""
+    campaign_id = db.scalar(select(MediaCampaign.id).where(MediaCampaign.name == name).order_by(MediaCampaign.id))
+    campaign = lock_campaign(db, campaign_id)
+    listed = values.get("platforms")
+    saved = list(campaign.brief.get("platforms") or [])
+    missing = [p for p in listed if p not in saved] if isinstance(listed, list) else []
+    if not missing:
+        db.rollback()
+        return {"campaign": name, "status": "exists"}
+    ad_only = bool(campaign.brief.get("ad_only"))
+    ready = [p for p in missing if p in PLATFORMS and (ad_only or platform_ready(db, settings, p))]
+    waiting = [p for p in missing if p not in ready]
+    result = {"campaign": name, "status": "exists", "id": campaign.id}
+    if ready:
+        try:
+            brief = CreativeBrief.model_validate(
+                campaign.brief | {"platforms": [*saved, *ready]}, context={"stored": True}
+            )
+            validate_campaign(db, settings, brief)
+        except ValueError as exc:
+            db.rollback()
+            return {"campaign": name, "status": "failed", "reason": _reason(exc)}
+        campaign.brief = campaign.brief | {"platforms": brief.platforms}
+        campaign.error = ""
+        db.commit()
+        result |= {"status": "updated", "added_platforms": ready}
+    else:
+        db.rollback()
+    if waiting:
+        result["not_added"] = {p: "not live, connected and unpaused yet" for p in waiting}
+    return result
+
+
+def import_campaigns(db, settings, path, *, add_platforms=False):
+    """Save each campaign in the file that passes the form's checks; existing names are left unchanged.
+
+    With add_platforms, a saved campaign also gets the platforms its entry lists and it lacks."""
     version, entries = load_campaigns(path)
     sheet = approved_facts(db, version)
     existing = set(db.scalars(select(MediaCampaign.name)))
@@ -122,7 +172,8 @@ def import_campaigns(db, settings, path):
     for values in entries:
         name = str(values.get("campaign", "")).strip()
         if name in existing:
-            results.append({"campaign": name, "status": "exists"})
+            results.append(add_listed_platforms(db, settings, name, values) if add_platforms
+                           else {"campaign": name, "status": "exists"})
             continue
         try:
             if unknown := sorted(set(values) - FIELDS):

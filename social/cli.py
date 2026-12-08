@@ -19,6 +19,11 @@ def main():
     parser.add_argument(
         "path", nargs="?", default="config/campaigns.yaml", help="Campaign file for import-campaigns"
     )
+    parser.add_argument(
+        "--add-platforms", action="store_true",
+        help="import-campaigns: also add platforms the file lists to campaigns that are already saved, "
+        "once each platform is live and connected",
+    )
     args = parser.parse_args()
     settings = Settings()
     setup_logging()
@@ -61,7 +66,7 @@ def main():
             from .campaigns import import_campaigns
 
             try:
-                result = import_campaigns(db, settings, args.path)
+                result = import_campaigns(db, settings, args.path, add_platforms=args.add_platforms)
             except (OSError, ValueError) as exc:
                 raise SystemExit(f"Campaigns not imported: {exc}") from exc
             print(json.dumps(result, indent=2))

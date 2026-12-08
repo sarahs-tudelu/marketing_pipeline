@@ -236,6 +236,9 @@ def propose(db, line, p, actor, *, promotion=None):
     require_available_source(db, p)
     if p.platform != (promotion.platform if promotion else line.platform):
         raise ValueError("Select a post for the line's platform.")
+    if not p.ad_only and line.platform in PAID_ONLY:
+        # A video posted to the YouTube channel isn't boosted in place: its ad is written and reviewed first.
+        raise ValueError("Create an ad from this post first. This destination takes a reviewed ad draft.")
     studio_ad = p.ad_only and (p.style_tags or {}).get("studio_ad")
     if promotion:
         if promotion.post_id != p.id or promotion.line_id != line.id:

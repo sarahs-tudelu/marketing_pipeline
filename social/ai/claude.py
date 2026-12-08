@@ -124,6 +124,24 @@ AD_COPY_INSTRUCTIONS = (
 )
 
 
+def video_title_rule(context):
+    """Added to the caption instructions where the platform shows the first paragraph as a title (YouTube)."""
+    limit = (context.get("profile") or {}).get("title_length") or 0
+    if not limit:
+        return ""
+    return (
+        " THIS PLATFORM GIVES THE VIDEO A TITLE. It shows the first part as the video's title and the "
+        "remaining parts as the description under it. Make the first part that title: a single line of at "
+        f"most {limit} characters, best under 70, that says in plain words what the video shows, naming the "
+        "Tudelu product or system and the setting the way someone would search for it. Write it as a title, "
+        "in sentence case, without a full stop, emoji, hashtags or clickbait, and without repeating "
+        "recent_captions' titles. It is a copy part unless it states a product feature, when it is a claim "
+        "citing its facts like any other. The parts after it are the description: begin again with the hook "
+        "so it reads well without the title, and write at least two of them. Never use the characters < or "
+        "> in any part."
+    )
+
+
 class Claude:
     def __init__(self, settings, client=None):
         self.s = settings
@@ -241,7 +259,7 @@ class Claude:
             + CAPTION_EVIDENCE_RULES +
             "Do not put links, hashtags, disclaimers, AI-disclosure text, the configured lead_in, or internal "
             "technical details in parts; the renderer adds required links, hashtags and disclaimers. Leave room "
-            "for them.",
+            "for them." + video_title_rule(context),
             context,
         )
         rules = context.get("hashtag_rules") or {}

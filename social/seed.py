@@ -4,7 +4,7 @@ import av
 from PIL import Image, ImageDraw
 from sqlalchemy import select
 
-from .config import PLATFORMS, REAL_MEDIA_ONLY
+from .config import PLATFORMS, REAL_MEDIA_ONLY, VIDEO_ONLY
 from .facts import load_facts
 from .gate import run_gate
 from .models import Account, Asset, Post, RequestRecord
@@ -84,7 +84,7 @@ def demo(db, settings):
     from .media_studio import finish_video
 
     for platform in [p for p in PLATFORMS if p not in REAL_MEDIA_ONLY]:
-        name = "demo-clip.mp4" if platform == "tiktok" else "demo-card.jpg"
+        name = "demo-clip.mp4" if platform in VIDEO_ONLY else "demo-card.jpg"
         # The demo clip is silent and has no logo ending, so it gets both, like any video.
         asset = finish_video(db, settings, next(a for a in assets if a.original_name == name), platform)
         post = draft(db, platform, "Pipeline demonstration", [asset.id], facts.id, product="demo", human_review_required=False)

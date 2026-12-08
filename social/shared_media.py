@@ -5,7 +5,7 @@ from collections import Counter
 from sqlalchemy import case, or_, select
 from sqlalchemy.orm import aliased
 
-from .config import PLATFORMS, REAL_MEDIA_ONLY
+from .config import PLATFORMS, REAL_MEDIA_ONLY, VIDEO_ONLY, platform_name
 from .db import now
 from .models import Account, Asset, MediaJob, Post
 from .video_shape import brief_shape, fits_shape, video_size
@@ -115,8 +115,8 @@ def share_revision(db, post, created, actor):
         # An older batch could have assigned different formats to its destinations.
         if peer.platform in REAL_MEDIA_ONLY and created.brief.get("operation") != "real":
             raise ValueError("Start this shared revision from the Pinterest real project post so every platform can use its media.")
-        if peer.platform == "tiktok" and (created.brief.get("operation") == "image" or created.brief.get("real_format") == "photo"):
-            raise ValueError("Start this shared revision from the TikTok video so every platform can use its media.")
+        if peer.platform in VIDEO_ONLY and (created.brief.get("operation") == "image" or created.brief.get("real_format") == "photo"):
+            raise ValueError(f"Start this shared revision from the {platform_name(peer.platform)} video so every platform can use its media.")
         lock_post(db, peer)
         require_unpublished(db, peer)
         if replacement(db, peer):

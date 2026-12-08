@@ -106,6 +106,7 @@ def install(app, settings, templates):
                     "linkedin": "LinkedIn",
                     "linkedin_ads": "LinkedIn Advertising",
                     "tiktok": "TikTok",
+                    "youtube": "YouTube",
                 }.get(platform, platform.title()),
             },
         )

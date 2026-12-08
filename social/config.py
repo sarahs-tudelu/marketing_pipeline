@@ -9,11 +9,22 @@ import yaml
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PLATFORMS = ("linkedin", "instagram", "facebook", "x", "tiktok", "pinterest")
+PLATFORMS = ("linkedin", "instagram", "facebook", "x", "tiktok", "pinterest", "youtube")
 # Real photos and videos imported from Google Drive only; never generated media.
 REAL_MEDIA_ONLY = frozenset({"pinterest"})
+# One video and no photos: a campaign or post that includes one of these is a video.
+VIDEO_ONLY = frozenset({"tiktok", "youtube"})
+# Names that plain title case gets wrong.
+PLATFORM_NAMES = {"linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok", "youtube": "YouTube"}
+
+
+def platform_name(platform):
+    """A platform as people write it: YouTube, not Youtube."""
+    return PLATFORM_NAMES.get(platform, str(platform).title())
+
+
 OAUTH_CLIENT_ID_FIELDS = frozenset({
-    "linkedin_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id",
+    "linkedin_client_id", "x_client_id", "tiktok_client_id", "pinterest_client_id", "youtube_client_id",
     "linkedin_ads_client_id", "google_ads_client_id", "microsoft_ads_client_id",
     "reddit_ads_client_id",
 })
@@ -124,6 +135,13 @@ class Settings(BaseSettings):
     pinterest_client_id: str = ""
     pinterest_client_secret: SecretStr = SecretStr("")
     pinterest_board_id: str = ""  # Numeric ID of the board Pins are saved to.
+    # Posting to the channel is its own Google authorization, separate from Google Ads (YouTube Ads).
+    youtube_client_id: str = ""
+    youtube_client_secret: SecretStr = SecretStr("")
+    # Optional. The channel that must be chosen when connecting, so a personal channel can't be linked.
+    youtube_channel_id: str = Field("", pattern=r"^(?:UC[A-Za-z0-9_-]{22})?$")
+    # Optional numeric video category; without one YouTube files the video under its default.
+    youtube_category_id: str = Field("", pattern=r"^[0-9]{0,3}$")
     ai_mode: Literal["fixture", "live"] = "fixture"
     caption_provider: Literal["anthropic"] = "anthropic"
     review_provider: Literal["anthropic"] = "anthropic"
@@ -288,6 +306,8 @@ class Profile(BaseModel):
     min_duration: float = 3
     max_duration: float = 90
     max_assets: int = 1
+    # Above 0 where the platform shows a title: the caption's first paragraph, within this many characters.
+    title_length: int = Field(default=0, ge=0, le=100)
     image_width: int = Field(default=1080, ge=320, le=1920)
     image_height: int = Field(default=1080, ge=320, le=1920)
     video_width: int = Field(default=1280, ge=360, le=1920)
@@ -322,8 +342,12 @@ class Profile(BaseModel):
         return self
 
 
-def platform_profile(settings, platform):
-    if platform in PLATFORMS:
+def platform_profile(settings, platform, *, paid=False):
+    """A platform's posting rules. YouTube is both a channel Studio posts to and an ad destination placed
+    through Google Ads: paid=True gives the ad's rules."""
+    from .ads.platforms import PAID_ONLY
+
+    if platform in PLATFORMS and not (paid and platform in PAID_ONLY):
         return _configured_profiles(settings)[platform].model_copy(deep=True)
     from .ads.console import profile
 
@@ -344,7 +368,8 @@ def _parse_profiles(document):
     raw = yaml.safe_load(document)
     result = {p: Profile.model_validate(raw[p]) for p in PLATFORMS}
     # These ceilings cannot be loosened via a YAML typo.
-    ceilings = {"instagram": 49, "tiktok": 4, "x": 50, "linkedin": 10, "facebook": 10, "pinterest": 10}
+    ceilings = {"instagram": 49, "tiktok": 4, "x": 50, "linkedin": 10, "facebook": 10, "pinterest": 10,
+                "youtube": 10}
     # Pinterest's API accepts 800-character descriptions; its own Pin editor stops at 500.
     lengths = {
         "instagram": 2200,
@@ -353,8 +378,10 @@ def _parse_profiles(document):
         "linkedin": 3000,
         "facebook": 5000,
         "pinterest": 500,
+        "youtube": 5000,
     }
-    max_assets = {"instagram": 10, "tiktok": 1, "x": 4, "linkedin": 9, "facebook": 1, "pinterest": 1}
+    max_assets = {"instagram": 10, "tiktok": 1, "x": 4, "linkedin": 9, "facebook": 1, "pinterest": 1,
+                  "youtube": 1}
     for name, profile in result.items():
         formats = {"image/jpeg"} if name == "instagram" else {"image/jpeg", "image/png"}
         minimum = 360 if name == "tiktok" else 320
@@ -377,6 +404,10 @@ def _parse_profiles(document):
             or not 0.5625 <= profile.video_min_ratio <= profile.video_max_ratio <= 1.777778
             or not shortest <= profile.min_duration <= profile.max_duration <= 90
             or profile.hashtag_limit > 30
+            # A title only where the platform shows one, and a video-only platform takes no photos.
+            or (profile.title_length > 0) != (name == "youtube")
+            or (name in VIDEO_ONLY and profile.max_assets != 1)
+            or (name == "youtube" and profile.image_formats)
         ):
             raise ValueError(f"{name}: exceeds verified conservative envelope")
     return result

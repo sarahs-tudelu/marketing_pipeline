@@ -28,6 +28,7 @@
         <button class="primary" {{ 'disabled' if not c.oauth_ready else '' }}>Connect {{ c.account.platform|platform }}</button>
       </form>
       {% if not c.oauth_ready %}<small>Configure the app URL and client credentials{{ ' and PINTEREST_BOARD_ID' if c.account.platform == 'pinterest' else '' }} to connect.</small>{% endif %}
+      {% if c.account.platform == 'youtube' %}<small>Posts videos to the channel you choose when connecting. This Google sign-in is separate from the Google Ads connection in Ads Optimizer.</small>{% endif %}
     {% endif %}
     <p>{{ 'Paused' if c.account.paused else 'Ready' }} · {{ 'Simulated delivery' if c.dry else 'Live delivery' }}</p>
     {% include 'live_toggle.html' %}

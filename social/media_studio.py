@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy import select, update
 
-from .config import REAL_MEDIA_ONLY, profiles
+from .config import REAL_MEDIA_ONLY, platform_name, profiles
 from .creative_brief import REFERENCE_TYPES as REFERENCE_TYPES
 from .creative_brief import CreativeBrief, validate_sources
 from .creative_brief import check_logo as check_logo
@@ -346,7 +346,7 @@ def _uploaded_copy(db, settings, job, first, originals):
     )
     errors = media_errors([result], profile, job.platform)
     if errors:
-        raise ValueError(f"Your media doesn't fit {job.platform.title()}: " + ", ".join(errors))
+        raise ValueError(f"Your media doesn't fit {platform_name(job.platform)}: " + ", ".join(errors))
     return result
 
 

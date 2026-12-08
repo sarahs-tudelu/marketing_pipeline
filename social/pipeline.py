@@ -39,7 +39,7 @@ def draft(db, platform, campaign, asset_ids, facts_id, product="company", kind="
         raise ValueError("Audio must be combined with a video in Media Studio before creating a post")
     if platform in REAL_MEDIA_ONLY and (error := real_drive_media_error(db, assets)):
         raise ValueError(error)
-    if platform in PAID_ONLY:
+    if ad_only and platform in PAID_ONLY:
         from .ads.data import locked_policy
 
         locked_policy(db)
@@ -124,7 +124,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
     providers = providers or Providers(settings)
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     assets = load_assets(db, post.asset_ids)
-    profile = platform_profile(settings, post.platform)
+    profile = platform_profile(settings, post.platform, paid=post.ad_only)
     variant = int(hashlib.sha256(post.id.encode()).hexdigest()[:8], 16)
     recent = db.scalars(
         select(Post)

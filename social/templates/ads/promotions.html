@@ -27,8 +27,8 @@
     {{ lead_cell(r) }}
 {% endmacro %}
 {% macro result_heads() %}<th scope="col" class="num">Spend</th><th scope="col" class="num">Impressions</th><th scope="col" class="num">Clicks</th><th scope="col" class="num">Website clicks</th><th scope="col" class="num">Interactions</th><th scope="col" class="num">Platform conversions</th><th scope="col" class="num">Qualified leads</th>{% endmacro %}
-{% macro platform_name(r) %}{{ (r.platform|platform) if r.platform else short.get(r.network, nl.get(r.network, r.network)) }}{% endmacro %}
-{% macro column_name(c) %}{{ column_names.get(c.key) or (c.key|platform) }}{% endmacro %}
+{% macro platform_name(r) %}{{ (r.platform|ad_platform) if r.platform else short.get(r.network, nl.get(r.network, r.network)) }}{% endmacro %}
+{% macro column_name(c) %}{{ column_names.get(c.key) or (c.key|ad_platform) }}{% endmacro %}
 {% macro state_badge(r) %}<span class="ads-state {{ state_kinds.get(r.state, '') }}"{% if r.status %} title="{{ r.status|replace('_', ' ')|lower|capitalize }}"{% endif %}>{{ state_labels.get(r.state, r.state|capitalize) }}</span>{% endmacro %}
 {% macro ad_origin(r) %}{% if r.made == 'studio' %}Sent from Studio as {{ 'an ad version' if r.post.ad_only else 'a boosted post' }}{% elif r.made == 'boost' %}Studio post boosted in the ads manager{% else %}Made in the ads manager{% endif %}{% endmacro %}
 {% macro ad_place(r) %}{% set word = group_words.get(r.network, 'Group') %}{% if r.line %}{{ word }} {{ (r.ad.group_name if r.ad and r.ad.group_name else r.line.report_id) }}{% if r.line.deleted_at %} · deleted from Studio{% endif %}{% elif r.ad and r.ad.group_id %}{{ word }} {{ r.ad.group_name or r.ad.group_id }} · not a registered line{% endif %}{% endmacro %}
@@ -136,7 +136,7 @@
       {% if r.sync and r.sync.error %}<span class="error">Reading results failed: {{ r.sync.error }} Ads in this account may be missing or out of date.</span>{% endif %}
       {% if r.sync and r.sync.list_error %}<span class="error">Listing running ads failed: {{ r.sync.list_error }} Running ads with no delivery in this period may be missing.</span>{% endif %}
     </li>{% endfor %}</ul>{% else %}<p>No ad account is connected yet. <a href="/admin/ads?tab=lines#ads-lines">Register a line</a> to start reading its account.</p>{% endif %}
-    {% if h.whole %}<p>{% for pl in h.whole %}{{ pl|platform }}{{ ', ' if not loop.last }}{% endfor %} report{{ 's' if h.whole|length == 1 }} whole campaigns, not single ads{% if h.whole_spend %}: {{ money(h.whole_spend) }} in this period{% endif %}. Their Studio ads are listed without per-ad figures, and their leads still count. See <a href="/admin/ads?tab=campaigns&amp;days={{ ar.days }}">Ad campaigns</a>.</p>{% endif %}
+    {% if h.whole %}<p>{% for pl in h.whole %}{{ pl|ad_platform }}{{ ', ' if not loop.last }}{% endfor %} report{{ 's' if h.whole|length == 1 }} whole campaigns, not single ads{% if h.whole_spend %}: {{ money(h.whole_spend) }} in this period{% endif %}. Their Studio ads are listed without per-ad figures, and their leads still count. See <a href="/admin/ads?tab=campaigns&amp;days={{ ar.days }}">Ad campaigns</a>.</p>{% endif %}
     {% if h.line_spend %}<p>Per-ad results explain {{ money(h.ad_spend) }} of the {{ money(h.line_spend) }} recorded on registered lines in this period{% if h.outside_spend %}, and a further {{ money(h.outside_spend) }} went to ads outside the registered lines; those ads are included above{% endif %}.</p>{% endif %}
     {{ button('sync','Refresh provider metrics') }}
   </details>

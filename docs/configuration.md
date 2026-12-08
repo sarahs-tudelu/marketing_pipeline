@@ -18,7 +18,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `GOOGLE_APPLICATION_CREDENTIALS` | `(unset)` | Optional ADC JSON / Workload Identity Federation configuration path. Docker mounts it read-only. |
 | `APP_BASE_URL` | `(unset)` | Create later: https://social.[company-domain] (no trailing slash). |
 | `MEDIA_BASE_URL` | `(unset)` | Create later: https://media.[company-domain] (public, read-only media origin). |
-| `LIVE_PLATFORMS` | `(unset)` | Explicit live opt-in: comma-separated linkedin,instagram,facebook,x,tiktok,pinterest; empty = all dry. |
+| `LIVE_PLATFORMS` | `(unset)` | Explicit live opt-in: comma-separated linkedin,instagram,facebook,x,tiktok,pinterest,youtube; empty = all dry. |
 | `PROFILES_PATH` | `config/platforms.yaml` | Versioned platform profiles and initial facts (admin saves immutable DB versions). |
 | `FACTS_PATH` | `config/facts.seed.yaml` | Related configuration in the group above. |
 | `STORAGE_BACKEND` | `"local"` | local or s3. Original bytes, including C2PA/IPTC, are kept unchanged. |
@@ -102,6 +102,10 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `PINTEREST_CLIENT_ID` | `(unset)` | Pinterest app ID for OAuth. Pinterest posts only real photos and videos imported from Google Drive. Accepts a literal value or a gsm:// reference with SECRET_BACKEND=google. |
 | `PINTEREST_CLIENT_SECRET` | `(unset secret)` | Related configuration in the group above. |
 | `PINTEREST_BOARD_ID` | `(unset)` | Numeric ID of the board Pins are saved to. Connecting checks that the connected account owns it. |
+| `YOUTUBE_CLIENT_ID` | `(unset)` | Google OAuth web client for posting videos to the YouTube channel (YouTube Data API v3). Register exactly APP_BASE_URL/oauth/youtube/callback. The Google Ads client may be reused; the sign-in and its permissions are separate. Accepts a literal value or a gsm:// reference with SECRET_BACKEND=google. |
+| `YOUTUBE_CLIENT_SECRET` | `(unset secret)` | Related configuration in the group above. |
+| `YOUTUBE_CHANNEL_ID` | `(unset)` | Optional channel ID (UC...). When set, connecting refuses any other channel. |
+| `YOUTUBE_CATEGORY_ID` | `(unset)` | Optional numeric YouTube category for uploads, such as 26 (Howto & Style). Blank uses YouTube's default. |
 | `AI_MODE` | `"fixture"` | fixture = offline deterministic demo; live = actual AI calls with configured keys. |
 | `CAPTION_PROVIDER` | `"anthropic"` | Provider choices requested by Tudelu. These interfaces can be replaced independently. |
 | `REVIEW_PROVIDER` | `"anthropic"` | Related configuration in the group above. |
@@ -163,7 +167,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 
 ## Platform profile fields
 
-`PROFILES_PATH` is YAML keyed by `linkedin`, `instagram`, `facebook`, `x`, `tiktok`, `pinterest`. The following defaults apply unless a platform overrides them. Required fields have no default. Caps, caption length, asset counts and supported media envelopes are validated against conservative code ceilings; lower limits are configurable. Expanding the supported format envelope requires another official-documentation review.
+`PROFILES_PATH` is YAML keyed by `linkedin`, `instagram`, `facebook`, `x`, `tiktok`, `pinterest`, `youtube`. The following defaults apply unless a platform overrides them. Required fields have no default. Caps, caption length, asset counts and supported media envelopes are validated against conservative code ceilings; lower limits are configurable. Expanding the supported format envelope requires another official-documentation review.
 
 | Field | Default |
 |---|---|
@@ -194,6 +198,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `min_duration` | `3` |
 | `max_duration` | `90` |
 | `max_assets` | `1` |
+| `title_length` | `0` |
 | `image_width` | `1080` |
 | `image_height` | `1080` |
 | `video_width` | `1280` |
@@ -207,7 +212,7 @@ The `ad_` fields shape paid ad copy only: its text limit where shorter than a ca
 
 Windows are same-day local clock pairs such as `[[09:00, 12:00], [14:00, 17:00]]`; quote time values in YAML. Overnight windows must be split into same-day ranges. Use IANA time zones. Targets are calendar-day preferences; hard caps use rolling 24-hour windows. Promotional mix uses a seven-day trailing history rounded up for small samples.
 
-Default hard caps: LinkedIn 3, Instagram 5, Facebook 3, X 3, TikTok 3, Pinterest 3. All targets are 1/day. Platform YAML overrides include Instagram JPEG-only images, TikTok 360-pixel minimum width/height, image-only carousel counts, and distinct platform lead-ins. Native account-specific limits may be lower and always take precedence.
+Default hard caps: LinkedIn 3, Instagram 5, Facebook 3, X 3, TikTok 3, Pinterest 3, YouTube 2. All targets are 1/day. Platform YAML overrides include Instagram JPEG-only images, TikTok 360-pixel minimum width/height, image-only carousel counts, YouTube's 100-character `title_length` (the caption's first paragraph is the video title; only YouTube sets it) with one video and no photos, and distinct platform lead-ins. Native account-specific limits may be lower and always take precedence.
 
 ## Provider gateway and credentials
 

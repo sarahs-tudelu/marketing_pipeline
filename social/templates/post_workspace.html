@@ -13,7 +13,7 @@
 {% if post.style_tags and post.style_tags.get('source_post_id') and not editor %}<a href="/posts/{{ post.style_tags.source_post_id }}">View source post</a>{% endif %}</div>
 {% elif not editor %}
 <form method="post" action="/forms/posts/{{ post.id }}/create-ad"><input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Ad destination<select name="ad_platform"><option value="{{ post.platform }}">{{ post.platform|platform }}</option>
+  <label>Ad destination<select name="ad_platform">{% if post.platform not in paid_only_platforms %}<option value="{{ post.platform }}">{{ post.platform|platform }}</option>{% endif %}
     {% for key, label in paid_only_platforms.items() %}<option value="{{ key }}">{{ label }}{{ ' · Responsive search ad' if key in ['google','microsoft'] else '' }}</option>{% endfor %}
   </select></label>
   <label>Write the ad for<select name="ad_audience">{% for key, a in ad_audiences.items() %}<option value="{{ key }}">{{ a.label }}</option>{% endfor %}</select></label>
@@ -41,8 +41,9 @@
     {% else %}{% set plan = a.tags.get('reference_plan') %}{% set reference_label = 'Product reference' %}{% include 'reference_plan.html' %}{% endif %}
     {% else %}<p>Media is not available yet.</p>{% endfor %}
   </section>
-  <section class="review-caption" {% if console_ad %}id="console-ad"{% endif %}><h2>{{ (post.platform|platform) ~ ' ad content' if console_ad else 'Published caption' if post.status == 'published' else 'Ad caption' if post.ad_only else 'Caption to be posted' }}</h2>
+  <section class="review-caption" {% if console_ad %}id="console-ad"{% endif %}><h2>{{ (post.platform|ad_platform) ~ ' ad content' if console_ad else 'Published caption' if post.status == 'published' else 'Ad caption' if post.ad_only else 'Caption to be posted' }}</h2>
     {% if not console_ad or not post.parts %}<div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>{% endif %}
+    {% if post.platform == 'youtube' and not post.ad_only and post.caption %}<p class="muted">YouTube shows the first paragraph as the video's title (100 characters at most) and the rest as its description. A vertical video posts as a Short.</p>{% endif %}
     {% if post.ad_only and post.caption %}{% set ad_heading = (post.parts or [])|selectattr('kind', 'equalto', 'headline')|map(attribute='text')|first %}{% set tags = post.style_tags or {} %}
     {% if ad_heading and not console_ad %}<p><b>Ad headline:</b> {{ ad_heading }}</p>{% endif %}
     <p class="muted">Ad copy approach: {% for key in ['audience', 'emphasis', 'angle', 'hook', 'tone', 'length', 'cta'] if tags.get(key) %}{{ key }} {{ (ad_audiences[tags[key]].label|lower) if key == 'audience' and tags[key] in ad_audiences else tags[key] }}{{ ' · ' if not loop.last }}{% endfor %}{% if tags.get('copy_brief') %}<br>Direction: {{ tags.copy_brief }}{% endif %}</p>{% endif %}
@@ -59,14 +60,14 @@
         {% if post.platform in ['google', 'microsoft'] and posting_assets and posting_assets[0].media.mime.startswith('video/') %}<p>The source video is available for reference. Enter the reviewed headlines and descriptions in your responsive search ad.</p>{% endif %}
         {% if post.platform == 'youtube' %}<p>Upload the reviewed video to your YouTube channel and select it in Google Ads.</p>{% endif %}
         {% if post.ai_disclosure %}<p>Media includes AI-generated or AI-edited content. Apply the advertiser's disclosure settings when placing the ad.</p>{% endif %}
-        <a class="button" href="{{ console_ad.console_url }}" target="_blank" rel="noopener noreferrer">Open {{ post.platform|platform }}</a>
+        <a class="button" href="{{ console_ad.console_url }}" target="_blank" rel="noopener noreferrer">Open {{ post.platform|ad_platform }}</a>
       {% elif console_ad.issue %}<p>{{ console_ad.issue }}</p>
         <form method="post" action="/forms/posts/{{ post.id }}/stop{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Review ad again</button></form>
       {% endif %}
     {% endif %}
     {% if post.live_url %}<p><a href="{{ post.live_url }}" target="_blank" rel="noopener noreferrer">View published post</a></p>{% endif %}
     {% if post.error %}<p class="error">{{ post.error }}</p>{% endif %}
-    {% if post.status == 'awaiting_review' %}<p class="muted">{% if console_ad %}Review the wording and media for placement in {{ post.platform|platform }}. Approval runs the checks again.{% elif post.ad_only %}Approve the caption and media for paid review in Ads Optimizer.{% else %}Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.{% endif %}</p>
+    {% if post.status == 'awaiting_review' %}<p class="muted">{% if console_ad %}Review the wording and media for placement in {{ post.platform|ad_platform }}. Approval runs the checks again.{% elif post.ad_only %}Approve the caption and media for paid review in Ads Optimizer.{% else %}Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.{% endif %}</p>
     <form method="post" action="/forms/posts/{{ post.id }}/approve{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="reviewed_digest" value="{{ reviewed_digest }}"><button class="primary">{{ 'Approve ad creative' if post.ad_only else 'Approve & schedule' }}</button></form>{% endif %}
     <div class="actions">
     {% for action,label,statuses in [('generate','Generate caption',['draft']),('check','Run automated checks',['generated','held']),('schedule','Schedule post',['approved']),('stop','Stop scheduled post',['approved','scheduled']),('tiktok_status','Check TikTok completion',['awaiting_manual'])] %}

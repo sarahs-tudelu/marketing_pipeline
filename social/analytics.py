@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta
 from sqlalchemy import select
 
 from .adapters import adapter
-from .config import profiles
+from .config import PLATFORM_NAMES, profiles
 from .db import now
 from .models import Engagement, Post, RequestRecord
 from .monitoring import alert
@@ -64,6 +64,17 @@ def fetch(db, settings, post, client=None):
         return rows[0]["totalShareStatistics"] if rows else {"unavailable": True}
     if post.platform == "pinterest":
         return {"unavailable": True, "reason": "Pinterest metrics aren't collected yet"}
+    if post.platform == "youtube":
+        items = a.direct("GET", f"{a.base}/videos", params={"part": "statistics", "id": remote}).get("items") or []
+        if not items:
+            return {"unavailable": True, "reason": "The video is no longer on YouTube"}
+        # Lifetime counts, sent as text. A channel that hides likes or comments leaves those out.
+        counts = items[0].get("statistics") or {}
+        return {
+            name: int(counts[key])
+            for name, key in (("views", "viewCount"), ("likeCount", "likeCount"), ("commentCount", "commentCount"))
+            if str(counts.get(key, "")).isdigit()
+        }
     if post.platform == "x":
         return a.direct("GET", f"{a.base}/tweets/{remote}", params={"tweet.fields": "public_metrics"})[
             "data"
@@ -183,8 +194,8 @@ def report(db, settings):
 PERIODS = (7, 30, 90)
 DEFAULT_PERIOD = 30
 # Fixed chart order; each platform keeps its colour across the app (studio.css, "Charts").
-PLATFORM_ORDER = ("facebook", "instagram", "linkedin", "x", "tiktok", "pinterest")
-PLATFORM_LABELS = {"linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}
+PLATFORM_ORDER = ("facebook", "instagram", "linkedin", "x", "tiktok", "pinterest", "youtube")
+PLATFORM_LABELS = PLATFORM_NAMES
 
 
 def dashboard(db, days=DEFAULT_PERIOD):

@@ -164,6 +164,29 @@ def headline(parts):
     )
 
 
+def title_and_body(caption):
+    """A caption as a video platform shows it: the first paragraph is the title, the rest the description."""
+    title, _, body = (caption or "").strip().partition("\n\n")
+    return title.strip(), body.strip()
+
+
+def title_problems(caption, limit):
+    """Why a caption can't be posted where its first paragraph is the video's title; empty when it can."""
+    title, _ = title_and_body(caption)
+    problems = []
+    if not title:
+        problems.append("The caption needs a first paragraph to use as the video's title.")
+    elif "\n" in title:
+        problems.append("The first paragraph is the video's title, so it must be a single line.")
+    elif len(title) > limit:
+        problems.append(
+            f"The first paragraph is the video's title: it has {len(title)} characters and the limit is {limit}."
+        )
+    if "<" in (caption or "") or ">" in (caption or ""):
+        problems.append("The platform doesn't accept the characters < and > in a title or description.")
+    return problems
+
+
 def validate_parts(parts, facts, *, search_ad=False):
     if search_ad and (not isinstance(parts, list) or not 1 <= len(parts) <= 19):
         raise ValueError("A responsive search ad can contain up to 15 headlines and four descriptions.")

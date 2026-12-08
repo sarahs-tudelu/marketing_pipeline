@@ -35,12 +35,14 @@ def editable_parts(settings, post, facts):
         last = post.caption.rsplit("\n\n", 1)[-1]
         brand = facts.hashtags.get(post.platform, [])
         topical = [t for t in last.split() if t.lstrip("#") not in brand] if hashtag_line(last) else []
-        footer = caption_footer(ids, platform_profile(settings, post.platform), facts, post.platform, settings,
+        footer = caption_footer(ids, platform_profile(settings, post.platform, paid=post.ad_only), facts,
+                                post.platform, settings,
                                 [t.lstrip("#") for t in topical])
         text = post.caption.removesuffix("\n\n" + "\n\n".join(footer)) if footer else post.caption
         return [{"text": text, "fact_ids": ids}] + ([{"text": " ".join(topical), "fact_ids": []}] if topical else [])
     if not composed(post.parts):
-        parts.insert(0, {"text": platform_profile(settings, post.platform).lead_in, "fact_ids": []})
+        parts.insert(0, {"text": platform_profile(settings, post.platform, paid=post.ad_only).lead_in,
+                         "fact_ids": []})
     return parts
 
 

@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from .config import platform_name
 from .db import now
 from .facts import Facts, active, product_index
 from .models import FactSheet
@@ -666,7 +667,7 @@ def shot_seconds(plan, video_model="veo3.1"):
 
 
 def _platform_names(platforms):
-    names = [{"linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}.get(p, p.title()) for p in platforms]
+    names = [platform_name(p) for p in platforms]
     return (
         ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1] if names else "no platforms"
     )

@@ -1,4 +1,4 @@
-from .platforms import Facebook, Instagram, LinkedIn, Pinterest, TikTok, X
+from .platforms import Facebook, Instagram, LinkedIn, Pinterest, TikTok, X, YouTube
 
 ADAPTERS = {
     "facebook": Facebook,
@@ -7,6 +7,7 @@ ADAPTERS = {
     "pinterest": Pinterest,
     "tiktok": TikTok,
     "x": X,
+    "youtube": YouTube,
 }
 
 

@@ -1037,6 +1037,7 @@ def _transform(item, width, height):
 
 
 def real_copy(db, settings, job):
+    from .config import platform_name
     """Render the saved edit into a platform-ready company asset linked to everything it was made from."""
     from .config import profiles
     from .gate import media_errors
@@ -1126,5 +1127,5 @@ def real_copy(db, settings, job):
     )
     errors = media_errors([result], profile, job.platform)
     if errors:
-        raise ValueError(f"The edited post doesn't fit {job.platform.title()}: " + ", ".join(errors))
+        raise ValueError(f"The edited post doesn't fit {platform_name(job.platform)}: " + ", ".join(errors))
     return result

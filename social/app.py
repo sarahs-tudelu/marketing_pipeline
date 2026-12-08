@@ -76,9 +76,12 @@ def create_app(settings=None):
     from .ads.web import MENU, PAGES, TABS
     templates.env.globals.update(ads_menu=MENU, ads_pages=PAGES, ads_tabs=TABS)
 
-    templates.env.filters["platform"] = lambda name: {**PAID_ONLY, "linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}.get(
-        name, str(name).title()
-    )
+    from .config import PLATFORM_NAMES, platform_name
+
+    # A place Studio posts to, or an ad destination with no channel of its own: YouTube, Google Ads.
+    templates.env.filters["platform"] = lambda name: ({**PAID_ONLY, **PLATFORM_NAMES}).get(name) or platform_name(name)
+    # The advertiser a line or an ad belongs to: YouTube Ads, which is placed through Google Ads.
+    templates.env.filters["ad_platform"] = lambda name: PAID_ONLY.get(name) or platform_name(name)
     from .video_repair import REPAIR_LABELS
     templates.env.globals["repair_labels"] = REPAIR_LABELS
     templates.env.globals["source_query"] = source_query

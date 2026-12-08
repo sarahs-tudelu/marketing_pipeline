@@ -107,3 +107,20 @@ pinterest:
     entrance, a drive-through lane) in the plain words they would search for, then why it's worth
     saving. Calm and useful, never urgent. The title is a descriptive name for the idea that includes
     the product, not a slogan.
+youtube:
+  # One video per post, uploaded to the connected channel as a public video. YouTube shows a vertical
+  # video of up to three minutes as a Short, so a video is vertical 9:16 like the other short-video
+  # platforms unless its idea asks for 16:9 (social/video_shape.py), which makes a standard landscape
+  # video. The caption's first paragraph is the video's title (100 characters at most); the rest is its
+  # description. Uploads have their own daily quota in the YouTube Data API (docs/platform-verification.md).
+  video_width: 720
+  video_height: 1280
+  max_length: 5000
+  title_length: 100
+  hashtag_limit: 3
+  tone: clear, descriptive and inviting, like the write-up under a short project film; plain words people search for and no clickbait
+  lead_in: "A closer look from Tudelu"
+  hard_cap: 2
+  operational_ceiling: 5
+  image_formats: []
+  max_assets: 1

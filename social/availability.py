@@ -71,6 +71,20 @@ def _lookup(selected, post, public_ids):
             public_ids=public_ids,
         )
 
+    if post.platform == "youtube":
+        # A video list answers with no items for a video that is gone, not with an error.
+        result = selected.get_status(post.remote_id)
+        items = result.get("items") if isinstance(result, dict) else None
+        if not isinstance(items, list):
+            return unknown("YouTube returned an incomplete video lookup.")
+        found = next((i for i in items if isinstance(i, dict) and str(i.get("id", "")) == post.remote_id), None)
+        if not found:
+            return unavailable("YouTube no longer returns this video. It may have been deleted.")
+        status = found.get("status") or {}
+        if status.get("uploadStatus") in {"deleted", "failed", "rejected"} or status.get("privacyStatus") != "public":
+            return unavailable("YouTube reports that this video is no longer public.")
+        return Observation("available", "YouTube returned the published video.")
+
     # Minimal object fields avoid treating a missing optional permalink as a missing post.
     if post.platform in {"instagram", "facebook"}:
         result = selected.direct("GET", f"{selected.base}/{post.remote_id}", params={"fields": "id"})

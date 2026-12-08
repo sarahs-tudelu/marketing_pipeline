@@ -30,7 +30,7 @@ LANDSCAPE = re.compile(
 )
 LABELS = {"vertical": "vertical 9:16", "landscape": "landscape 16:9"}
 NAMES = {"linkedin": "LinkedIn", "instagram": "Instagram", "facebook": "Facebook", "x": "X", "tiktok": "TikTok",
-         "pinterest": "Pinterest"}
+         "pinterest": "Pinterest", "youtube": "YouTube"}
 # How an idea names each platform; X, IG and FB only in capitals, so they aren't read in ordinary words.
 _PLATFORMS = {
     "linkedin": r"linked\s?in",
@@ -39,6 +39,7 @@ _PLATFORMS = {
     "x": r"(?-i:X)|twitter|x\.com",
     "tiktok": r"tik\s?tok",
     "pinterest": r"pinterest",
+    "youtube": r"you\s?tube|(?-i:YT)",
 }
 _ONE = rf"\b(?:{'|'.join(_PLATFORMS.values())})\b(?:'s)?(?:\s+(?:reels?|stories|story|feed|posts?|shorts))?"
 _LIST = rf"{_ONE}(?:\s*(?:,\s*(?:and\s+|or\s+)?|&|/|\+|\band\b|\bor\b)\s*(?:the\s+)?{_ONE})*"

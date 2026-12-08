@@ -11,7 +11,7 @@
     <tbody class="content-group"><tr>
       <th scope="row"><div class="content-cell">{{ thumb(group.preview) }}<div class="content-meta"><a href="/posts/{{ group.post.id }}">{{ group.title }}</a>
         <small>{{ group.post.campaign }} · from {% for post in group.live_sources|unique(attribute='platform') %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></div></div></th>
-      <td>{% for platform in group.pending|map(attribute='0.platform')|unique %}{{ platform|platform }}{{ ', ' if not loop.last }}{% endfor %}</td>
+      <td>{% for platform in group.pending|map(attribute='0.platform')|unique %}{{ platform|ad_platform }}{{ ', ' if not loop.last }}{% endfor %}</td>
       <td><details {{ 'open' if group.pending|length == 1 }}><summary>{% if group.held %}{{ group.held }} awaiting a check{% else %}Waiting to launch{% endif %} · {{ plural(group.pending|length, 'placement') }}</summary><ul class="ads-list">
       {% for job, remote_id, placement_status in group.pending %}<li>{{ line_name(lines_by_id.get(job.line_id)) }}
         {% set review_url = studio_review_url(job.post_id) if job.post_id and job.variant == 'optimized' else '/posts/' ~ job.source_id ~ source_query('published-posts') if job.variant == 'original' else none %}

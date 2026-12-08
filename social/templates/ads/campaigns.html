@@ -25,7 +25,7 @@
 {% if c %}{% set l = c.line %}{% set cur = c.current %}
 <section id="ads-campaign" aria-labelledby="ads-campaign-title">
   <a class="back-link" href="/admin/ads?tab=campaigns&amp;days={{ cr.days }}"><span aria-hidden="true">←</span> All ad campaigns</a>
-  <div class="section-head"><div><h2 id="ads-campaign-title"><span class="network-name"><span class="key k-{{ l.network }}" aria-hidden="true"></span>{{ l.platform|platform }} · {{ l.report_id }}{% if l.location %} · {{ l.location }}{% endif %}</span></h2>
+  <div class="section-head"><div><h2 id="ads-campaign-title"><span class="network-name"><span class="key k-{{ l.network }}" aria-hidden="true"></span>{{ l.platform|ad_platform }} · {{ l.report_id }}{% if l.location %} · {{ l.location }}{% endif %}</span></h2>
     <p class="muted">{{ line_campaigns(l) }} · {{ line_state(l) }} · {{ money(l.daily_cents) }}/day budget</p></div></div>
   <div class="stat-tiles" aria-label="Results for the last {{ period_name }}">
     {% for k in c.kpis %}
@@ -38,7 +38,7 @@
     {% endfor %}
   </div>
   <div class="chart-grid">
-    {{ charts.chart('chart-campaign-spend', 'Daily spend', c.spend_chart, subtitle='As reported by ' ~ (l.platform|platform) ~ '. The line marks the current daily budget.', empty='No spend reported for this line in this period.', tall=true, wide=true) }}
+    {{ charts.chart('chart-campaign-spend', 'Daily spend', c.spend_chart, subtitle='As reported by ' ~ (l.platform|ad_platform) ~ '. The line marks the current daily budget.', empty='No spend reported for this line in this period.', tall=true, wide=true) }}
     {{ charts.chart('chart-campaign-conversions', 'Conversions so far', c.conversions_chart, subtitle='Running totals from ' ~ cr.start ~ '. Platform conversions by report day; CRM and qualified leads by the date of the paid touch.', empty='No conversions or CRM leads for this line in this period yet.') }}
     <div>
       <h3>Delivery</h3>
@@ -59,7 +59,7 @@
   <h3>Studio ads on this line</h3>
   <p class="muted">Platforms report spend and conversions for the whole line, not for each ad.</p>
   {% if ads.campaign_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Studio campaign</th><th>Paid status</th></tr></thead><tbody>
-  {% for creative, post in ads.campaign_ads %}<tr><td><a href="/posts/{{ post.id }}?source=ad-creative">{{ 'Ad-only draft' if post.ad_only else 'Organic post' }}</a><small>{{ post.platform|platform }}{% if creative.remote_id %} · Ad ID {{ creative.remote_id }}{% endif %}</small></td><td>{{ post.campaign }}</td><td>{{ creative_status(creative) }}</td></tr>{% endfor %}
+  {% for creative, post in ads.campaign_ads %}<tr><td><a href="/posts/{{ post.id }}?source=ad-creative">{{ 'Ad-only draft' if post.ad_only else 'Organic post' }}</a><small>{{ (post.platform|ad_platform) if post.ad_only else (post.platform|platform) }}{% if creative.remote_id %} · Ad ID {{ creative.remote_id }}{% endif %}</small></td><td>{{ post.campaign }}</td><td>{{ creative_status(creative) }}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="muted">No Studio ads have been proposed for this line. <a href="/admin/ads?tab=creative">Open Ad drafts</a></p>{% endif %}
 </section>
 {% endif %}
@@ -88,7 +88,7 @@
   {% if cr.rows %}
   <div class="ads-table"><table class="usage-table campaign-table"><thead><tr><th>Ad campaign</th><th class="num">Spend</th><th class="num">Impressions</th><th class="num">Clicks</th><th class="num">Platform conversions</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead>
   <tbody>{% for r in cr.rows %}{% set l = r.line %}<tr{{ ' class="selected"'|safe if c and c.line.id == l.id }}>
-    <td><a class="network-name" href="{{ campaign_link(l) }}"><span class="key k-{{ l.network }}" aria-hidden="true"></span>{{ l.platform|platform }} · {{ l.report_id }}</a><small>{{ line_campaigns(l) }}{% if l.location %} · {{ l.location }}{% endif %} · {{ line_state(l) }}</small></td>
+    <td><a class="network-name" href="{{ campaign_link(l) }}"><span class="key k-{{ l.network }}" aria-hidden="true"></span>{{ l.platform|ad_platform }} · {{ l.report_id }}</a><small>{{ line_campaigns(l) }}{% if l.location %} · {{ l.location }}{% endif %} · {{ line_state(l) }}</small></td>
     {% if r.reported %}<td class="num">{{ money(r.spend) }}<small>{{ pct(r.spend_share) }} of spend</small>{{ charts.share_bar(r.spend_share, l.network) }}</td>
     <td class="num">{{ r.impressions|compact }}<small>{{ money(r.cpm) }} per 1,000</small></td>
     <td class="num">{{ r.clicks|compact }}<small>{{ pct(r.ctr, 2) }} CTR</small><small>{{ money(r.cpc) }} per click</small></td>

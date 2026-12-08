@@ -26,6 +26,7 @@
     <fieldset><legend>Platforms</legend><small>Each campaign run creates one set of media and a caption for each selected platform.</small>
       {% for p in platforms %}<label class="checkbox"><input type="checkbox" name="platforms" value="{{ p }}" {{ 'checked' if p in asset_form.get('platforms', ['instagram']) else '' }}>{{ p|platform }}{% if p in real_media_only %}<span class="tag">Real project or varied only</span>{% endif %}</label>{% endfor %}
       <small>Pinterest only gets real project posts made from photos and videos imported from Google Drive: one in every batch of a varied campaign, never AI media.</small>
+      <small>TikTok and YouTube take video only, so a campaign that includes either makes a video every time. YouTube shows a vertical video as a Short; write 16:9 in the description for a standard landscape video.</small>
     </fieldset>
     <div class="two">
       <label>Product tag<input name="product" required value="{{ asset_form.get('product', 'company') }}"></label>

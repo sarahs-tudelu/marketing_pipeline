@@ -21,6 +21,7 @@ from .facts import (
     headline,
     part_fact_ids,
     render,
+    title_problems,
 )
 from .image_provenance import verify_asset_metadata
 from .lifecycle import PostConflict, lock_post, transition
@@ -87,6 +88,8 @@ def media_errors(assets, profile, platform):
         errors.append("Use one video or an image-only carousel")
     if platform == "tiktok" and len(videos) != 1:
         errors.append("TikTok inbox adapter requires one video")
+    if platform == "youtube" and len(videos) != 1:
+        errors.append("YouTube posts are one video")
     for a in assets:
         m = a.media
         video = m["mime"].startswith("video/")
@@ -133,7 +136,9 @@ def check_disclosure(post, assets, live=False, *, settings=None):
     # Facebook videos publish as Reels, whose finish call carries is_ai_generated.
     # Facebook photos have no API label field; Meta labels them from embedded metadata.
     facebook_video = post.platform == "facebook" and any(a.media["mime"].startswith("video/") for a in assets)
-    method = {"instagram": "is_ai_generated", "x": "made_with_ai", "tiktok": "manual_label"}.get(
+    # YouTube's altered-content setting is sent with the upload.
+    method = {"instagram": "is_ai_generated", "x": "made_with_ai", "tiktok": "manual_label",
+              "youtube": "contains_synthetic_media"}.get(
         post.platform, "is_ai_generated" if facebook_video else "preserved_metadata"
     )
     evidence = [verify_asset_metadata(a, settings) for a in assets if requires_ai_review(a)] if method == "preserved_metadata" else []
@@ -177,7 +182,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     from .ads import console
     from .ads.platforms import PAID_ONLY
 
-    profile = platform_profile(settings, post.platform)
+    profile = platform_profile(settings, post.platform, paid=post.ad_only)
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     assets = load_assets(db, post.asset_ids)
     run_id = uid()
@@ -247,6 +252,10 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         }
 
     check("length", length)
+    if profile.title_length and not post.ad_only:
+        # The video's title is the caption's first paragraph.
+        check("title", lambda: (not (reasons := title_problems(post.caption, profile.title_length)),
+                                {"reasons": reasons, "limit": profile.title_length}))
     if post.ad_only and post.platform in PAID_ONLY:
         check("console_ad_format", lambda: (not (errors := console.format_errors(post, facts, assets)), {"errors": errors}))
         from .ads.creative import paid_checks

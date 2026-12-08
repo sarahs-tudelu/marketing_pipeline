@@ -13,7 +13,7 @@
 {% macro button(action,title,id='',kind='') %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<input type="hidden" name="id" value="{{ id }}"><button class="{{ kind }}">{{ title }}</button></form>{% endmacro %}
 {# A line runs ads from the Studio campaigns it lists; an empty list runs all of them. #}
 {% macro line_campaigns(line) %}{% for c in line.campaign_ids %}{{ ads.campaign_names.get(c, 'Unknown campaign') }}{{ ', ' if not loop.last }}{% else %}All Studio campaigns{% endfor %}{% endmacro %}
-{% macro line_platform(line) %}{{ line.platform|platform }}{% if line.id in ads.linkedin_formats %} · {{ ads.linkedin_formats[line.id] }}{% endif %}{% endmacro %}
+{% macro line_platform(line) %}{{ line.platform|ad_platform }}{% if line.id in ads.linkedin_formats %} · {{ ads.linkedin_formats[line.id] }}{% endif %}{% endmacro %}
 {# Who a line's targeting reaches and where. A general audience goes without saying. #}
 {% macro audience_label(key) %}{{ ads.audiences[key].label if key in ads.audiences else key }}{% endmacro %}
 {% macro audience_readers(key) %}{{ 'a general audience' if key == 'general' else audience_label(key)|lower }}{% endmacro %}
