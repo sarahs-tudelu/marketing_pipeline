@@ -41,9 +41,14 @@ def blurred_fit(image, width, height):
 
 def fitted_frame(picture, width, height):
     """A video frame at the output size: scaled when it has the output's shape, otherwise shown whole over a
-    blurred copy of itself, so landscape footage in a vertical video (or the reverse) has no black bars."""
+    blurred copy of itself, so landscape footage in a vertical video (or the reverse) has no black bars. A
+    frame on a plain background, such as the logo card, is extended with that background instead."""
     if abs(picture.width / max(picture.height, 1) - width / height) <= 0.02:
         return ImageOps.pad(picture, (width, height), color="black")
+    pixels = np.asarray(picture.convert("RGB"))
+    edges = np.concatenate([pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]])
+    if edges.std(axis=0).max() < 3:
+        return ImageOps.pad(picture, (width, height), color=tuple(int(c) for c in np.median(edges, axis=0)))
     return blurred_fit(picture, width, height)
 
 

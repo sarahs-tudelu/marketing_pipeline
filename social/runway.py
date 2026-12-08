@@ -182,7 +182,7 @@ def payload_for(settings, brief, platform, references, *, audio=False, style=Non
 
     p = profiles(settings)[platform]
     # A video, and the scene images it is animated from, take the shape the idea asks for, or the platform's.
-    width, height = video_size(p, brief_shape(brief))
+    width, height = video_size(p, brief_shape(brief, platform))
     tall = height > width
     prompt = brief["audio_prompt"] if audio else brief["generation_prompt"]
     if audio and brief.get("soundtrack_model") == "music":

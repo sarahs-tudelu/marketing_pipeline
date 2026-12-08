@@ -61,7 +61,7 @@ from .video_segments import (
     segment_brief,
     sequence_clip,
 )
-from .video_shape import brief_shape, video_size
+from .video_shape import brief_shape, fits_shape, video_size
 from .website_context import WebsiteContextError
 from .website_context import WebsiteText as WebsiteText
 from .website_context import website_retry_after as website_retry_after
@@ -309,7 +309,7 @@ def _uploaded_copy(db, settings, job, first, originals):
         else None,
         replace_sound=bool(brief.get("ambient_music")),
         seed=seed_for(job.batch_key.rsplit(":", 1)[0]),
-        shape=brief_shape(brief) if video else "",
+        shape=brief_shape(brief, job.platform) if video else "",
     )
     music = music_asset(db, sound_tags)
     used = [a for a in [first, sound, logo, music] if a]
@@ -399,7 +399,7 @@ def _finish(db, settings, job):
                         raise ValueError(NO_LOGO)
                     end_card = {"asset_id": logo.id, "seconds": END_CARD_SECONDS}
                 # The shape the idea asks for, or the platform's; footage of another shape is fitted into it.
-                size = video_size(profile, brief_shape(brief))
+                size = video_size(profile, brief_shape(brief, job.platform))
                 if brief.get("video_segments"):
                     clips = [sequence_clip(db, segment, files, size) for segment in brief["video_segments"]]
                 else:
@@ -540,11 +540,14 @@ def _finish_batch(db, settings, owner, result):
             asset = result
         else:
             profile = platform_profiles[platform]
+            # A destination the idea asks another shape for gets its own copy (social/video_shape.py).
+            wanted = brief_shape(owner.brief, platform) if result.media["mime"].startswith("video/") else ""
             asset = result if owner.brief["operation"] == "audio" else next(
-                (a for a in renditions if not media_errors([a], profile, platform)), None
+                (a for a in renditions if not media_errors([a], profile, platform) and fits_shape(a.media, wanted)),
+                None,
             )
             if asset is None:
-                data, extension, _ = fitted_copy(settings, result, profile, platform)
+                data, extension, _ = fitted_copy(settings, result, profile, platform, shape=wanted)
                 asset = ingest(
                     db, settings, data, f"{platform}-{owner.id}.{extension}", source=result.source,
                     generator=result.generator, prompt=result.prompt, rights=result.rights, owner=result.owner,

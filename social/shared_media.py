@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased
 from .config import PLATFORMS, REAL_MEDIA_ONLY
 from .db import now
 from .models import Account, Asset, MediaJob, Post
+from .video_shape import brief_shape, fits_shape, video_size
 
 VISUAL_DIRECTION = ("concept", "direction", "use_case", "seed")
 FAILED_SOURCES = ("failed", "uncertain", "cancelled")
@@ -22,9 +23,12 @@ def independent_brief(job):
             if k not in {"render_peers", "shared_render_from", "shared_render_platform"}}
 
 
-def render_platform(platforms, profiles, *, video):
-    """Use the strictest source policy and prefer a framing usable by most destinations."""
-    sizes = {p: (v.video_width, v.video_height) if video else (v.image_width, v.image_height) for p, v in profiles.items()}
+def render_platform(platforms, profiles, *, video, shapes=None):
+    """Use the strictest source policy and prefer a framing usable by most destinations: each one's own, or the
+    video shape the idea asks for it (see social/video_shape.py)."""
+    shapes = shapes or {}
+    sizes = {p: video_size(v, shapes.get(p) or shapes.get("", "")) if video else (v.image_width, v.image_height)
+             for p, v in profiles.items()}
     counts = Counter(sizes[p] for p in platforms)
     return min(platforms, key=lambda p: (p not in REAL_MEDIA_ONLY, -counts[sizes[p]], not (video and p == "facebook")))
 
@@ -250,7 +254,9 @@ def compatible_render(db, job, source, profile, *, live=False):
                         public=job.brief.get("rights") != "not_public")
     if job.platform in REAL_MEDIA_ONLY and (error := real_drive_media_error(db, [asset])):
         raise SharedMediaUnavailable(error)
-    if not media_errors([asset], profile, job.platform):
+    # A destination the idea asks another video shape for needs its own copy.
+    wanted = brief_shape(source.brief, job.platform) if asset.media["mime"].startswith("video/") else ""
+    if not media_errors([asset], profile, job.platform) and fits_shape(asset.media, wanted):
         return source, asset
     # A previous destination may already have made the alternate size this one needs.
     others = set(job.brief["render_peers"]) - {job.id, source.id}
@@ -268,7 +274,7 @@ def compatible_render(db, job, source, profile, *, live=False):
             )
         )
         for peer, alternate in db.execute(query):
-            if (not media_errors([alternate], profile, job.platform)
+            if (not media_errors([alternate], profile, job.platform) and fits_shape(alternate.media, wanted)
                     and (job.platform not in REAL_MEDIA_ONLY or not real_drive_media_error(db, [alternate]))):
                 return peer, alternate
     return None

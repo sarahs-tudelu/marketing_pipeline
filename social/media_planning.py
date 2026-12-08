@@ -20,6 +20,7 @@ from .runway import video_clip_limit
 from .shared_media import bind_destinations, render_platform
 from .video_rules import AMBIENT_STYLES, music_tracks, next_ambient_style
 from .video_segments import plan_segments
+from .video_shape import requested_shapes
 from .website_context import website_snapshot
 
 CONCEPTS = (
@@ -60,7 +61,7 @@ def queue_jobs(db, settings, brief, *, campaign=None, sequence=0, snapshot=None)
         return _queue_uploaded(db, settings, brief, snapshot, campaign, batch, live=live)
     platform_profiles = profiles(settings)
     video = brief.operation in {"video", "video_edit"} or brief.real_format == "video" or "tiktok" in brief.platforms
-    platform = render_platform(brief.platforms, platform_profiles, video=video)
+    platform = render_platform(brief.platforms, platform_profiles, video=video, shapes=requested_shapes(brief.prompt))
     values = _media_brief(db, settings, brief, sources, live, batch, platform, campaign, sequence, snapshot)
     jobs = []
     for destination in brief.platforms:
@@ -397,7 +398,8 @@ def _queue_uploaded(db, settings, brief, snapshot, campaign, batch, *, live=Fals
         job = _add_job(db, brief, campaign, batch, platform, values)
         job.source_asset_ids = brief.reference_ids + brief.audio_reference_ids
         result.append(job)
-    platform = render_platform(brief.platforms, platform_profiles, video=brief.operation == "video")
+    platform = render_platform(brief.platforms, platform_profiles, video=brief.operation == "video",
+                               shapes=requested_shapes(brief.prompt))
     bind_destinations(db, next(j for j in result if j.platform == platform), result)
     return result
 

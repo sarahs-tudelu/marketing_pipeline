@@ -338,7 +338,7 @@ def gather_sources(db, settings, job):
     if brief["operation"] == "image":
         orientation = "portrait" if profile.image_height > profile.image_width else "square"
     else:
-        width, height = video_size(profile, brief_shape(brief))
+        width, height = video_size(profile, brief_shape(brief, job.platform))
         orientation = "portrait" if height > width else "landscape"
     context = {
         "admin_idea": brief["prompt"],

@@ -19,37 +19,52 @@ from social.app import create_app
 from social.config import profiles
 from social.idea_plan import plan_idea
 from social.media_studio import process_jobs, queue_jobs
-from social.models import Asset, MediaJob
+from social.models import Asset, MediaJob, Post
 from social.platform_media import fitted_copy
+from social.recovery import held_reason
 from social.renditions import fitted_frame
 from social.runway import payload_for
 from social.storage import ingest, storage
 
+V, L = "vertical", "landscape"
 
-@pytest.mark.parametrize("text,shape", [
-    ("30 second reel of partition walls in 9:16 format", "vertical"),
-    ("Make the video 9:16", "vertical"),
-    ("a vertical video of the wall closing", "vertical"),
-    ("Please make it in portrait.", "vertical"),
-    ("export as 1080x1920", "vertical"),
-    ("shot vertically for TikTok", "vertical"),
-    ("16:9 landscape video for LinkedIn", "landscape"),
-    ("landscape format please", "landscape"),
-    ("a widescreen montage", "landscape"),
+
+@pytest.mark.parametrize("text,shapes", [
+    # For every platform.
+    ("30 second reel of partition walls in 9:16 format", {"": V}),
+    ("Make the video 9:16", {"": V}),
+    ("a vertical video of the wall closing", {"": V}),
+    ("Please make it in portrait.", {"": V}),
+    ("export as 1080x1920", {"": V}),
+    ("landscape format please", {"": L}),
+    ("a widescreen montage", {"": L}),
+    ("9:16 for all platforms", {"": V}),
+    # For the platforms named.
+    ("Our partition wall closing, introductory post, 9:16 for Instagram", {"instagram": V}),
+    ("Instagram needs a 9:16", {"instagram": V}),
+    ("a vertical video for Instagram Reels", {"instagram": V}),
+    ("shot vertically for TikTok", {"tiktok": V}),
+    ("9:16 for Instagram and 16:9 for LinkedIn", {"instagram": V, "linkedin": L}),
+    ("Instagram and Facebook in 9:16, LinkedIn in 16:9", {"instagram": V, "facebook": V, "linkedin": L}),
+    ("for Instagram: 9:16, for X: 16:9", {"instagram": V, "x": L}),
+    ("Make it 9:16 for Instagram and Facebook, and keep LinkedIn and X as they are", {"instagram": V, "facebook": V}),
+    # What the footage already is, not a request.
+    ("Instagram needs a 9:16, the original is 16:9", {"instagram": V}),
+    ("our footage was shot in 16:9, make it 9:16", {"": V}),
     # Not a shape: garden lighting, the product's own parts, sizes, fractions and times.
-    ("a pergola with landscape lighting in a garden", ""),
-    ("vertical screens retracting vertically over the patio", ""),
-    ("a 9x16 pergola on vertical posts", ""),
-    ("the horizontal louvers", ""),
-    ("9/16 inch bolts", ""),
-    ("open at 19:16", ""),
-    # Both shapes: each platform keeps its own.
-    ("9:16 for Instagram and 16:9 for LinkedIn", ""),
+    ("a pergola with landscape lighting in a garden", {}),
+    ("vertical screens retracting vertically over the patio", {}),
+    ("a 9x16 pergola on vertical posts", {}),
+    ("the horizontal louvers", {}),
+    ("9/16 inch bolts", {}),
+    ("open at 19:16", {}),
+    # Both shapes for the same platforms: each keeps its own.
+    ("9:16 and 16:9", {}),
 ])
-def test_an_idea_names_a_shape_only_in_so_many_words(text, shape):
-    from social.video_shape import requested_shape
+def test_an_idea_names_a_shape_only_in_so_many_words(text, shapes):
+    from social.video_shape import requested_shapes
 
-    assert requested_shape(text) == shape
+    assert requested_shapes(text) == shapes
 
 
 def test_runway_is_asked_for_the_shape_the_idea_names(settings):
@@ -67,12 +82,20 @@ def test_runway_is_asked_for_the_shape_the_idea_names(settings):
 
 
 def test_footage_of_another_shape_is_fitted_whole_over_a_blurred_copy():
+    # A scene: a red-brown wall with a lighter band along its edges.
     wide = Image.new("RGB", (640, 360), (200, 60, 40))
+    wide.paste((230, 200, 160), (0, 0, 640, 30))
     pixels = np.asarray(fitted_frame(wide, 360, 640)).astype(int)
     assert pixels.shape == (640, 360, 3)
     # The picture across the middle, and above and below it a darkened copy instead of black.
     assert pixels[320, 180].tolist() == pytest.approx([200, 60, 40], abs=3)
-    assert pixels[20, 180].tolist() == pytest.approx([110, 33, 22], abs=3)
+    top = pixels[20, 180]
+    assert 40 < top.mean() < 160 and top.tolist() != pytest.approx([200, 60, 40], abs=10)
+    # A frame on a plain background, such as the logo card, is extended with that background.
+    card = Image.new("RGB", (640, 360), (23, 61, 53))
+    card.paste((240, 240, 240), (270, 150, 370, 210))
+    pixels = np.asarray(fitted_frame(card, 360, 640)).astype(int)
+    assert pixels[20, 180].tolist() == [23, 61, 53] and pixels[320, 180].tolist() == pytest.approx([240] * 3, abs=3)
     # The output's own shape is only scaled.
     assert np.asarray(fitted_frame(Image.new("RGB", (64, 36), "white"), 640, 360)).min() == 255
 
@@ -136,5 +159,58 @@ def test_the_plan_page_says_the_video_takes_the_shape_in_the_idea(db, settings, 
     idea = "A 20 second 16:9 video of a pergola at dusk"
     planned = plan_idea(db, settings, idea=idea, facts_id=facts.id, has_logo=True, platforms=["instagram"])
     assert "A landscape 16:9 video for every platform, as written in your idea." in planned.notes
+    idea = "A 20 second video of a pergola at dusk, 9:16 for Instagram"
+    planned = plan_idea(db, settings, idea=idea, facts_id=facts.id, has_logo=True, platforms=["instagram", "x"])
+    assert "A vertical 9:16 video for Instagram, as written in your idea." in planned.notes
     image = plan_idea(db, settings, idea="A 16:9 photo of a pergola", requested_format="image", facts_id=facts.id)
     assert not any("16:9 video" in note for note in image.notes)
+
+
+FOUR = ["linkedin", "facebook", "instagram", "x"]
+
+
+def post_as_it_is(db, settings, facts, idea):  # noqa: F811
+    """The reported case: a 16:9 video of your own, posted as it is to LinkedIn, Facebook, Instagram and X."""
+    with TestClient(create_app(settings)) as client:
+        data = {"csrf": client.get("/api/session").json()["csrf"], "prompt": idea, "format": "auto", "kind": "auto",
+                "platforms": FOUR, "rights": "public", "facts_id": facts.id, "upload_use": "as_is"}
+        page = client.post("/forms/ideas/plan", data=data,
+                           files=[("files", ("wall.mp4", footage(4, size=(1920, 1080)), "video/mp4"))]).text
+        assert client.post("/forms/ideas/create", data=plan_form(page) | {"mode": ["once"]}).status_code == 200
+    for _ in range(4):
+        process_jobs(db, settings)
+    sizes = {}
+    for job in db.scalars(select(MediaJob)):
+        assert job.state == "complete", job.error
+        post = db.get(Post, job.post_id)
+        assert post.status != "held", held_reason(db, post)
+        media = db.get(Asset, post.asset_ids[0]).media
+        sizes[job.platform] = (media["width"], media["height"])
+    return page, sizes
+
+
+def test_your_16_9_video_gets_a_9_16_copy_for_instagram_when_the_idea_asks(db, settings, facts, logo):  # noqa: F811
+    page, sizes = post_as_it_is(db, settings, facts, "Our partition wall closing, introductory post, 9:16 for Instagram")
+    assert "A vertical 9:16 video for Instagram, as written in your idea." in page
+    # Instagram gets its own vertical copy; the others keep the video's own shape.
+    assert sizes == {"instagram": (720, 1280), "linkedin": (1280, 720), "facebook": (1280, 720), "x": (1280, 720)}
+
+
+def test_your_16_9_video_is_9_16_everywhere_when_the_idea_asks_for_9_16(db, settings, facts, logo):  # noqa: F811
+    _, sizes = post_as_it_is(db, settings, facts, "Our partition wall closing, introductory post, in 9:16 format")
+    assert set(sizes.values()) == {(720, 1280)}
+
+
+@pytest.mark.usefixtures("house_logo")
+def test_an_ai_video_gets_a_copy_in_the_shape_asked_for_one_platform(db, settings, monkeypatch):
+    monkeypatch.setattr("social.seed.seed_media", lambda duration=4: (b"", footage(duration, size=(640, 360))))
+    jobs = queue_jobs(db, settings, brief(db, settings, prompt="A calm sequence of a partition wall, 9:16 for Instagram",
+                                          platforms=["linkedin", "instagram"], duration=8, audio_prompt="Ambient music"))
+    db.commit()
+    for _ in range(12):
+        process_jobs(db, settings)
+    assert all(job.state == "complete" for job in jobs), [job.error for job in jobs]
+    sizes = {job.platform: (db.get(Asset, job.output_asset_id).media["width"],
+                            db.get(Asset, job.output_asset_id).media["height"]) for job in jobs}
+    # One Runway render in LinkedIn's shape, and a vertical copy of it for Instagram without another request.
+    assert sizes == {"linkedin": (1280, 720), "instagram": (720, 1280)}

@@ -39,10 +39,10 @@ from .real_sources import candidate_batches, job_batches, no_real_media, real_as
 from .renditions import MAX_SPEED, audio_samples, logo_card, media_input, video_sequence
 from .renditions import blurred_fit as fit
 from .rights import combined_rights
-from .shared_media import has_live_destination
+from .shared_media import has_live_destination, render_platform
 from .storage import ingest, load_assets, source_files, storage
 from .video_rules import NO_LOGO, SILENCE_RMS, default_logo, seed_for
-from .video_shape import brief_shape, requested_shape, shape_note, video_size
+from .video_shape import brief_shape, requested_shape, requested_shapes, shape_note, video_size
 
 VERSION = "real-edit-2026-12-08-v1"
 MAX_SEARCH_BATCHES = 4
@@ -314,12 +314,16 @@ def plan_real_idea(
     batches = candidate_batches([] if footage_only else photos, videos, video)
     sounds = sounds if video else []
     footage = duration - END_CARD_SECONDS if video else 0
-    profile = profiles(settings)[platforms[0]]
-    # A change request can ask for another shape; otherwise the idea's, or the platform's.
-    shape = (requested_shape((revision or {}).get("request", "")) or requested_shape(idea)) if video else ""
+    request = (revision or {}).get("request", "")
+    shapes = (requested_shapes(idea) | requested_shapes(request)) if video else {}
+    # The edit is planned for the shared render's shape: a change request can ask for one; otherwise the idea's,
+    # or the platform's. A destination asking for the other shape gets its own copy of the edit.
+    owner = render_platform(platforms, profiles(settings), video=video, shapes=shapes)
+    profile = profiles(settings)[owner]
+    shape = (requested_shape(request, owner) or requested_shape(idea, owner)) if video else ""
     size = video_size(profile, shape) if video else (profile.image_width, profile.image_height)
-    if shape:
-        notes.append(shape_note(shape))
+    if note := shape_note(shapes, platforms):
+        notes.append(note)
     if settings.ai_mode == "live":
         request = {"prompt": idea, "campaign": title, "product": product, "kind": kind, "platform": platforms[0]}
         plan = visual_plan(
@@ -415,7 +419,7 @@ def plan_edit(db, settings, job):
     if any(a is None for a in sounds) or (fixed and (not assets or any(a is None for a in assets))):
         raise ValueError("Media chosen for this real project post is missing from the asset library")
     footage = brief["duration"] - END_CARD_SECONDS if video else 0
-    size = video_size(profile, brief_shape(brief)) if video else (profile.image_width, profile.image_height)
+    size = video_size(profile, brief_shape(brief, job.platform)) if video else (profile.image_width, profile.image_height)
     prepared = brief.get("prepared_edit") or {}
     revision = brief.get("revision") or {}
     # A revision keeps the clips as the admin reviewed them unless the request itself gives clip lengths.
@@ -1067,7 +1071,7 @@ def real_copy(db, settings, job):
             )
             data, sound_tags = video_post(
                 settings, plan, media, {a.id: files[a.id] for a in sounds},
-                *video_size(profile, brief_shape(brief)), _read(settings, logo), card, ambient,
+                *video_size(profile, brief_shape(brief, job.platform)), _read(settings, logo), card, ambient,
                 seed_for(job.batch_key.rsplit(":", 1)[0]),
             )
             music = music_asset(db, sound_tags)
