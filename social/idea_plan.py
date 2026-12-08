@@ -22,6 +22,7 @@ from .provider_errors import ProviderError
 from .rendering_guidelines import policy as rendering_policy
 from .runway import video_clip_limit
 from .usage import labelled
+from .video_shape import requested_shape, shape_note
 
 END_CARD_SECONDS = 3
 MAX_CLIPS = 9
@@ -223,7 +224,8 @@ PLANNER_INSTRUCTIONS = (
     "available_systems: every system the catalog shows as currently offered (not 'Coming soon'). "
     "title: a short internal post name, at most 60 characters. "
     "notes: 2-6 short plain-language notes on how you read the idea, for example "
-    "\"'30 second reel' -> a 30-second vertical video\"."
+    "\"'30 second reel' -> a 30-second video\". The app sets the video's shape (vertical 9:16 or landscape "
+    "16:9) from the platforms and any shape the idea names; don't add notes about it."
 )
 
 
@@ -307,6 +309,8 @@ def read_signals(idea, catalog=()):
         "silent": silent,
         "vocals": bool(_VOCALS.search(text)),
         "end_card": bool(_LOGO.search(text)),
+        # vertical or landscape when the idea asks for the video's shape (social/video_shape.py).
+        "shape": requested_shape(text),
         "all_products": bool(_ALL_PRODUCTS.search(text)),
         "editorial": bool(_EDITORIAL.search(text)),
         # A mention such as "design inspiration, not a finished project" isn't a request for originals.
@@ -506,6 +510,8 @@ def finalize(plan, signals, idea, requested_format, requested_style, has_video_r
         notes.append("Every video has sound, so this one gets calm ambient music instead of silence.")
     if operation == "image" and (signals["soundtrack"] or signals["end_card"]):
         notes.append("Images can't carry music or a logo end card; choose Video to include them.")
+    if operation != "image" and signals.get("shape"):
+        notes.append(shape_note(signals["shape"]))
     shots, dropped = [], []
     for shot in plan.shots:
         if shot.system and not _grounded(shot.system, grounding):
@@ -598,6 +604,8 @@ def uploaded_plan(idea, uploads, *, requested_style="auto", silent=False):
                 "Your idea asks for music, so ambient music that isn't AI-made replaces the video's own sound. "
                 "Choose Keep its own sound below to change that."
             )
+        if signals["shape"]:
+            notes.append(shape_note(signals["shape"]))
     elif signals["soundtrack"] or signals["end_card"] or signals["video"]:
         notes.append("Your photo is posted as a photo, so it can't carry music, motion or a logo end card.")
     kind = (

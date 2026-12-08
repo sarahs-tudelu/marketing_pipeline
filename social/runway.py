@@ -12,6 +12,7 @@ import httpx
 from .provider_errors import ProviderError, request_json
 from .security import public_url
 from .storage import storage
+from .video_shape import brief_shape, video_size
 
 BASE = "https://api.dev.runwayml.com/v1"
 
@@ -180,6 +181,9 @@ def payload_for(settings, brief, platform, references, *, audio=False, style=Non
     from .config import profiles
 
     p = profiles(settings)[platform]
+    # A video, and the scene images it is animated from, take the shape the idea asks for, or the platform's.
+    width, height = video_size(p, brief_shape(brief))
+    tall = height > width
     prompt = brief["audio_prompt"] if audio else brief["generation_prompt"]
     if audio and brief.get("soundtrack_model") == "music":
         # text_to_music bills and returns exactly the requested whole-second length (3-600).
@@ -203,12 +207,12 @@ def payload_for(settings, brief, platform, references, *, audio=False, style=Non
             ratio="1080:1440" if p.image_height > p.image_width else "1080:1080",
         )
         if brief.get("video_scene"):
-            result["ratio"] = "720:1280" if p.video_height > p.video_width else "1280:720"
+            result["ratio"] = "720:1280" if tall else "1280:720"
         if settings.runway_image_model == "nano_banana_2.1":
             result.pop("seed")
             result["thinkingLevel"] = "high"
             result["ratio"] = (
-                ("768:1376" if p.video_height > p.video_width else "1376:768")
+                ("768:1376" if tall else "1376:768")
                 if brief.get("video_scene")
                 else ("928:1152" if p.image_height > p.image_width else "1024:1024")
             )
@@ -221,14 +225,14 @@ def payload_for(settings, brief, platform, references, *, audio=False, style=Non
             model=settings.runway_edit_model,
             videoUri=references[0],
             outputFormat="mp4",
-            targetAspectRatio="9:16" if p.video_height > p.video_width else "16:9",
+            targetAspectRatio="9:16" if tall else "16:9",
         )
         return "video_to_video", result
     result.update(
         model=settings.runway_video_model,
         duration=brief["duration"],
         outputFormat="mp4",
-        ratio="720:1280" if p.video_height > p.video_width else "1280:720",
+        ratio="720:1280" if tall else "1280:720",
     )
     maximum = video_clip_limit(settings.runway_video_model)
     if not 2 <= result["duration"] <= maximum:

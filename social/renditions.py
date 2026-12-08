@@ -6,7 +6,7 @@ from fractions import Fraction
 
 import av
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 from .image_provenance import TYPES, declaration_xmp, inspect_xmp, read_image_provenance
 
@@ -27,6 +27,24 @@ def fitted_size(width, height, box_width, box_height, low, high):
         box_width, box_height = max(box_width, box_height), min(box_width, box_height)
     scale = min(1, box_width / width, box_height / height)
     return max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2)
+
+
+def blurred_fit(image, width, height):
+    """The whole picture over a blurred, darkened copy of itself that fills the shape."""
+    back = ImageOps.fit(image, (max(1, width // 4), max(1, height // 4)))
+    back = back.filter(ImageFilter.GaussianBlur(8)).resize((width, height), Image.Resampling.BICUBIC)
+    back = Image.eval(back, lambda value: int(value * 0.55))
+    front = ImageOps.contain(image, (width, height), Image.Resampling.LANCZOS)
+    back.paste(front, ((width - front.width) // 2, (height - front.height) // 2))
+    return back
+
+
+def fitted_frame(picture, width, height):
+    """A video frame at the output size: scaled when it has the output's shape, otherwise shown whole over a
+    blurred copy of itself, so landscape footage in a vertical video (or the reverse) has no black bars."""
+    if abs(picture.width / max(picture.height, 1) - width / height) <= 0.02:
+        return ImageOps.pad(picture, (width, height), color="black")
+    return blurred_fit(picture, width, height)
 
 
 def image_rendition(data, width, height, *, source=None, generator=None):
@@ -94,7 +112,7 @@ def video_sequence(clips, width, height, soundtrack=None, *, require_full_durati
     """Join ordered source intervals, retaining their audio timing or replacing the soundtrack.
 
     `transforms` optionally gives each clip a function that turns a decoded frame into the output-sized
-    picture (see social/real_edit.py); without one the frame is fitted onto black.
+    picture (see social/real_edit.py); without one the frame is fitted (see fitted_frame).
     """
     transforms = list(transforms or [None] * len(clips))
     output = io.BytesIO()
@@ -134,7 +152,7 @@ def video_sequence(clips, width, height, soundtrack=None, *, require_full_durati
                     if end <= next_index:
                         continue
                     picture = frame.to_image()
-                    fitted = transform(picture) if transform else ImageOps.pad(picture, (width, height), color="black")
+                    fitted = transform(picture) if transform else fitted_frame(picture, width, height)
                     while next_index < end:
                         encoded_frame = av.VideoFrame.from_image(fitted)
                         encoded_frame.pts, encoded_frame.time_base = next_index, Fraction(1, 30)

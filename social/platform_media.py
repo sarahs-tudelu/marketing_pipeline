@@ -20,6 +20,7 @@ from .video_rules import (
     seed_for,
     track_tag,
 )
+from .video_shape import video_size
 
 
 def fitted_copy(
@@ -35,10 +36,13 @@ def fitted_copy(
     ambient="",
     replace_sound=False,
     seed=0,
+    shape="",
 ):
     """Bytes, file extension and sound tags of a platform copy of real media, keeping its own shape.
 
-    Media too small for the platform is padded to the platform's size instead. A video ends on the
+    A video takes the `shape` the idea asks for instead (see social/video_shape.py), shown whole over a
+    blurred copy of itself when it has another shape. Media too small for the platform is padded to the
+    platform's size instead. A video ends on the
     logo card when one is given. It keeps its own sound unless a soundtrack is given. The `ambient`
     music (see real_ambient) replaces it when `replace_sound` is set or the video is silent.
     """
@@ -64,6 +68,8 @@ def fitted_copy(
     )
     if small:
         size = (profile.video_width, profile.video_height)
+    if shape:
+        size = video_size(profile, shape)
     # The requested length includes the logo card; the footage never runs past the video's own end.
     card = card_seconds if logo else 0
     total = min(duration or media.get("duration", 0) + card, profile.max_duration)

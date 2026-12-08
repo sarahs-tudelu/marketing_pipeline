@@ -61,6 +61,7 @@ from .video_segments import (
     segment_brief,
     sequence_clip,
 )
+from .video_shape import brief_shape, video_size
 from .website_context import WebsiteContextError
 from .website_context import WebsiteText as WebsiteText
 from .website_context import website_retry_after as website_retry_after
@@ -308,6 +309,7 @@ def _uploaded_copy(db, settings, job, first, originals):
         else None,
         replace_sound=bool(brief.get("ambient_music")),
         seed=seed_for(job.batch_key.rsplit(":", 1)[0]),
+        shape=brief_shape(brief) if video else "",
     )
     music = music_asset(db, sound_tags)
     used = [a for a in [first, sound, logo, music] if a]
@@ -396,8 +398,10 @@ def _finish(db, settings, job):
                     if not logo:
                         raise ValueError(NO_LOGO)
                     end_card = {"asset_id": logo.id, "seconds": END_CARD_SECONDS}
+                # The shape the idea asks for, or the platform's; footage of another shape is fitted into it.
+                size = video_size(profile, brief_shape(brief))
                 if brief.get("video_segments"):
-                    clips = [sequence_clip(db, segment, files, profile) for segment in brief["video_segments"]]
+                    clips = [sequence_clip(db, segment, files, size) for segment in brief["video_segments"]]
                 else:
                     clips = [(files[first.id], 0, brief["duration"])]
                 excess = sum(c[2] for c in clips) + end_card["seconds"] - profile.max_duration
@@ -434,9 +438,9 @@ def _finish(db, settings, job):
                 logo_data = storage(settings).read(logo.storage_key)
                 if hashlib.sha256(logo_data).hexdigest() != logo.checksum:
                     raise ValueError("Logo integrity failed before creating the end card")
-                card = logo_card(logo_data, profile.video_width, profile.video_height, end_card["seconds"])
+                card = logo_card(logo_data, *size, end_card["seconds"])
                 clips.append((card, 0, end_card["seconds"]))
-                data = video_sequence(clips, profile.video_width, profile.video_height, soundtrack,
+                data = video_sequence(clips, *size, soundtrack,
                                       require_full_duration=bool(brief.get("video_segments")),
                                       playback_rates=playback_rates(db, brief["video_segments"], soundtrack) + [1]
                                       if brief.get("video_segments") else None)

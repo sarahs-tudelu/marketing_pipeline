@@ -25,7 +25,7 @@ import av
 import httpx
 import numpy as np
 from botocore.exceptions import ClientError
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field, model_validator
 
 from .ai.structured import response_json, strict_schema
@@ -37,10 +37,12 @@ from .motion import asset_motion, faster, fit_clip, placed_movements, whole_move
 from .provenance import requires_ai_review
 from .real_sources import candidate_batches, job_batches, no_real_media, real_asset, real_sound, recent_uses
 from .renditions import MAX_SPEED, audio_samples, logo_card, media_input, video_sequence
+from .renditions import blurred_fit as fit
 from .rights import combined_rights
 from .shared_media import has_live_destination
 from .storage import ingest, load_assets, source_files, storage
 from .video_rules import NO_LOGO, SILENCE_RMS, default_logo, seed_for
+from .video_shape import brief_shape, requested_shape, shape_note, video_size
 
 VERSION = "real-edit-2026-12-08-v1"
 MAX_SEARCH_BATCHES = 4
@@ -313,7 +315,11 @@ def plan_real_idea(
     sounds = sounds if video else []
     footage = duration - END_CARD_SECONDS if video else 0
     profile = profiles(settings)[platforms[0]]
-    size = (profile.video_width, profile.video_height) if video else (profile.image_width, profile.image_height)
+    # A change request can ask for another shape; otherwise the idea's, or the platform's.
+    shape = (requested_shape((revision or {}).get("request", "")) or requested_shape(idea)) if video else ""
+    size = video_size(profile, shape) if video else (profile.image_width, profile.image_height)
+    if shape:
+        notes.append(shape_note(shape))
     if settings.ai_mode == "live":
         request = {"prompt": idea, "campaign": title, "product": product, "kind": kind, "platform": platforms[0]}
         plan = visual_plan(
@@ -409,7 +415,7 @@ def plan_edit(db, settings, job):
     if any(a is None for a in sounds) or (fixed and (not assets or any(a is None for a in assets))):
         raise ValueError("Media chosen for this real project post is missing from the asset library")
     footage = brief["duration"] - END_CARD_SECONDS if video else 0
-    size = (profile.video_width, profile.video_height) if video else (profile.image_width, profile.image_height)
+    size = video_size(profile, brief_shape(brief)) if video else (profile.image_width, profile.image_height)
     prepared = brief.get("prepared_edit") or {}
     revision = brief.get("revision") or {}
     # A revision keeps the clips as the admin reviewed them unless the request itself gives clip lengths.
@@ -853,16 +859,6 @@ def fill(image, width, height, focus_x=0.5, focus_y=0.5, zoom=1.0):
     return image.resize((width, height), Image.Resampling.LANCZOS, box=box)
 
 
-def fit(image, width, height):
-    """The whole picture over a blurred, darkened copy of itself that fills the shape."""
-    back = ImageOps.fit(image, (max(1, width // 4), max(1, height // 4)))
-    back = back.filter(ImageFilter.GaussianBlur(8)).resize((width, height), Image.Resampling.BICUBIC)
-    back = Image.eval(back, lambda value: int(value * 0.55))
-    front = ImageOps.contain(image, (width, height), Image.Resampling.LANCZOS)
-    back.paste(front, ((width - front.width) // 2, (height - front.height) // 2))
-    return back
-
-
 def adjust(image, item):
     """Brightness, contrast (around mid grey, so video doesn't flicker), saturation and warmth."""
     if (item.brightness, item.contrast, item.saturation, item.warmth) == (1.0, 1.0, 1.0, 0.0):
@@ -1071,7 +1067,7 @@ def real_copy(db, settings, job):
             )
             data, sound_tags = video_post(
                 settings, plan, media, {a.id: files[a.id] for a in sounds},
-                profile.video_width, profile.video_height, _read(settings, logo), card, ambient,
+                *video_size(profile, brief_shape(brief)), _read(settings, logo), card, ambient,
                 seed_for(job.batch_key.rsplit(":", 1)[0]),
             )
             music = music_asset(db, sound_tags)

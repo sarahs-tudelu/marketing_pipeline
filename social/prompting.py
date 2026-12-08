@@ -43,6 +43,7 @@ from .rendering_guidelines import (
 )
 from .rendering_guidelines import policy as rendering_policy
 from .usage import labelled
+from .video_shape import brief_shape, video_size
 
 # promptText limit for gen4_image, gen4.5 and aleph2, in UTF-16 code units (Runway OpenAPI).
 PROMPT_LIMIT = 1000
@@ -337,7 +338,8 @@ def gather_sources(db, settings, job):
     if brief["operation"] == "image":
         orientation = "portrait" if profile.image_height > profile.image_width else "square"
     else:
-        orientation = "portrait" if profile.video_height > profile.video_width else "landscape"
+        width, height = video_size(profile, brief_shape(brief))
+        orientation = "portrait" if height > width else "landscape"
     context = {
         "admin_idea": brief["prompt"],
         "campaign": brief["campaign"],

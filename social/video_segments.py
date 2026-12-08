@@ -97,7 +97,7 @@ def original_shots(db, brief):
     return originals
 
 
-def sequence_clip(db, segment, files, profile):
+def sequence_clip(db, segment, files, size):
     from .real_edit import EditItem, still_clip
 
     asset = db.get(Asset, segment["output_asset_id"]) if segment.get("output_asset_id") else None
@@ -107,7 +107,7 @@ def sequence_clip(db, segment, files, profile):
     if segment.get("original_asset_id") and asset.media["mime"].startswith("image/"):
         with Image.open(clip) as picture:
             clip = still_clip(ImageOps.exif_transpose(picture), EditItem(asset_id=asset.id, framing="fit"),
-                              profile.video_width, profile.video_height, segment["duration"])
+                              *size, segment["duration"])
     return clip, segment.get("source_start", 0), segment["duration"]
 
 
