@@ -9,12 +9,13 @@
     {% if group.posts or group.jobs %}
     <section aria-labelledby="queue-{{ key }}">
       <div class="section-head"><h2 id="queue-{{ key }}">{{ title }}</h2>
-        {% if key == 'review' %}<a class="button primary" href="/posts/{{ group.posts[0][0].id }}{{ post_query }}">Start review slideshow</a>{% endif %}
+        {% if key == 'review' %}<a class="button primary" href="{{ studio_review_url(group.posts[0][0].id, queue_campaign.id if queue_campaign else none) }}">Start review slideshow</a>{% endif %}
       </div>
       {% for p, can_delete in group.posts %}
-      <article class="queue-post-row"><div><h3><a href="/posts/{{ p.id }}{{ post_query }}">{{ p.campaign }}</a></h3>
+      {% set review_url = studio_review_url(p.id, queue_campaign.id if queue_campaign else none) %}
+      <article class="queue-post-row"><div><h3><a href="{{ review_url }}">{{ p.campaign }}</a></h3>
         <small>{{ p.platform|platform }} · {{ 'Ad creative · ' if p.ad_only }}{{ p.status|replace('_', ' ') }}</small>{% if p.error %}<p class="error">{{ p.error }}</p>{% endif %}</div>
-        <div class="actions"><a class="button" href="/posts/{{ p.id }}{{ post_query }}">{{ 'Review media & caption' if key == 'review' else 'Open post' }}</a>
+        <div class="actions"><a class="button" href="{{ review_url }}">{{ 'Review media & caption' if key == 'review' else 'Open post' }}</a>
         {% if can_delete %}<form method="post" action="/forms/posts/{{ p.id }}/delete{{ scope }}" data-confirm="Delete this {{ p.platform|platform }} draft? Its media stays in your asset library."><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="return_to" value="/admin/media-queue"><button class="danger">Delete draft</button></form>{% endif %}</div>
       </article>{% endfor %}
       {% for j, post_state, can_delete in group.jobs %}{% include "media_job_card.html" %}{% endfor %}

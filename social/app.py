@@ -24,7 +24,7 @@ from .lifecycle import PostConflict
 from .models import Post
 from .monitoring import event, setup_logging
 from .pipeline import bootstrap
-from .post_views import source_query, workspace_navigation
+from .post_views import STUDIO_REVIEW_STATES, source_query, studio_review_url, workspace_navigation
 from .studio_pages import page_context, post_context
 from .usage import PERIODS as USAGE_PERIODS
 from .usage import flush as flush_usage
@@ -82,6 +82,8 @@ def create_app(settings=None):
     from .video_repair import REPAIR_LABELS
     templates.env.globals["repair_labels"] = REPAIR_LABELS
     templates.env.globals["source_query"] = source_query
+    templates.env.globals["studio_review_url"] = studio_review_url
+    templates.env.globals["studio_review_states"] = STUDIO_REVIEW_STATES
     templates.env.filters["money"] = money
     templates.env.filters["compact"] = compact
     templates.env.filters["percent"] = percent

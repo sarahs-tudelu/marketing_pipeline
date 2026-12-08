@@ -490,6 +490,13 @@ def test_held_rewrite_leaves_organic_source_and_budget_intact(db, settings, post
     paid = db.get(Post, job.post_id)
     assert paid.id != post.id and post.status == "published" and post.caption == caption
     assert job.status == paid.status == "held" and job.attempts == 1 and not api.writes
+    settings.admin_username, settings.admin_password = "operator", SecretStr("test-password")
+    with TestClient(create_app(settings)) as client:
+        client.auth = ("operator", "test-password")
+        review_url = f"/posts/{paid.id}?source=media-queue"
+        queue = client.get("/admin/ads?tab=pending").text
+        assert f'href="{review_url}">Needs a correction</a>' in queue
+        assert f'action="/forms/posts/{paid.id}/rewrite?source=media-queue"' in client.get(review_url).text
 
 
 def test_paid_caption_is_written_for_the_audience_its_line_targets(db, settings, post, setup, monkeypatch):

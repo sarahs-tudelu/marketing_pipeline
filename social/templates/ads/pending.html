@@ -13,15 +13,16 @@
         <small>{{ group.post.campaign }} · from {% for post in group.live_sources|unique(attribute='platform') %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></div></div></th>
       <td>{% for platform in group.pending|map(attribute='0.platform')|unique %}{{ platform|platform }}{{ ', ' if not loop.last }}{% endfor %}</td>
       <td><details {{ 'open' if group.pending|length == 1 }}><summary>{% if group.held %}{{ group.held }} awaiting a check{% else %}Waiting to launch{% endif %} · {{ plural(group.pending|length, 'placement') }}</summary><ul class="ads-list">
-      {% for job, remote_id, creative_status in group.pending %}<li>{{ line_name(lines_by_id.get(job.line_id)) }}
-        {% if job.post_id %}<a href="/posts/{{ job.post_id }}?source=ad-creative">{{ job.variant|capitalize }} caption</a>{% else %}{{ job.variant|capitalize }} caption{% endif %}
-        {% set js = job_states.get(job.status, (job.status|capitalize, '')) %}<span class="status {{ js[1] }}">{{ js[0] }}</span>{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
+      {% for job, remote_id, placement_status in group.pending %}<li>{{ line_name(lines_by_id.get(job.line_id)) }}
+        {% set review_url = studio_review_url(job.post_id) if job.post_id and job.variant == 'optimized' else '/posts/' ~ job.source_id ~ source_query('published-posts') if job.variant == 'original' else none %}
+        {% if review_url %}<a href="{{ review_url }}">{{ job.variant|capitalize }} caption</a>{% else %}{{ job.variant|capitalize }} caption{% endif %}
+        {% set js = job_states.get(job.status, (job.status|capitalize, '')) %}{{ status_badge(js[0], js[1], review_url if job.status == 'held' else none) }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
         {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}
-        {% if job.platform == 'linkedin' and not remote_id and (job.status in ('held','cancelled') or (job.status == 'queued' and creative_status == 'uncertain')) %}
+        {% if job.platform == 'linkedin' and not remote_id and (job.status in ('held','cancelled') or (job.status == 'queued' and placement_status == 'uncertain')) %}
         {% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and ads.linkedin_targets.get(job.id) in lines_by_id and ads.linkedin_targets[job.id] != job.line_id and not issue %}
         {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
         <form method="post" action="/forms/ads/move_linkedin_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}">
-          {% if creative_status in ('sending','uncertain') %}<label><input type="checkbox" name="checked_absent" value="yes" required> I checked the original ad set{% if lines_by_id.get(job.line_id) %} {{ lines_by_id[job.line_id].budget_id }}{% endif %} for creative {{ job.creative_id }} and confirmed the ad is absent.</label>{% endif %}
+          {% if placement_status in ('sending','uncertain') %}<label><input type="checkbox" name="checked_absent" value="yes" required> I checked the original ad set{% if lines_by_id.get(job.line_id) %} {{ lines_by_id[job.line_id].budget_id }}{% endif %} for creative {{ job.creative_id }} and confirmed the ad is absent.</label>{% endif %}
           <button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[ads.linkedin_targets[job.id]].budget_id }}</button>
         </form>{% endif %}{% endfor %}{% endif %}</li>{% endfor %}</ul></details></td>
     </tr>

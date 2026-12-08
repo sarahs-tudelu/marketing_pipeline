@@ -12,6 +12,7 @@ from ..config import PLATFORMS
 from ..connections import ready, x_ads_allowed, x_ads_grant
 from ..db import now
 from ..models import MediaCampaign, Post
+from ..post_views import STUDIO_REVIEW_STATES, studio_review_url
 from ..storage import load_assets
 from . import (
     ad_results,
@@ -318,7 +319,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "flights": events.event_flights(db, today) if tab == "events" else [],
         "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"guide", "experiments"} else [],
         "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all() if tab == "experiments" else [],
-        "creatives": db.scalars(select(AdCreative).where(AdCreative.line_id.in_(registered)).limit(100)).all() if tab == "creative" else [],
+        "creatives": db.execute(select(AdCreative, Post.status).join(Post, Post.id == AdCreative.post_id)
+                                .where(AdCreative.line_id.in_(registered)).limit(100)).all() if tab == "creative" else [],
         "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all() if tab == "activity" else [],
         "action_label": action_label,
         # What an experiment can change: the targeting of its test lines, or one thing about the ad.
@@ -464,6 +466,8 @@ def install(app, settings, db_session, csrf):
     def form_action(action: str, request: Request, values=Depends(_form), db=Depends(db_session)):
         try:
             result = perform(db, settings, action, values, request)
+            if isinstance(result, RedirectResponse):
+                return result
             request.session["notice"] = str(result or "Ads workspace updated.")
             db.commit()
         except (ValueError, KeyError, TypeError) as exc:
@@ -687,6 +691,9 @@ def perform(db, settings, action, f, request):
         elif action in {"creative_review", "deliver", "start_meta", "pause_meta", "refresh_meta"}:
             row = required(db, AdCreative, key)
             if action == "creative_review":
+                post = required(db, Post, row.post_id)
+                if post.ad_only and post.status in STUDIO_REVIEW_STATES:
+                    return RedirectResponse(studio_review_url(post.id), status_code=303)
                 creative.review(db, settings, row, actor)
             elif action == "deliver":
                 line = required(db, AdLine, row.line_id)

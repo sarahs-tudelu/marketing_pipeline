@@ -7,6 +7,8 @@ from sqlalchemy import func, select, tuple_
 from .media_queue import DELIVERY_STATES, campaign_attempts, queue_posts
 from .models import MediaJob, Post
 
+STUDIO_REVIEW_STATES = {"held", "awaiting_review"}
+
 LIST_PAGES = {
     "posts": ("/admin/posts", "All posts"),
     "dashboard": ("/", "Overview"),
@@ -25,6 +27,10 @@ def source_query(source, campaign_id=None):
     if campaign_id and source in {"media-queue", "published-posts"}:
         params["campaign_id"] = campaign_id
     return "?" + urlencode(params)
+
+
+def studio_review_url(post_id, campaign_id=None):
+    return f"/posts/{post_id}" + source_query("media-queue", campaign_id)
 
 
 def delivery_group(post):

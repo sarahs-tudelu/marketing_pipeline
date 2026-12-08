@@ -13,6 +13,44 @@ from social.db import now
 from social.pipeline import draft
 
 
+@pytest.mark.parametrize("platform,status", [("google", "held"), (None, "awaiting_review")])
+def test_ads_open_the_same_creative_as_the_studio_review_queue(db, settings, post, platform, status):
+    from social.ads.creative import from_studio_post
+    from social.ads.data import LineInput, register
+    from social.ads.models import AdCreative
+
+    ad = from_studio_post(db, post, "tester", platform, settings=settings)
+    ad.status = status
+    line = register(db, LineInput(platform=ad.platform, account="1234567890", report_id="123",
+                                  budget_id="123", daily_cents=500, currency="USD"), "tester")
+    creative = AdCreative(post_id=ad.id, line_id=line.id, status="held", evidence={"origin": "dark"})
+    db.add(creative)
+    db.commit()
+    review_url = f"/posts/{ad.id}?source=media-queue"
+    with TestClient(create_app(settings)) as client:
+        assert f'href="{review_url}"' in client.get("/admin/media-queue").text
+        ads = client.get("/admin/ads?tab=creative").text
+        assert f'href="{review_url}">{status.replace("_", " ")}</a>' in ads
+        assert f'href="{review_url}">Review in Social Studio</a>' in ads
+        old = client.get(f"/posts/{ad.id}?source=ad-creative", follow_redirects=False)
+        assert old.status_code == 303 and old.headers["location"] == review_url
+        campaign = client.get("/admin/ads", params={"tab": "campaigns", "line": line.id}).text
+        assert f'href="{review_url}">held</a>' in campaign
+        old_action = client.post("/forms/ads/creative_review", data={
+            "csrf": client.get("/api/session").json()["csrf"], "id": creative.id,
+        }, follow_redirects=False)
+        assert old_action.status_code == 303 and old_action.headers["location"] == review_url
+        review = client.get(old.headers["location"])
+        assert review.status_code == 200 and review.context["back_url"] == "/admin/media-queue"
+        action = "rewrite" if status == "held" else "approve"
+        assert f'action="/forms/posts/{ad.id}/{action}?source=media-queue"' in review.text
+        assert f'href="/posts/{post.id}"' in review.text
+        assert client.get(f"/posts/{post.id}?source=ad-creative", follow_redirects=False).status_code == 200
+        db.refresh(ad)
+        db.refresh(creative)
+        assert ad.status == status and creative.status == "held"
+
+
 def make_post(db, original, platform, title, status, *, dry=True):
     post = draft(db, platform, title, original.asset_ids, original.facts_id)
     post.status, post.dry_run = status, dry
@@ -105,6 +143,10 @@ def test_review_slideshow_and_collapsible_delivery_history_in_browser(db, settin
     other = make_post(db, post, "instagram", "Roof installation", "awaiting_review")
     make_post(db, post, "facebook", "Check the footage", "held")
     make_post(db, post, "facebook", "Completed project", "published", dry=False)
+    ad = draft(db, "google", "Search ad to correct", post.asset_ids, post.facts_id, ad_only=True)
+    ad.status = "held"
+    db.commit()
+    review_url = f"http://studio.test/posts/{ad.id}?source=media-queue"
 
     async def exercise(client):
         async with playwright.async_playwright() as driver:
@@ -113,7 +155,11 @@ def test_review_slideshow_and_collapsible_delivery_history_in_browser(db, settin
             )
             page = await browser.new_page(viewport={"width": 390, "height": 844})
             await page.route("**/*", lambda route: serve_studio_request(route, client))
-            await page.goto("http://studio.test/admin/media-queue")
+            await page.goto("http://studio.test/admin/ads?tab=creative")
+            await page.get_by_role("link", name="held", exact=True).click()
+            await playwright.expect(page).to_have_url(review_url)
+            await playwright.expect(page.get_by_role("heading", name="Why this post is held")).to_be_visible()
+            await page.get_by_role("link", name="Back to In progress").click()
             await playwright.expect(page.get_by_role("region", name="Failed or held")).to_contain_text(
                 "Check the footage"
             )

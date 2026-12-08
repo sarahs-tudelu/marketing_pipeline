@@ -3,6 +3,13 @@
 {% macro pct(value, digits=0) %}{% if value is number %}{{ ("%." ~ digits ~ "f%%")|format(100*value) }}{% else %}—{% endif %}{% endmacro %}
 {% macro detail(key, value) %}{% if value is number and (key.endswith('cents') or key in ['before','after','requested','observed','human','optimizer','daily_floor']) %}{{ money(value) }}{% elif value is mapping %}{% for k, v in value.items() %}{{ k|replace('_',' ') }} {{ v }}{{ ', ' if not loop.last }}{% endfor %}{% elif value is iterable and value is not string %}{{ value|join(', ') if value else 'none' }}{% elif value is sameas true %}yes{% elif value is sameas false %}no{% else %}{{ value }}{% endif %}{% endmacro %}
 {% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tab" value="{{ ads.tab }}">{% endmacro %}
+{% macro status_badge(label, style, url=none) -%}
+  {% if url %}<a class="status {{ style }}" href="{{ url }}">{{ label }}</a>{% else %}<span class="status {{ style }}">{{ label }}</span>{% endif %}
+{%- endmacro %}
+{% macro creative_status(creative) -%}
+  {{ status_badge(creative.status|replace('_',' '), 'approved' if creative.status in ['reviewed','created_paused','active'] else creative.status,
+       studio_review_url(creative.post_id) if creative.status in ['pending','held'] else none) }}
+{%- endmacro %}
 {% macro button(action,title,id='',kind='') %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<input type="hidden" name="id" value="{{ id }}"><button class="{{ kind }}">{{ title }}</button></form>{% endmacro %}
 {# A line runs ads from the Studio campaigns it lists; an empty list runs all of them. #}
 {% macro line_campaigns(line) %}{% for c in line.campaign_ids %}{{ ads.campaign_names.get(c, 'Unknown campaign') }}{{ ', ' if not loop.last }}{% else %}All Studio campaigns{% endfor %}{% endmacro %}

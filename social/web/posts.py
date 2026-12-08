@@ -14,7 +14,15 @@ from ..media_changes import request_changes
 from ..media_queue import DELIVERY_STATES
 from ..models import Asset, Post
 from ..post_actions import apply_action, compose_post
-from ..post_views import list_location, next_review, published_location, queue_location, source_query
+from ..post_views import (
+    STUDIO_REVIEW_STATES,
+    list_location,
+    next_review,
+    published_location,
+    queue_location,
+    source_query,
+    studio_review_url,
+)
 from ..storage import storage
 from ..studio_pages import availability_by_post, post_revision, recent_posts
 from .dependencies import DB, mutation
@@ -54,6 +62,9 @@ def install(app, settings, engine, page):
     @app.get("/posts/{post_id}", response_class=HTMLResponse)
     def detail(post_id: str, request: Request, db: DB):
         post = visible_post(db, post_id, request)
+        if (request.query_params.get("source") == "ad-creative" and post.ad_only
+                and post.status in STUDIO_REVIEW_STATES):
+            return RedirectResponse(studio_review_url(post.id), status_code=303)
         return page(request, db, "post", post)
 
     @app.get("/posts/{post_id}/media/{asset_id}")
