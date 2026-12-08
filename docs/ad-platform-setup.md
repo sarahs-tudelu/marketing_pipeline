@@ -121,7 +121,9 @@ Studio reads the ad account's saved and custom audiences, searches Meta's places
 
 ### LinkedIn
 
-Studio reads the ad account's saved audiences, searches LinkedIn's locations, industries, job functions, seniorities, titles, company sizes and skills, creates paused campaigns, places each arm's ad and starts it.
+Studio reads the ad account's saved audiences, searches LinkedIn's locations, industries, job functions, seniorities, titles, company sizes and skills, creates paused campaigns, and starts each arm's ad once it is on its campaign.
+
+- Placing the ad is the exception. Studio can place an experiment ad on LinkedIn only when the ad's image or video is already in the LinkedIn ad account and linked to the Studio asset (the asset's `ads_media` tag). No Studio screen sets that link. Until one does, create and start the two ads in Campaign Manager on the experiment's two campaigns. The experiment is still measured, because results are read by line.
 
 - The Advertising app has the **Advertising API** product, and `LINKEDIN_ADS_CLIENT_ID` and `LINKEDIN_ADS_CLIENT_SECRET` are set. The member who chooses **Authorize LinkedIn Advertising** grants `r_ads`, `r_ads_reporting` and `rw_ads`, and needs a Campaign Manager role on the ad account that can create campaigns: account manager or campaign manager.
 - Each arm's ad is a sponsored post with its own wording. Choose **Authorize sponsored posts** to add `w_organization_social`. LinkedIn also requires that member to hold a Page role that allows sponsored content.
@@ -131,7 +133,7 @@ Studio reads the ad account's saved audiences, searches LinkedIn's locations, in
 
 ### X, TikTok and Pinterest
 
-Studio doesn't create lines or set targeting on these platforms. For each arm, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget. Register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line and places it paused; start the two ads in the platform's console. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
+Studio doesn't create lines or set targeting on these platforms. For each arm, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget. Register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. Create and start the two ads in the platform's console. Studio places a paused ad itself only for a Pinterest image, or when the asset already carries the advertiser's media ID in its `ads_media` tag, which no Studio screen sets. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
 
 ## Let Studio take steps without a person
 
@@ -149,8 +151,8 @@ Open **Ads Optimizer → Automation**. Each switch allows one kind of action. Of
 | Write a proposed experiment's ads | Each arm's ad is drafted and checked as soon as an experiment is proposed | Off |
 | Turn on test lines Studio created | A paused test line planned for an experiment is turned on while it holds no ads | Off |
 | Start experiments on their planned lines | The experiment starts once both arms' ads are approved and both planned lines are on | Off |
-| Place experiment ads on their lines | Each arm's ad gets its paid-use review and is created paused on its line | Off |
-| Start experiment ads | Both arms' ads are started together, on Meta and LinkedIn. From then the lines spend | Off |
+| Place experiment ads on their lines | Each arm's ad gets its paid-use review and is created paused on its line. On Meta; elsewhere only when the ad's media is already linked in the ad account | Off |
+| Start experiment ads | Both arms' ads are started together, on Meta and LinkedIn, once they are on their lines. From then the lines spend | Off |
 | Adopt winning style guidance | A winning style becomes guidance for later ads to that audience | Off |
 
 The first four are what the weekly review already did, so they start on. Everything a person did until now starts off.
@@ -159,5 +161,6 @@ The first four are what the weekly review already did, so they start on. Everyth
 - Studio takes the experiment steps every five minutes. A step an ad platform or a check refuses is shown on the experiment under **Experiments** and tried again after six hours. **Run experiment steps now** tries at once.
 - Studio leaves a test line off when the platform saved different targeting than Studio sent. Check it and turn it on yourself.
 - Budgets have no switch. In the Managed rollout Studio already applies weekly changes up to the approval threshold under **Monthly budget**. Raise the threshold to approve fewer changes by hand.
+- With every switch on, an experiment runs from proposal to running ads without a person on Facebook and Instagram. On LinkedIn it stops at placing the ads, as described under LinkedIn above.
 - A winning audience or location is a targeting result. Give it a core line yourself so the weekly budget can follow it.
 - Convention flights, automatic promotion and the **Automatic posts** switch under **Connections** keep their own controls.

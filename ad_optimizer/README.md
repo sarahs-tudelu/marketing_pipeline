@@ -135,6 +135,7 @@ Open **Ads Optimizer → Experiments** to see recent signals, pending campaign d
   - The worker makes reviews and caption requests on its regular pass (`WORKER_INTERVAL_SECONDS`) and takes experiment steps every five minutes. A step a platform or a check refuses is noted on the experiment and tried again after six hours; **Run experiment steps now** tries at once.
   - Approvals cover what the checks passed after the switch was turned on, never a backlog, and never a post a person stopped. A caption is asked for at most twice for one post.
   - An ad start whose answer never arrived is marked unconfirmed and never sent again. The daily sync reads the ad and records it as started if the platform says so.
+  - Placing an experiment ad uses the existing delivery path. It uploads the ad's image or video itself on Meta, and a still on Pinterest. On LinkedIn, X and TikTok it needs the asset's `ads_media` tag, which no screen sets, so the hands-off chain completes on Meta only. Elsewhere, create and start the arms' ads in the platform; the experiment is measured by line either way.
   - Budgets have no switch: the Managed rollout applies weekly changes up to the approval threshold under **Monthly budget**. The switches are stored in `ad_policy.automation` (migration `c5a1e9d27f34`).
 
 ## Local verification

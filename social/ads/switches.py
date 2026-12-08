@@ -54,9 +54,11 @@ SWITCHES = (
     Switch("experiment_start", EXPERIMENTS, "Start experiments on their planned lines",
            "An experiment starts once both arms' ads are approved and both of the lines planned for it are on."),
     Switch("ad_delivery", EXPERIMENTS, "Place experiment ads on their lines",
-           "Each arm's ad gets its paid-use review and is created, paused, on its test line."),
+           "Each arm's ad gets its paid-use review and is created, paused, on its test line. On Meta. On other "
+           "platforms Studio can do this only when the ad's media is already linked in the ad account, so "
+           "create those ads in the platform."),
     Switch("ad_start", EXPERIMENTS, "Start experiment ads",
-           "Once both arms' ads are in place, Studio starts them together. From then the lines spend their "
+           "Once Studio has placed both arms' ads, it starts them together. From then the lines spend their "
            "daily budgets until the experiment ends. Meta and LinkedIn."),
     Switch("style_guidance", EXPERIMENTS, "Adopt winning style guidance",
            "A winning style becomes guidance for later ads to the audience it was tested with."),
