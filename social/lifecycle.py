@@ -99,5 +99,9 @@ def transition(db, post, target, reason, actor="pipeline"):
         db.rollback()
         raise PostConflict("This post has changed. Refresh its page to see the latest status.")
     set_committed_value(post, "status", target)
+    if target == "deleted" and before == "published":
+        from .ads.promotion_content import withdraw_promotions
+
+        withdraw_promotions(db, source_id=post.id, actor=actor)
     db.add(Transition(post_id=post.id, from_status=before, to_status=target, reason=reason, actor=actor))
     db.flush()

@@ -267,10 +267,15 @@ def content_keys(db, posts):
         if left != right:
             links[max(left, right)] = min(left, right)
 
-    for post_id, platform, batch in db.execute(
-        select(MediaJob.post_id, MediaJob.platform, MediaJob.batch_key)
-        .where(MediaJob.post_id.in_([p.id for p in originals]))
-    ):
+    # Regenerating a visual creates a new batch. Follow the explicit replacement
+    # links through unpublished versions to the original, shared idea batch.
+    jobs = select(MediaJob.post_id, MediaJob.platform, MediaJob.batch_key,
+                  MediaJob.brief[("replaces", "post_id")].as_string().label("parent"))
+    family = jobs.where(MediaJob.post_id.in_([p.id for p in originals])).cte(recursive=True)
+    family = family.union(jobs.join(family, MediaJob.post_id == family.c.parent))
+    for post_id, platform, batch, parent in db.execute(select(family)):
+        if parent:
+            link("post:" + post_id, "post:" + parent)
         if batch and batch.endswith(":" + platform):
             link("post:" + post_id, "batch:" + batch.rsplit(":", 1)[0])
     assets = {}

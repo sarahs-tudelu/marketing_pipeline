@@ -211,6 +211,61 @@ def test_measured_mode_and_manual_promotions(db, settings, post, setup):
     assert db.scalar(select(PostPromotion)).source_id == post.id
 
 
+def test_linkedin_routes_images_and_videos_to_their_own_campaign(db, settings, post, setup):
+    from test_video_rules import HOUSE_TAGS, house_video
+
+    from social.storage import ingest
+
+    primary, _ = setup("linkedin")
+    image = register(db, LineInput(platform="linkedin", account=primary.account, report_id="21", budget_id="21",
+                                  daily_cents=300, currency="USD"), "admin")
+    automatic.configure(db, settings, primary, 200, "all", "original", "", "admin",
+                        image_destination=image.id + "/300")
+    asset = ingest(db, settings, house_video(), "other.mp4", rights="public", tags=HOUSE_TAGS)
+    video = pipeline.draft(db, "linkedin", post.campaign, [asset.id], post.facts_id, post.product)
+    video.status, video.remote_id, video.published_at, video.dry_run = "published", "urn:li:share:200", now(), False
+    video.caption, video.fact_ids = post.caption, post.fact_ids
+    automatic.discover(db, settings)
+    jobs = {j.source_id: j for j in db.scalars(select(PostPromotion))}
+    assert jobs[post.id].line_id == image.id and jobs[video.id].line_id == primary.id
+    automatic.authorize(db, settings, jobs[post.id], image)
+    image.daily_cents += 1
+    db.flush()
+    with pytest.raises(ValueError, match="budget changed"):
+        automatic.authorize(db, settings, jobs[post.id], image)
+
+
+@pytest.mark.parametrize("cause", ["deleted", "unavailable", "previously deleted"])
+def test_withdrawn_sources_leave_queue_and_keep_history(db, settings, post, setup, cause):
+    from social import availability
+    from social.ads.promotion_content import promotion_queue
+    from social.lifecycle import transition
+
+    line, rule = setup("linkedin", mode="compare", selection="all")
+    automatic.discover(db, settings)
+    jobs = db.scalars(select(PostPromotion).order_by(PostPromotion.variant)).all()
+    jobs[0].status = "held"
+    row = AdCreative(post_id=post.id, line_id=line.id, status="uncertain", evidence={"automatic_promotion": jobs[1].id})
+    db.add(row)
+    db.flush()
+    jobs[1].creative_id = row.id
+    if cause == "deleted":
+        transition(db, post, "deleted", "Confirmed deletion", "tester")
+    elif cause == "unavailable":
+        availability.record(db, settings, post, availability.unknown("Token expired"), "tester")
+        assert promotion_queue(db)["pending"] == 2
+        availability.record(db, settings, post, availability.unavailable(), "tester")
+    else:
+        post.status = "deleted"
+        rule.enabled = False
+        automatic.discover(db, settings)
+    assert promotion_queue(db)["pending"] == 0
+    assert all(j.status == "cancelled" for j in jobs)
+    assert row.status == "uncertain" and jobs[1].creative_id == row.id
+    with pytest.raises(ValueError, match="Only a held promotion"):
+        automatic.retry(db, jobs[0], "tester")
+
+
 @pytest.mark.parametrize("block", ["disabled", "stopped", "budget", "removed", "changed", "campaigns"])
 def test_pending_job_respects_current_content_and_authorization(db, settings, post, assets, setup, monkeypatch, block):
     line, rule = setup("linkedin")

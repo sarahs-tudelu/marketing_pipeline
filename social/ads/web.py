@@ -12,6 +12,7 @@ from ..config import PLATFORMS
 from ..connections import ready
 from ..db import now
 from ..models import MediaCampaign, Post
+from ..storage import load_assets
 from . import ad_results, allocation, automatic, creative, crm, events, experiments, flights, jobs, research
 from .data import (
     LeadBatch,
@@ -179,8 +180,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     # A deleted line keeps its history, so its results stay readable.
     selected = db.get(AdLine, line) if tab == "campaigns" and line else None
     studio_ads = {}
-    candidates = []
-    candidate_groups = {}
+    candidate_groups = []
     options = view_options(filters)
     content = None
     if tab == "promotions":
@@ -195,16 +195,25 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
             .order_by(Post.created_at.desc())
         ).all()
         memberships = creative.campaign_membership(db, drafts)
-        candidates = creative.candidates(db)
-        candidate_posts = db.scalars(select(Post).where(Post.id.in_([c["post_id"] for c in candidates]))).all()
-        keys, _ = ad_results.content_keys(db, list(drafts) + candidate_posts)
-        for candidate in candidates:
-            candidate_groups.setdefault(keys[candidate["post_id"]], []).append(candidate)
+        candidate_groups = creative.candidate_groups(db)
+        keys, _ = ad_results.content_keys(db, drafts)
         for post in drafts:
             campaign_ids = memberships[post.id]
             matching = [line for line in lines if line.platform == post.platform and line.pool == "core"
                         and creative.carries(db, line, post, campaign_ids)]
             studio_ads.setdefault(keys[post.id], []).append((post, matching))
+    promotions = recent_groups(db) if tab == "pending" else []
+    linkedin_targets = {}
+    li_rule = db.get(PromotionRule, "linkedin") if any(line.platform == "linkedin" for line in lines) else None
+    linkedin_formats = {}
+    if li_rule and (image_line := (li_rule.destination_options or {}).get("image_line_id")):
+        linkedin_formats = {li_rule.line_id: "Video campaign", image_line: "Image campaign"}
+    if li_rule and li_rule.enabled:
+        for group in promotions:
+            for job, _, _ in group["placements"]:
+                if job.platform == "linkedin":
+                    source = group["sources"][job.source_id]
+                    linkedin_targets[job.id] = automatic.destination_for(li_rule, load_assets(db, source.asset_ids))[0]
     return {
         "tabs": TABS,
         "tab": tab,
@@ -230,7 +239,9 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                             for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
                                                    .order_by(PromotionRule.platform))]
                            if tab in {"automatic", "pending"} else [],
-        "promotions": recent_groups(db) if tab == "pending" else [],
+        "promotions": promotions,
+        "linkedin_targets": linkedin_targets,
+        "linkedin_formats": linkedin_formats,
         "queue": promotion_queue(db),
         "today": today,
         "yesterday": today - timedelta(days=1),
@@ -260,7 +271,6 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "events": db.scalars(
             select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
         ).all() if tab == "events" else [],
-        "candidates": candidates,
         "candidate_groups": candidate_groups,
         "flights": events.event_flights(db, today) if tab == "events" else [],
         "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"guide", "experiments"} else [],
@@ -542,8 +552,10 @@ def perform(db, settings, action, f, request):
             sources = json.loads(settings.ads_official_sources)
             events.official_event(db, settings, client, f["url"], key, sources)
         elif action == "event_draft":
+            line = required(db, AdLine, f["line_id"])
+            source = creative.promotion_source(db, f["post_id"], line, match_platform=False)
             p = creative.event_draft(
-                db, settings, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor
+                db, settings, line, source, actor
             )
             return "Created ad-only Studio post " + p.id
         elif action == "promotion_rule":
@@ -551,7 +563,8 @@ def perform(db, settings, action, f, request):
             rule = automatic.configure(db, settings, required(db, AdLine, line_id), int(daily), f["selection"],
                                        f["caption_mode"], f.get("copy_brief", ""), actor, platform=platform,
                                        source_platform=f.get("source_platform", ""), group_id=f.get("group_id", "").strip(),
-                                       logo_id=f.get("logo_id", "").strip(), profile_id=f.get("profile_id", "").strip())
+                                       logo_id=f.get("logo_id", "").strip(), profile_id=f.get("profile_id", "").strip(),
+                                       image_destination=f.get("image_destination", ""), client=client)
             return f"Automatic promotion enabled for {rule.platform}."
         elif action == "disable_promotion_rule":
             automatic.disable(db, required(db, PromotionRule, key), actor)
@@ -562,7 +575,9 @@ def perform(db, settings, action, f, request):
                                     f.get("checked_absent") == "yes", actor, client)
             return "Queued for the selected LinkedIn ad set. The worker will recheck the post before submission."
         elif action == "promote":
-            creative.propose(db, required(db, AdLine, f["line_id"]), required(db, Post, f["post_id"]), actor)
+            line = required(db, AdLine, f["line_id"])
+            source = creative.promotion_source(db, f["post_id"], line, match_platform=True)
+            creative.propose(db, line, source, actor)
         elif action in {"creative_review", "deliver", "start_meta", "pause_meta", "refresh_meta"}:
             row = required(db, AdCreative, key)
             if action == "creative_review":

@@ -186,6 +186,10 @@ def record(db, settings, post, observation, actor, at=None):
         )
     )
     db.flush()
+    if observation.state == "unavailable":
+        from .ads.promotion_content import withdraw_promotions
+
+        withdraw_promotions(db, source_id=post.id, actor=actor)
     return current
 
 

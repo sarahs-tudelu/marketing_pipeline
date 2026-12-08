@@ -23,7 +23,13 @@ from .data import audit, locked_policy
 from .insights import credentials_ready
 from .models import AdCreative, AdLine, PostPromotion, PromotionRule
 from .platforms import AD_PLATFORMS, PAID_ONLY
-from .promotion_content import DuplicatePlacement, PlacementHistory, attempted, reserve_creative
+from .promotion_content import (
+    DuplicatePlacement,
+    PlacementHistory,
+    attempted,
+    reserve_creative,
+    withdraw_promotions,
+)
 from .providers import AdsAPI
 
 ACTOR = "automatic promotion"
@@ -66,7 +72,7 @@ def destination_issue(db, settings, state, line, daily, platform):
 
 
 def configure(db, settings, line, daily, selection, caption_mode, brief, actor, *, platform=None,
-              source_platform="", group_id="", logo_id="", profile_id=""):
+              source_platform="", group_id="", logo_id="", profile_id="", image_destination="", client=None):
     state = locked_policy(db)
     db.refresh(line)
     platform = platform or line.platform
@@ -88,15 +94,31 @@ def configure(db, settings, line, daily, selection, caption_mode, brief, actor, 
             if not re.fullmatch(pattern, group_id):
                 raise ValueError("Enter the existing ad group ID inside the selected campaign.")
             options = {"group_id": group_id}
-        if platform == "youtube":
+        if platform == "youtube" or (platform == "google" and logo_id):
             if not re.fullmatch(r"[0-9]{1,20}", logo_id):
                 raise ValueError("Enter the square brand logo asset ID from this Google Ads account.")
             options["logo_id"] = logo_id
+        if client is not None and platform in {"google", "youtube"}:
+            native_ads.placement(db, AdsAPI(db, settings, line, client), options).target()
         if not db.get(Account, platform):
             db.add(Account(platform=platform, live_enabled=False))
             db.flush()
     elif source_platform or group_id or logo_id or profile_id:
         raise ValueError("Select an ads-only destination for these placement settings.")
+    if image_destination:
+        image_id, image_daily = image_destination.split("/")
+        image = db.get(AdLine, image_id)
+        if (platform != "linkedin" or not image or image.id == line.id or image.account != line.account):
+            raise ValueError("Choose two different LinkedIn ad sets in the same advertising account.")
+        if issue := destination_issue(db, settings, state, image, int(image_daily), platform):
+            raise ValueError(issue)
+        if client is not None:
+            linkedin.refresh(db, settings, client)
+            for candidate, mime, expected in ((image, "image/jpeg", int(image_daily)), (line, "video/mp4", daily)):
+                api = AdsAPI(db, settings, candidate, client)
+                if api.budget(candidate, require_active=True, linkedin_media=[mime]) != expected:
+                    raise ValueError(f"Reconcile the daily budget for LinkedIn campaign {candidate.budget_id}.")
+        options.update(image_line_id=image.id, image_daily_cents=int(image_daily))
     rule = db.get(PromotionRule, platform, populate_existing=True)
     values = dict(line_id=line.id, daily_cents=daily, selection=selection, caption_mode=caption_mode,
                   copy_brief=brief.strip(), enabled=True, source_platform=source_platform, destination_options=options)
@@ -122,10 +144,10 @@ def disable(db, rule, actor):
         audit(db, actor, "promotion_rule_disabled", rule.platform)
 
 
-def manually_managed(line_id, source_id):
+def manually_managed(line_ids, source_id):
     paid_post = aliased(Post)
     return select(AdCreative.id).join(paid_post, AdCreative.post_id == paid_post.id).where(
-        AdCreative.line_id == line_id,
+        AdCreative.line_id.in_(line_ids),
         AdCreative.evidence["automatic_promotion"].as_string().is_(None),
         or_(paid_post.id == source_id, paid_post.style_tags["source_post_id"].as_string() == source_id),
     ).correlate(Post).exists()
@@ -137,29 +159,43 @@ def sources(rule):
     return (rule.platform,)
 
 
-def selected_assets(platform, assets):
+def selected_assets(platform, assets, options=None):
     """Prefer the complete source. Single-media formats take the first compatible attachment."""
+    if platform == "google" and (options or {}).get("logo_id"):
+        for asset in assets:
+            if asset and (asset.media["mime"].startswith("video/") or native_ads.demand_gen_image_slot(asset)):
+                return [asset]
+        return []
     if not console.media_selection_issue(platform, assets):
         return assets
     return next(([asset] for asset in assets if not console.media_selection_issue(platform, [asset])), [])
+
+
+def destination_for(rule, assets):
+    options = rule.destination_options or {}
+    if (rule.platform == "linkedin" and options.get("image_line_id") and assets
+            and all(a and a.media["mime"].startswith("image/") for a in assets)):
+        return options["image_line_id"], options["image_daily_cents"]
+    return rule.line_id, rule.daily_cents
 
 
 def authorize(db, settings, job, line):
     state = locked_policy(db)
     db.expire_all()
     rule = db.get(PromotionRule, job.platform, populate_existing=True)
+    source = db.get(Post, job.source_id, populate_existing=True)
+    assets = load_assets(db, source.asset_ids)
+    target, daily = destination_for(rule, assets)
     if (job.status != "queued" or not rule.enabled or job.revision != rule.revision
-            or line.id != job.line_id or rule.line_id != line.id):
+            or line.id != job.line_id or target != line.id):
         raise ValueError("This promotion rule changed or was disabled.")
-    issue = destination_issue(db, settings, state, line, rule.daily_cents, rule.platform)
+    issue = destination_issue(db, settings, state, line, daily, rule.platform)
     if issue:
         raise ValueError(issue)
     if issue := PlacementHistory(db, line).conflict(job):
         raise PromotionHeld(issue)
-    source = db.get(Post, job.source_id, populate_existing=True)
     if not creative.carries(db, line, source):
         raise PromotionHeld("The destination line no longer runs this post's Studio campaign.")
-    assets = load_assets(db, source.asset_ids)
     if (source.platform not in sources(rule) or db.get(Account, source.platform).paused
             or not creative.eligible(db, source, now(), require_cta=False)
             or creative.paid_checks(db, source, line, assets) or content_digest(source, assets) != job.source_digest):
@@ -168,7 +204,7 @@ def authorize(db, settings, job, line):
         paid = db.get(Post, job.post_id)
         paid_assets = load_assets(db, paid.asset_ids)
         if job.platform in PAID_ONLY:
-            selected = selected_assets(job.platform, assets)
+            selected = selected_assets(job.platform, assets, rule.destination_options)
             media_match = len(selected) == len(paid_assets) and all(
                 copy and (
                     copy.id == original.id
@@ -201,8 +237,24 @@ def content_candidates(db, query):
             yield source, keys[source.id]
 
 
+def resume_demand_gen(db, rule, history, at):
+    """Older workers held Demand Gen ads before creation. Retry only unsent, reviewed ads on the current rule."""
+    holds = select(PostPromotion, AdCreative).join(AdCreative, AdCreative.id == PostPromotion.creative_id).where(
+        PostPromotion.line_id == rule.line_id, PostPromotion.platform == "google",
+        PostPromotion.revision == rule.revision, PostPromotion.status == "held",
+        PostPromotion.detail.in_(("The advertiser could not confirm the selected object.",
+                                  "Select a standard Search ad group for responsive search ads.")),
+        AdCreative.status == "reviewed", AdCreative.remote_id == "",
+    )
+    for job, row in db.execute(holds):
+        if not attempted(row) and not history.conflict(job):
+            job.status, job.attempts, job.next_attempt, job.detail = "queued", 0, at, ""
+            audit(db, ACTOR, "promotion_destination_recheck", job.id)
+
+
 def discover(db, settings):
     state = locked_policy(db)
+    withdraw_promotions(db)
     rules = db.scalars(select(PromotionRule).where(PromotionRule.enabled.is_(True))).all()
     if not rules:
         return
@@ -212,32 +264,46 @@ def discover(db, settings):
         line = db.get(AdLine, rule.line_id)
         history = PlacementHistory(db, line)
         history.consolidate(db)
-        if destination_issue(db, settings, state, line, rule.daily_cents, rule.platform):
-            continue
         available = Post.id.in_(measured)
         if rule.selection == "published":
             available = or_(available, Post.published_at.between(rule.since, at))
         elif rule.selection == "all":
             available = Post.published_at <= at
+        routes = {line.id: rule.daily_cents}
+        if image_id := (rule.destination_options or {}).get("image_line_id"):
+            routes[image_id] = rule.destination_options["image_daily_cents"]
+        available_lines = {}
+        for key, daily in routes.items():
+            target = db.get(AdLine, key)
+            if target and not destination_issue(db, settings, state, target, daily, rule.platform):
+                available_lines[key] = target
+        if not available_lines:
+            continue
+        if rule.platform == "google" and (rule.destination_options or {}).get("logo_id"):
+            resume_demand_gen(db, rule, history, at)
         jobs = select(PostPromotion.id).where(PostPromotion.source_id == Post.id, PostPromotion.platform == rule.platform)
         variants = VARIANTS[rule.caption_mode]
         missing_variant = or_(*(~jobs.where(PostPromotion.variant == variant).exists() for variant in variants))
         query = select(Post).where(
             Post.platform.in_(sources(rule)), Post.status == "published", Post.ad_only.is_(False),
             Post.dry_run.is_(False), Post.simulation_only.is_(False), available, missing_variant,
-            ~manually_managed(line.id, Post.id),
-            ~jobs.where(PostPromotion.line_id != line.id).exists(),
+            ~jobs.where(PostPromotion.line_id.not_in(routes)).exists(),
+            ~manually_managed(routes, Post.id),
         ).order_by(Post.published_at.desc(), Post.id).execution_options(yield_per=50)
         queued = 0
         for source, key in content_candidates(db, query):
             representative = history.sources.get(key)
             if key in history.manual or (representative and representative.source_id != source.id):
                 continue
+            assets = load_assets(db, source.asset_ids)
+            target, _ = destination_for(rule, assets)
+            line = available_lines.get(target)
+            if line is None:
+                continue
             if not creative.carries(db, line, source) or not creative.eligible(db, source, at, require_cta=False):
                 continue
-            assets = load_assets(db, source.asset_ids)
             if (db.get(Account, source.platform).paused or creative.paid_checks(db, source, line, assets)
-                    or (rule.platform in PAID_ONLY and not selected_assets(rule.platform, assets))):
+                    or (rule.platform in PAID_ONLY and not selected_assets(rule.platform, assets, rule.destination_options))):
                 continue
             digest = content_digest(source, assets)
             existing = set(db.scalars(select(PostPromotion.variant).where(PostPromotion.source_id == source.id,
@@ -265,7 +331,7 @@ def paid_copy(db, settings, source, rule, job):
     if not post:
         asset_ids = list(source.asset_ids)
         if job.platform in PAID_ONLY:
-            selected = selected_assets(job.platform, load_assets(db, asset_ids))
+            selected = selected_assets(job.platform, load_assets(db, asset_ids), rule.destination_options)
             asset_ids = [a.id for a in console.prepare_media(db, settings, job.platform, selected)]
         post = draft(db, job.platform, source.campaign, asset_ids, source.facts_id,
                      source.product, source.kind, commit=False, ad_only=True, human_review_required=False)
@@ -324,7 +390,6 @@ def launch_native(db, settings, job, row, api):
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     if errors := console.format_errors(post, facts, assets):
         raise PromotionHeld(" ".join(errors))
-    reserve_creative(db, row, line, post, assets)
     url = trafficking.destination(db, post, line, row)
     placement = native_ads.placement(db, api, rule.destination_options)
 
@@ -361,6 +426,7 @@ def launch_native(db, settings, job, row, api):
         return remote
 
     check_target()
+    reserve_creative(db, row, line, post, assets, options=rule.destination_options)
     payload = placement.prepare(settings, post, assets, console.fields(post, facts), url, "Tudelu " + row.id, stage)
     # Persist the claim before sending an active ad. A restart can only read back this attempt.
     authorize(db, settings, job, line)
@@ -437,7 +503,8 @@ def advance(db, settings, job, client):
     if not rule.enabled or rule.revision != job.revision:
         result(db, job, "cancelled", "The rule was changed or disabled before delivery.")
         return
-    issue = destination_issue(db, settings, state, line, rule.daily_cents, rule.platform)
+    _, daily = destination_for(rule, load_assets(db, db.get(Post, job.source_id).asset_ids))
+    issue = destination_issue(db, settings, state, line, daily, rule.platform)
     if issue:
         job.detail, job.next_attempt = issue, now() + timedelta(minutes=5)
         db.commit()
@@ -494,10 +561,13 @@ def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, clien
     waiting_for_readback = job.status == "queued" and row and row.status == "uncertain"
     if (job.platform != "linkedin" or (job.status not in {"held", "cancelled"} and not waiting_for_readback)
             or not rule or not rule.enabled
-            or rule.revision != rule_revision or rule.line_id == job.line_id or job.variant not in VARIANTS[rule.caption_mode]):
+            or rule.revision != rule_revision or job.variant not in VARIANTS[rule.caption_mode]):
         raise ValueError("Save a compatible LinkedIn rule with a different destination and refresh the promotion list.")
-    line = db.get(AdLine, rule.line_id)
-    issue = destination_issue(db, settings, state, line, rule.daily_cents, job.platform)
+    target, daily = destination_for(rule, load_assets(db, db.get(Post, job.source_id).asset_ids))
+    if target == job.line_id:
+        raise ValueError("Choose a different LinkedIn destination compatible with this post's media.")
+    line = db.get(AdLine, target)
+    issue = destination_issue(db, settings, state, line, daily, job.platform)
     if issue:
         raise ValueError(issue)
     previous = db.get(AdLine, job.line_id)

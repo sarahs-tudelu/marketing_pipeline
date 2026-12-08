@@ -5,21 +5,26 @@
   {% set selections = {'published':'New posts and current candidates', 'all':'All eligible posts, including older posts', 'candidates':'Measured candidates only'} %}
   {% set captions = {'optimize':'Write a paid caption', 'original':'Use the published caption', 'compare':'Run both captions as separate ads'} %}
   {% if ads.promotion_rules %}<div class="ads-table"><table><thead><tr><th>Destination</th><th>Posts and captions</th><th>Rule</th></tr></thead><tbody>
-  {% for rule, issue in ads.promotion_rules %}<tr><td>{{ line_name(lines_by_id.get(rule.line_id)) }}<small>{{ money(rule.daily_cents) }}/day shared</small></td>
+  {% for rule, issue in ads.promotion_rules %}<tr><td>{{ line_name(lines_by_id.get(rule.line_id)) }}<small>{{ money(rule.daily_cents) }}/day shared</small>
+    {% if rule.destination_options.image_line_id %}{{ line_name(lines_by_id.get(rule.destination_options.image_line_id)) }}<small>{{ money(rule.destination_options.image_daily_cents) }}/day shared</small>{% endif %}</td>
     <td>{% if rule.platform in paid_only_platforms %}{{ (rule.source_platform|platform) ~ ' posts' if rule.source_platform else 'All Studio platforms' }}<small>Ad group {{ rule.destination_options.group_id }}</small>{% else %}{{ rule.platform|platform }} posts{% endif %}<small>{{ selections[rule.selection] }}</small><small>{{ captions[rule.caption_mode] }}</small>{% if rule.copy_brief %}<small>{{ rule.copy_brief }}</small>{% endif %}</td>
     <td>{% if rule.enabled %}{{ issue or 'Enabled' }}{{ button('disable_promotion_rule','Stop future promotions',rule.platform,'compact-button') }}{% else %}Off{% endif %}</td>
   </tr>{% endfor %}</tbody></table></div>{% endif %}
-  {% if ads.promotion_lines %}
+  {% for linkedin_form in [false, true] %}
+  {% set lines = ads.promotion_lines|selectattr('0','equalto','linkedin')|list if linkedin_form else ads.promotion_lines|rejectattr('0','equalto','linkedin')|list %}
+  {% set li = (ads.promotion_rules|map('first')|selectattr('platform','equalto','linkedin')|list)|first if linkedin_form else none %}
+  {% if lines %}
   <form method="post" action="/forms/ads/promotion_rule">{{ token() }}<div class="ads-grid">
-    <label>Source platform and paid destination<select name="destination" required>{% for source, line in ads.promotion_lines %}
-      <option value="{{ source }}/{{ line.id }}/{{ line.daily_cents }}">{{ source|platform }} posts → {{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>
+    <label>{{ 'LinkedIn primary campaign (videos when an image campaign is selected)' if linkedin_form else 'Source platform and paid destination' }}<select name="destination" required>{% for source, line in lines %}
+      <option value="{{ source }}/{{ line.id }}/{{ line.daily_cents }}" {{ 'selected' if li and li.line_id == line.id }}>{{ source|platform }} posts → {{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>
     {% endfor %}</select></label>
-    <label>Posts to promote<select name="selection">{% for value,label in selections.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
-    <label>Ad caption<select name="caption_mode">{% for value,label in captions.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
-  </div><label>Direction for paid captions (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Try a question about the space and invite people to explore the design."></textarea></label>
+    {% if linkedin_form %}<label>LinkedIn image campaign<select name="image_destination"><option value="">Use the primary campaign</option>{% for _, line in lines %}<option value="{{ line.id }}/{{ line.daily_cents }}" {{ 'selected' if li and li.destination_options.image_line_id == line.id }}>{{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>{% endfor %}</select></label>{% endif %}
+    <label>Posts to promote<select name="selection">{% for value,label in selections.items() %}<option value="{{ value }}" {{ 'selected' if li and li.selection == value }}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Ad caption<select name="caption_mode">{% for value,label in captions.items() %}<option value="{{ value }}" {{ 'selected' if li and li.caption_mode == value }}>{{ label }}</option>{% endfor %}</select></label>
+  </div><label>Direction for paid captions (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Try a question about the space and invite people to explore the design.">{{ li.copy_brief if li else '' }}</textarea></label>
   <p class="muted">Current candidates have measured engagement at 3–7 days old. Paid caption rewrites use a single image or video. Each version goes through paid review and shares the destination budget.</p>
   <button class="primary">Enable or update automatic promotion</button></form>
-  {% endif %}
+  {% endif %}{% endfor %}
 </section>
 
 <section id="ads-launch" aria-labelledby="ads-launch-title">
@@ -36,6 +41,8 @@
       {% else %}<label>Existing ad group ID<input name="group_id" value="{{ rule.destination_options.group_id if rule else '' }}" required></label>{% endif %}
       {% if platform == 'youtube' %}<p>Use a Demand Gen ad group restricted to YouTube channels. Studio uploads the reviewed video as unlisted.</p>
         <label>Square logo asset ID in Google Ads<input name="logo_id" value="{{ rule.destination_options.logo_id if rule else '' }}" required></label>
+      {% elif platform == 'google' %}<label>Square logo asset ID for Demand Gen<input name="logo_id" value="{{ rule.destination_options.logo_id if rule else '' }}"></label>
+        <p>For Demand Gen, enter the logo to run a reviewed image or video. For Search, leave the logo field empty. Find the ad group ID under Campaigns → Ad groups.</p>
       {% endif %}
       <label>Source platform<select name="source_platform"><option value="">All Studio platforms</option>
         {% for source in ads.social_platforms %}<option value="{{ source }}" {% if rule and rule.source_platform == source %}selected{% endif %}>{{ source|platform }}</option>{% endfor %}

@@ -65,6 +65,15 @@ def eligible(db, p, at, *, require_cta=True):
     )
 
 
+def require_available_source(db, p):
+    key = (p.style_tags or {}).get("source_post_id") if p.ad_only else p.id
+    if key:
+        from .promotion_content import withdrawn_sources
+
+        if db.scalar(withdrawn_sources().where(Post.id == key)):
+            raise ValueError("The original Studio post was deleted or is unavailable on its platform.")
+
+
 def candidates(db, at=None):
     at = at or now()
     query = published_with_metrics().where(
@@ -79,7 +88,41 @@ def candidates(db, at=None):
             rows.append(
                 dict(post_id=p.id, platform=p.platform, campaign=p.campaign, rate=rate, metrics=m.metrics)
             )
-    return sorted(rows, key=lambda r: (r["platform"], -r["rate"]))
+    return sorted(rows, key=lambda r: (-r["rate"], r["platform"], r["post_id"]))
+
+
+def candidate_groups(db):
+    from .ad_results import _studio_preview, _title, content_keys
+
+    measured = candidates(db)
+    posts = {p.id: p for p in db.scalars(select(Post).where(Post.id.in_([c["post_id"] for c in measured])))}
+    keys, _ = content_keys(db, posts.values())
+    groups = {}
+    for candidate in measured:
+        post = posts[candidate["post_id"]]
+        key = keys[post.id]
+        if key not in groups:
+            groups[key] = {"post": post, "title": _title(post), "rate": candidate["rate"],
+                           "preview": _studio_preview(db, post), "sources": []}
+        groups[key]["sources"].append(candidate)
+    return list(groups.values())
+
+
+def promotion_source(db, choice, line, *, match_platform):
+    if not choice.startswith("content/"):
+        source = db.get(Post, choice)
+        if source is None:
+            raise ValueError("Choose an existing Studio source post.")
+        return source
+    member = choice.removeprefix("content/")
+    for group in candidate_groups(db):
+        if any(c["post_id"] == member for c in group["sources"]):
+            for c in group["sources"]:
+                post = db.get(Post, c["post_id"])
+                if (not match_platform or post.platform == line.platform) and carries(db, line, post):
+                    return post
+            raise ValueError("This content has no eligible source for the selected advertising line.")
+    raise ValueError("This recommendation has expired. Refresh the promotion candidates.")
 
 
 def from_studio_post(db, source, actor, destination=None, *, asset_id=None, settings=None):
@@ -171,6 +214,7 @@ def carries(db, line, post, campaigns=None):
 def propose(db, line, p, actor, *, promotion=None):
     locked_policy(db)
     require_registered(db, line)
+    require_available_source(db, p)
     if p.platform != (promotion.platform if promotion else line.platform):
         raise ValueError("Select a post for the line's platform.")
     studio_ad = p.ad_only and (p.style_tags or {}).get("studio_ad")
@@ -344,6 +388,7 @@ def delivery_access(db, settings, line, state, *, promotion=None):
 def checked_content(db, settings, row, line, p):
     from . import trafficking
 
+    require_available_source(db, p)
     if p.ad_only:
         if p.status not in {"approved", "awaiting_review"} or (
             row.evidence.get("automatic_promotion") and p.status != "approved"

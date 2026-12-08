@@ -1,5 +1,6 @@
 """Create and read back destination-specific ads in an existing advertiser ad group."""
 
+import base64
 import hashlib
 import io
 import re
@@ -41,6 +42,17 @@ def media_bytes(settings, asset):
     return data
 
 
+def demand_gen_image_slot(asset):
+    media = asset.media
+    if media["mime"] in {"image/jpeg", "image/png", "image/gif"}:
+        w, h = media.get("width", 0), media.get("height", 0)
+        if min(w, h) >= 300 and abs(w / h - 1) <= 0.01:
+            return "squareMarketingImages"
+        if w >= 600 and h >= 314 and abs(w / h / 1.91 - 1) <= 0.01:
+            return "marketingImages"
+    return ""
+
+
 class Placement:
     def __init__(self, db, api, options):
         self.db, self.api, self.line, self.options = db, api, api.line, options
@@ -48,9 +60,14 @@ class Placement:
 
 
 class GooglePlacement(Placement):
-    def query(self, query):
+    def query(self, query, resource):
         data = self.api.request("POST", self.api.base + "/googleAds:search", json={"query": query})
-        return one(data.get("results", []))
+        rows = data.get("results", [])
+        if len(rows) != 1 or not rows[0]:
+            raise ValueError(
+                f"Google Ads could not find a unique {resource} in customer {self.line.account}."
+            )
+        return rows[0]
 
     def target(self):
         group = identifier(self.group, r"[0-9]+")
@@ -70,7 +87,8 @@ class GooglePlacement(Placement):
                 fields += ", " + channels + ".selected_channels." + channel
         rec = self.query(
             f"SELECT {fields} FROM ad_group WHERE ad_group.id = {group} "
-            f"AND campaign.id = {self.line.report_id}"
+            f"AND campaign.id = {self.line.report_id}",
+            f"ad group {group} under campaign {self.line.report_id}",
         )
         match_id(rec["campaign"]["id"], self.line.report_id)
         ad_group = rec["adGroup"]
@@ -78,15 +96,18 @@ class GooglePlacement(Placement):
         if ad_group["status"] != "ENABLED":
             raise ValueError("Enable the selected Google Ads ad group first.")
         channel_type = rec["campaign"]["advertisingChannelType"]
-        if self.line.platform == "google":
-            if channel_type != "SEARCH" or ad_group["type"] != "SEARCH_STANDARD":
+        if self.line.platform == "google" and not self.options.get("logo_id"):
+            if channel_type == "DEMAND_GEN":
+                raise ValueError("Enter the campaign's square logo asset ID to use Google Demand Gen.")
+            if channel_type != "SEARCH" or ad_group.get("type") != "SEARCH_STANDARD":
                 raise ValueError("Select a standard Search ad group for responsive search ads.")
             return
+        if channel_type != "DEMAND_GEN":
+            raise ValueError("This visual placement requires an active Demand Gen campaign.")
         controls = ad_group.get("demandGenAdGroupSettings", {}).get("channelControls", {})
         selected = {k for k, enabled in controls.get("selectedChannels", {}).items() if enabled}
-        if (
-            channel_type != "DEMAND_GEN"
-            or controls.get("channelConfig") != "SELECTED_CHANNELS"
+        if self.line.platform == "youtube" and (
+            controls.get("channelConfig") != "SELECTED_CHANNELS"
             or not selected
             or not selected <= {"youtubeInStream", "youtubeInFeed", "youtubeShorts"}
         ):
@@ -96,7 +117,8 @@ class GooglePlacement(Placement):
         logo = identifier(self.options["logo_id"], r"[0-9]+")
         asset = self.query(
             "SELECT asset.id, asset.type, asset.image_asset.full_size.width_pixels, "
-            f"asset.image_asset.full_size.height_pixels FROM asset WHERE asset.id = {logo}"
+            f"asset.image_asset.full_size.height_pixels FROM asset WHERE asset.id = {logo}",
+            f"logo asset {logo}",
         )["asset"]
         match_id(asset["id"], logo)
         size = asset.get("imageAsset", {}).get("fullSize", {})
@@ -157,7 +179,7 @@ class GooglePlacement(Placement):
 
     def prepare(self, settings, post, assets, fields, url, name, stage):
         account = f"customers/{self.line.account}"
-        if self.line.platform == "google":
+        if self.line.platform == "google" and not self.options.get("logo_id"):
             ad = {
                 "responsiveSearchAd": {
                     "headlines": [{"text": v} for v in fields["Headlines"]],
@@ -166,41 +188,42 @@ class GooglePlacement(Placement):
             }
             operations = []
         else:
-            title = fields["Headline"][0]
-            upload = stage(
-                "youtube_upload", lambda claim: self.upload(settings, post, assets[0], title, claim)
-            )
-            video = self.query(
-                "SELECT you_tube_video_upload.state, you_tube_video_upload.video_id FROM "
-                f"you_tube_video_upload WHERE you_tube_video_upload.video_upload_id = {identifier(upload, r'[0-9]+')}"
-            )["youTubeVideoUpload"]
-            if video["state"] in {"PENDING", "UPLOADED"}:
-                raise MediaProcessing("YouTube is processing the uploaded video.")
-            if video["state"] != "PROCESSED":
-                raise ValueError("YouTube could not process the video: " + video["state"])
-            temporary = account + "/assets/-1"
-            operations = [
-                {
-                    "assetOperation": {
-                        "create": {
-                            "resourceName": temporary,
-                            "youtubeVideoAsset": {
-                                "youtubeVideoId": identifier(video["videoId"], r"[a-zA-Z0-9_-]{11}")
-                            },
-                        }
-                    }
-                }
-            ]
-            ad = {
-                "demandGenVideoResponsiveAd": {
-                    "businessName": {"text": "Tudelu"},
-                    "headlines": [{"text": title}],
-                    "longHeadlines": [{"text": title}],
-                    "descriptions": [{"text": fields["Description"][0]}],
-                    "logoImages": [{"asset": account + "/assets/" + self.options["logo_id"]}],
-                    "videos": [{"asset": temporary}],
-                }
+            if len(assets) != 1:
+                raise ValueError("Select a single reviewed image or video for this Demand Gen ad.")
+            titles = fields["Headlines"] if self.line.platform == "google" else fields["Headline"]
+            descriptions = fields["Descriptions"] if self.line.platform == "google" else fields["Description"]
+            copy = {
+                "headlines": [{"text": v} for v in titles[:5]],
+                "descriptions": [{"text": v} for v in descriptions[:5]],
+                "logoImages": [{"asset": account + "/assets/" + self.options["logo_id"]}],
             }
+            temporary = account + "/assets/-1"
+            asset = assets[0]
+            if asset.media["mime"].startswith("video/"):
+                uploaded = self.video_asset(settings, post, asset, titles[0], stage)
+                ad = {
+                    "name": name,
+                    "demandGenVideoResponsiveAd": copy
+                    | {
+                        "businessName": {"text": "Tudelu"},
+                        "longHeadlines": [{"text": titles[0]}],
+                        "videos": [{"asset": temporary}],
+                    },
+                }
+            else:
+                slot = demand_gen_image_slot(asset)
+                if self.line.platform != "google" or not slot:
+                    raise ValueError(
+                        "Demand Gen needs a reviewed square image (at least 300 × 300), "
+                        "a 1.91:1 image (at least 600 × 314), or a video."
+                    )
+                data = media_bytes(settings, asset)
+                uploaded = {"imageAsset": {"data": base64.b64encode(data).decode("ascii")}, "name": name}
+                ad = {
+                    "name": name,
+                    "demandGenMultiAssetAd": copy | {"businessName": "Tudelu", slot: [{"asset": temporary}]},
+                }
+            operations = [{"assetOperation": {"create": uploaded | {"resourceName": temporary}}}]
         operations.append(
             {
                 "adGroupAdOperation": {
@@ -213,6 +236,19 @@ class GooglePlacement(Placement):
             }
         )
         return {"mutateOperations": operations}
+
+    def video_asset(self, settings, post, asset, title, stage):
+        upload = stage("youtube_upload", lambda claim: self.upload(settings, post, asset, title, claim))
+        video = self.query(
+            "SELECT you_tube_video_upload.state, you_tube_video_upload.video_id FROM "
+            f"you_tube_video_upload WHERE you_tube_video_upload.video_upload_id = {identifier(upload, r'[0-9]+')}",
+            f"video upload {upload}",
+        )["youTubeVideoUpload"]
+        if video["state"] in {"PENDING", "UPLOADED"}:
+            raise MediaProcessing("YouTube is processing the uploaded video.")
+        if video["state"] != "PROCESSED":
+            raise ValueError("YouTube could not process the video: " + video["state"])
+        return {"youtubeVideoAsset": {"youtubeVideoId": identifier(video["videoId"], r"[a-zA-Z0-9_-]{11}")}}
 
     def create(self, payload):
         response = self.api.request("POST", self.api.base + "/googleAds:mutate", json=payload)
@@ -227,7 +263,8 @@ class GooglePlacement(Placement):
         r = self.query(
             "SELECT campaign.id, ad_group.id, ad_group_ad.ad.id, ad_group_ad.status, "
             "ad_group_ad.policy_summary.approval_status FROM ad_group_ad "
-            f"WHERE ad_group.id = {self.group} AND ad_group_ad.ad.id = {key} AND campaign.id = {self.line.report_id}"
+            f"WHERE ad_group.id = {self.group} AND ad_group_ad.ad.id = {key} AND campaign.id = {self.line.report_id}",
+            f"ad {key} in ad group {self.group}",
         )
         match_id(r["campaign"]["id"], self.line.report_id)
         match_id(r["adGroup"]["id"], self.group)

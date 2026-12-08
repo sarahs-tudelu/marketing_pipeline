@@ -1,4 +1,6 @@
+import base64
 import json
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -8,13 +10,13 @@ from sqlalchemy import select
 from test_paid_platforms import authorize
 from test_video_rules import HOUSE_TAGS, house_video
 
-from social.ads import automatic, crm
+from social.ads import automatic, creative, crm
 from social.ads.data import LineInput, policy, register
 from social.ads.models import AdCreative, PlatformAd, PostPromotion, PromotionRule
 from social.app import create_app
 from social.db import now, sessions
 from social.facts import save_facts
-from social.models import Asset, CheckResult, FactSheet, MediaJob, Post
+from social.models import Asset, CheckResult, Engagement, FactSheet, MediaJob, Post
 from social.pipeline import draft
 from social.providers import Providers
 from social.storage import ingest
@@ -56,11 +58,17 @@ class Advertiser:
                     create["adGroup"] == "customers/1234567890/adGroups/12" and create["status"] == "ENABLED"
                 )
                 assert "utm_content=" in create["ad"]["finalUrls"][0]
-                if self.platform == "youtube":
+                if "demandGenVideoResponsiveAd" in create["ad"]:
                     assert (
                         ops[0]["assetOperation"]["create"]["youtubeVideoAsset"]["youtubeVideoId"]
                         == "abcd1234567"
                     )
+                elif self.channel == "DEMAND_GEN":
+                    image = ops[0]["assetOperation"]["create"]
+                    visual = create["ad"]["demandGenMultiAssetAd"]
+                    assert visual["squareMarketingImages"] == [{"asset": image["resourceName"]}]
+                    assert visual["logoImages"] == [{"asset": "customers/1234567890/assets/15"}]
+                    assert base64.b64decode(image["imageAsset"]["data"]).startswith(bytes.fromhex("ffd8"))
                 else:
                     assert len(create["ad"]["responsiveSearchAd"]["headlines"]) == 3
                 self.writes.append(body)
@@ -74,8 +82,8 @@ class Advertiser:
             else:
                 assert path.endswith("googleAds:search")
                 query = body["query"]
-                channel = "SEARCH" if self.platform == "google" else "DEMAND_GEN"
-                campaign = {"id": "42", "status": "ENABLED", "advertisingChannelType": channel}
+                channel = self.channel
+                campaign = {"id": self.line.report_id, "status": "ENABLED", "advertisingChannelType": channel}
                 if " FROM campaign " in query:
                     row = {
                         "customer": {"id": self.line.account, "currencyCode": "USD"},
@@ -87,8 +95,10 @@ class Advertiser:
                         },
                     }
                 elif " FROM ad_group " in query:
+                    if "ad_group.id = 12 " not in query:
+                        return httpx.Response(200, json={"results": []})
                     row = {
-                        "campaign": campaign | {"id": "99" if self.other_parent else "42"},
+                        "campaign": campaign | {"id": "99" if self.other_parent else self.line.report_id},
                         "adGroup": {
                             "id": "12",
                             "type": "SEARCH_STANDARD",
@@ -248,7 +258,7 @@ def launch(db, settings, post, monkeypatch):
         now(),
     )
 
-    def configure(platform, *, video_source=False, campaign_id="42"):
+    def configure(platform, *, video_source=False, campaign_id="42", demand_gen=False):
         account = "a2_test" if platform == "reddit" else "1234567890"
         line = register(
             db,
@@ -267,6 +277,9 @@ def launch(db, settings, post, monkeypatch):
             video = ingest(db, settings, house_video(), "approved.mp4", rights="public", tags=HOUSE_TAGS)
             post.asset_ids = [video.id]
         db.commit()
+        fake = Advertiser(platform, line)
+        fake.channel = "DEMAND_GEN" if demand_gen or platform == "youtube" else "SEARCH"
+        monkeypatch.setattr(crm, "client", lambda: httpx.Client(transport=httpx.MockTransport(fake.handle)))
         with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
             client.auth = ("tester", "test-password")
             assert "Launch ads from Studio posts" in client.get("/admin/ads?tab=automatic").text
@@ -282,12 +295,10 @@ def launch(db, settings, post, monkeypatch):
                 form["profile_id"] = "t2_actor"
             else:
                 form["group_id"] = "12"
-            if platform == "youtube":
+            if platform == "youtube" or demand_gen:
                 form["logo_id"] = "15"
             page = client.post("/forms/ads/promotion_rule", data=form)
             assert "Automatic promotion enabled" in page.text
-        fake = Advertiser(platform, line)
-        monkeypatch.setattr(crm, "client", lambda: httpx.Client(transport=httpx.MockTransport(fake.handle)))
         return fake
 
     return configure
@@ -350,6 +361,75 @@ def test_same_campaign_with_different_content_queues_both(db, settings, post, la
     automatic.discover(db, settings)
     jobs = db.scalars(select(PostPromotion)).all()
     assert {j.source_id for j in jobs} == {post.id, copy.id} and all(j.status == "queued" for j in jobs)
+
+
+def test_repaired_cross_posts_offer_one_candidate_and_choose_compatible_source(db, settings, post, launch):
+    launch("google")
+    other = published_copy(db, post, "facebook")
+    other.asset_ids = [ingest(db, settings, house_video(), "revised.mp4", rights="public", tags=HOUSE_TAGS).id]
+    for item, likes in [(post, 1), (other, 6)]:
+        item.published_at = now() - timedelta(days=4)
+        item.caption = "Explore the space."
+        db.add(Engagement(post_id=item.id, simulated=False, metrics={"views": 10, "likeCount": likes}))
+    middle = draft(db, "facebook", post.campaign, post.asset_ids, post.facts_id)
+    original = draft(db, "facebook", post.campaign, post.asset_ids, post.facts_id)
+    db.add_all([MediaJob(platform=post.platform, post_id=post.id, batch_key="idea:1:" + post.platform, brief={}),
+                MediaJob(platform="facebook", post_id=original.id, batch_key="idea:1:facebook", brief={}),
+                MediaJob(platform="facebook", post_id=middle.id, batch_key="edit:1:facebook",
+                         brief={"replaces": {"post_id": original.id}}),
+                MediaJob(platform="facebook", post_id=other.id, batch_key="edit:2:facebook",
+                         brief={"replaces": {"post_id": middle.id}})])
+    db.commit()
+    [group] = creative.candidate_groups(db)
+    assert group["post"].id == other.id and group["rate"] == .6 and len(group["sources"]) == 2
+    from types import SimpleNamespace
+    assert creative.promotion_source(db, "content/" + other.id, SimpleNamespace(platform=post.platform, campaign_ids=[]),
+                                     match_platform=True).id == post.id
+    with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
+        client.auth = ("tester", "test-password")
+        html = client.get("/admin/ads?tab=creative").text.split("<h3>Promotion candidates</h3>")[1]
+        assert html.split("</tbody>")[0].count('<th scope="row">') == 1
+        assert html.count('<option value="content/') == 1 and "2 source posts" in html
+
+
+@pytest.mark.parametrize("video", [False, True])
+def test_google_demand_gen_launches_reviewed_media_once(db, settings, launch, video):
+    advertiser = launch("google", demand_gen=True, video_source=video)
+    [job] = tick(db, settings)
+    if video:
+        assert "processing" in job.detail.lower()
+        job.next_attempt = now()
+        db.commit()
+        [job] = tick(db, settings)
+    assert job.status == "launched", job.detail
+    assert len(tick(db, settings)) == len(advertiser.writes) == 1
+    assert advertiser.uploads == int(video)
+
+
+def test_google_rejects_campaign_id_in_ad_group_field_before_saving(db, settings, launch):
+    provider = launch("google")
+    with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
+        client.auth = ("tester", "test-password")
+        page = client.post("/forms/ads/promotion_rule", data={
+            "csrf": client.get("/api/session").json()["csrf"], "tab": "automatic",
+            "destination": f"google/{provider.line.id}/500", "caption_mode": "optimize", "selection": "all",
+            "group_id": "42", "logo_id": "15",
+        })
+        assert "ad group 42 under campaign 42" in page.text
+    assert db.get(PromotionRule, "google").destination_options == {"group_id": "12"}
+    assert not provider.writes
+
+
+def test_corrected_google_group_resumes_old_unsent_hold(db, settings, launch):
+    provider = launch("google", demand_gen=True)
+    provider.other_parent = True
+    [job] = tick(db, settings)
+    assert db.get(AdCreative, job.creative_id).status == "reviewed" and not provider.writes
+    job.status, job.detail = "held", "The advertiser could not confirm the selected object."
+    db.commit()
+    provider.other_parent = False
+    [job] = tick(db, settings)
+    assert job.status == "launched" and len(provider.writes) == 1
 
 
 def test_concurrent_discovery_reserves_one_source(db, settings, post, launch):

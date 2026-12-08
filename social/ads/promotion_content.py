@@ -7,12 +7,12 @@ from sqlalchemy.orm import aliased
 
 from ..db import now
 from ..facts import Facts, content_digest, headline
-from ..models import FactSheet, Post
+from ..models import FactSheet, Post, PostAvailability
 from ..security import digest
 from ..storage import load_assets
 from . import console
 from .ad_results import _studio_preview, _title, content_keys
-from .data import audit
+from .data import audit, locked_policy
 from .models import AdCreative, AdLine, PlatformAd, PostPromotion, PromotionRule
 from .platforms import PAID_ONLY
 
@@ -41,7 +41,7 @@ def attempted(row):
     )
 
 
-def creative_signature(db, post, assets):
+def creative_signature(db, post, assets, options=None):
     from .trafficking import landing_page
 
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
@@ -51,10 +51,15 @@ def creative_signature(db, post, assets):
         fields = {"caption": [post.caption], "headline": [headline(post.parts or []) or ""]}
     text = {k: [" ".join(v.split()).casefold() for v in values] for k, values in fields.items()}
     media = []
-    if post.platform in console.SEARCH:
+    visual_google = post.platform == "google" and (options or {}).get("logo_id")
+    if post.platform in console.SEARCH and not visual_google:
         # Search serves interchangeable text assets. Reference files and text asset order are immaterial.
         text = {k: sorted(values) for k, values in text.items()}
     else:
+        if visual_google:
+            text = {k: sorted(values[:5]) for k, values in text.items()}
+            if assets and assets[0] and assets[0].media["mime"].startswith("video/"):
+                text["long_headline"] = [" ".join(fields["Headlines"][0].split()).casefold()]
         for a in assets:
             if not a:
                 return None
@@ -64,11 +69,11 @@ def creative_signature(db, post, assets):
     return digest([text, media, landing_page(facts, post.fact_ids, now())])
 
 
-def reserve_creative(db, row, line, post, assets):
+def reserve_creative(db, row, line, post, assets, *, options=None):
     """Reserve the actual ad content under the policy lock before uploading or submitting it."""
     if line.pool != "core":
         return
-    signature = creative_signature(db, post, assets)
+    signature = creative_signature(db, post, assets, options)
     if not signature:
         raise ValueError("The ad media is unavailable for content comparison.")
     if row.evidence.get("placement_signature") == signature:
@@ -93,7 +98,7 @@ def reserve_creative(db, row, line, post, assets):
                 previous, previous_assets
             ):
                 continue
-            existing = creative_signature(db, previous, previous_assets)
+            existing = creative_signature(db, previous, previous_assets, other.evidence.get("destination_options"))
         if existing == signature:
             raise DuplicatePlacement(f"Creative {other.id} already uses this ad content on this advertiser.")
     row.evidence = row.evidence | {"placement_signature": signature}
@@ -154,7 +159,8 @@ class PlacementHistory:
             job, _, row, status, rule = item
             return (
                 not (attempted(row) or job.status == "launched"),
-                not (rule.enabled and rule.line_id == job.line_id and rule.revision == job.revision),
+                not (rule.enabled and job.line_id in {rule.line_id, (rule.destination_options or {}).get("image_line_id")}
+                     and rule.revision == job.revision),
                 not (row and row.status == "reviewed"),
                 status != "approved",
             )
@@ -215,6 +221,38 @@ def check_manual_placement(db, line, post, row):
 PENDING = ("queued", "held", "unconfirmed")
 
 
+def withdrawn_sources():
+    return select(Post.id).outerjoin(PostAvailability, PostAvailability.post_id == Post.id).where(
+        or_(Post.status == "deleted", PostAvailability.state == "unavailable"))
+
+
+def withdraw_promotions(db, *, source_id=None, actor="automatic promotion"):
+    """Retire pending work while preserving every advertiser receipt and uncertain submission."""
+    sources = withdrawn_sources()
+    if source_id:
+        locked_policy(db)
+        sources = sources.where(Post.id == source_id)
+    for job, row, status in db.execute(
+        select(PostPromotion, AdCreative, Post.status).join(Post, Post.id == PostPromotion.source_id)
+        .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
+        .where(PostPromotion.status.in_(PENDING), PostPromotion.source_id.in_(sources))
+        .with_for_update(of=PostPromotion)
+    ):
+        reason = "Source post deleted." if status == "deleted" else "Source post is unavailable on its platform."
+        if row and row.status == "active":
+            job.status, job.detail = "launched", str(row.evidence.get("delivery_state") or "active")
+        else:
+            job.status = "cancelled"
+            job.detail = reason + (" Check the original advertiser delivery record." if attempted(row) else "")
+        audit(db, actor, "promotion_source_withdrawn", job.id, {"source": job.source_id, "detail": job.detail})
+    drafts = select(Post.id).where(Post.style_tags["source_post_id"].as_string().in_(sources))
+    for row in db.scalars(select(AdCreative).where(
+            AdCreative.status.in_(("pending", "reviewed", "held")), AdCreative.remote_id == "",
+            or_(AdCreative.post_id.in_(sources), AdCreative.post_id.in_(drafts)))):
+        if not attempted(row):
+            row.status = "superseded"
+
+
 def promotion_queue(db):
     """How many automatic promotions are still pending, and how many of those need a correction or a check."""
     counts = dict(db.execute(select(PostPromotion.status, func.count()).where(PostPromotion.status.in_(PENDING))
@@ -240,7 +278,8 @@ def recent_groups(db, finished=30):
     campaigns = {p.campaign for _, p, _, _ in rows}
     posts = db.scalars(
         select(Post)
-        .where(Post.campaign.in_(campaigns), Post.ad_only.is_(False), Post.status == "published")
+        .where(Post.campaign.in_(campaigns), Post.ad_only.is_(False), Post.status == "published",
+               Post.id.not_in(withdrawn_sources()))
         .order_by(Post.platform, Post.id)
     ).all()
     keys, _ = content_keys(db, posts + [p for _, p, _, _ in rows])
@@ -252,10 +291,12 @@ def recent_groups(db, finished=30):
         group["placements"].append((job, remote, status))
         group["pending" if job.status in PENDING else "finished"].append((job, remote, status))
         group["latest"] = max(group["latest"], job.created_at)
+    live_posts = {post.id for post in posts}
     for post in posts:
         if keys[post.id] in groups:
             groups[keys[post.id]]["sources"][post.id] = post
     for group in groups.values():
+        group["live_sources"] = [post for post in group["sources"].values() if post.id in live_posts]
         group["held"] = sum(job.status != "queued" for job, *_ in group["pending"])
         group["title"] = _title(group["post"])
         group["preview"] = _studio_preview(db, group["post"], *group["sources"].values())
