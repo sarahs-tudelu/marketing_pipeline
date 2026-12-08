@@ -10,6 +10,9 @@ from PIL import Image, ImageOps
 
 from .image_provenance import TYPES, declaration_xmp, inspect_xmp, read_image_provenance
 
+# The fastest a clip plays: a slow movement sped up so it shows whole, like a time-lapse.
+MAX_SPEED = 3.0
+
 
 def fitted_size(width, height, box_width, box_height, low, high):
     """Output size for real media: its own shape, scaled down to fit the platform's box.
@@ -113,7 +116,7 @@ def video_sequence(clips, width, height, soundtrack=None, *, require_full_durati
             audio.layout = "stereo"
         rates = playback_rates or [1] * len(clips)
         for (data, start, duration), transform, speed in zip(clips, transforms, rates, strict=True):
-            if speed != 1 and (soundtrack is None or not .75 <= speed <= 1):
+            if speed != 1 and (soundtrack is None or not .75 <= speed <= MAX_SPEED):
                 raise ValueError("A trimmed shot needs a separate soundtrack and a supported playback rate.")
             if start < 0 or not 0 < duration <= 90 or next_index + round(duration * 30) > 2700:
                 raise ValueError("Video intervals must fit the 90-second finished-video limit")

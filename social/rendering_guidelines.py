@@ -33,7 +33,9 @@ MOTION_GUIDANCE = (
     "(such as walking in, sitting down, pouring a drink or talking), natural movement in the setting such as "
     "leaves, water, steam, rain or flickering light, and one slow camera move: a push-in, a lateral truck or "
     "a pedestal. Hold the camera still only when people or the setting carry the movement. The Tudelu "
-    "structure itself stays rigid; only a MUTE partition may move, and only as its rules allow."
+    "structure itself stays rigid; only a MUTE partition may move, and only as its rules allow. A partition that "
+    "lowers or retracts in a clip starts moving within the first second and comes fully to rest, all the way "
+    "down or all the way up, before the clip's last second, so the cut never stops it partway."
 )
 DOORWAY_GUIDANCE = (
     "People pass only through real openings. When someone goes through a door, gate or glass wall, either the "

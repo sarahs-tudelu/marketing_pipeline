@@ -3,8 +3,10 @@
 Real media is never sent to Runway. A vision model chooses which photos or clips to use and the edit
 values; this module applies them with ordinary image and video code: cropping and reframing,
 straightening, modest brightness, contrast, saturation and warmth corrections, collages, trimming and
-joining clips, a slow push-in on a photo shown in a video, and placing uploaded audio. Nothing is added
-to or removed from what the camera recorded, so the result stays company media with no AI label.
+joining clips, speeding up a slow movement, a slow push-in on a photo shown in a video, and placing uploaded
+audio. Nothing is added to or removed from what the camera recorded, so the result stays company media with
+no AI label. A clip never stops partway through a movement the editor saw, such as a partition lowering or
+retracting: it is widened to show the whole movement and sped up when it then runs too long (social/motion.py).
 AI images and videos, including Runway re-renders of uploads, are the inspiration posts.
 """
 
@@ -31,17 +33,18 @@ from .db import now
 from .idea_plan import END_CARD_SECONDS
 from .library import drive_search_text
 from .models import Asset
+from .motion import asset_motion, faster, fit_clip, placed_movements, whole_movements
 from .provenance import requires_ai_review
 from .real_sources import candidate_batches, job_batches, no_real_media, real_asset, real_sound, recent_uses
-from .renditions import audio_samples, logo_card, media_input, video_sequence
+from .renditions import MAX_SPEED, audio_samples, logo_card, media_input, video_sequence
 from .rights import combined_rights
 from .shared_media import has_live_destination
 from .storage import ingest, load_assets, source_files, storage
 from .video_rules import NO_LOGO, SILENCE_RMS, default_logo, seed_for
 
-VERSION = "real-edit-2026-11-19-v1"
+VERSION = "real-edit-2026-12-08-v1"
 MAX_SEARCH_BATCHES = 4
-FRAMES_PER_VIDEO = 6  # At least; longer videos get a frame about every 5 seconds, up to MAX_FRAMES.
+FRAMES_PER_VIDEO = 6  # At least; longer videos get a frame about every 3 seconds, up to MAX_FRAMES.
 MAX_FRAMES = 20
 MAX_ITEMS = 8
 MIN_SECONDS = 1.5  # The shortest clip.
@@ -63,10 +66,12 @@ RANGES = {
     "straighten": (-8.0, 8.0),
     "focus_x": (0.0, 1.0),
     "focus_y": (0.0, 1.0),
+    "speed": (1.0, MAX_SPEED),
 }
 TOOLS = (
     "Standard edits of real company media: selection, crop and reframe, straighten, brightness, contrast, "
-    "saturation and warmth, collage, trim and join, push-in on photos, placed audio. No generative editing."
+    "saturation and warmth, collage, trim and join, speed-up of slow movements, push-in on photos, placed audio. "
+    "No generative editing."
 )
 
 
@@ -84,6 +89,8 @@ class EditItem(BaseModel):
     saturation: float = 1.0
     warmth: float = 0.0
     framing: Literal["fill", "fit"] = "fill"
+    # A clip plays this many times as fast, so a slow movement fits whole; its own sound is left out.
+    speed: float = 1.0
     note: str = ""  # What the item shows, for the plan page.
 
     @model_validator(mode="after")
@@ -104,6 +111,22 @@ class NoMatchingMedia(ValueError):
         self.reviewed = list(reviewed)
 
 
+class Movement(BaseModel):
+    """Something the editor saw move in a video, such as a partition lowering, from just before it starts to
+    once it has come to rest."""
+
+    asset_id: str
+    start: float = 0.0
+    end: float = 0.0
+    what: str = ""
+
+    @model_validator(mode="after")
+    def bounded(self):
+        self.start, self.end = max(0.0, float(self.start)), max(0.0, float(self.end))
+        self.what = " ".join(self.what.split())[:200]
+        return self
+
+
 class AudioCue(BaseModel):
     asset_id: str
     start: float = 0.0  # Seconds into the audio file.
@@ -115,6 +138,7 @@ class RealEditPlan(BaseModel):
     layout: Literal["single", "pair_stacked", "pair_side", "feature_three", "grid_four", "sequence"]
     items: list[EditItem]
     audio: list[AudioCue] = Field(default_factory=list)
+    movements: list[Movement] = Field(default_factory=list)
     keep_clip_sound: bool = True
     story: str = ""
     problem: str = ""
@@ -141,15 +165,25 @@ PLANNER_INSTRUCTIONS = (
     "For post photo: layout single uses one photo; a collage uses pair_stacked or pair_side (2 photos), "
     "feature_three (3, the first shown large on top) or grid_four (4). Make a collage only when the photos "
     "belong together, such as views of the same project, and each still reads clearly at its size. start and "
-    "end are 0, framing is fill, audio is empty. "
+    "end are 0, speed is 1, framing is fill, audio and movements are empty. "
     "For post video: layout sequence. items are the clips in viewing order and together last footage_seconds. "
     "Give them a coherent flow: for example a wide establishing view, then materials and details, then the "
     "space in use; installation footage in the order the work happened, ending on the finished structure. "
     "A clip from a video uses start and end seconds within it, at least 1.5 seconds long; cut at calm moments "
-    "and leave out shaky or blurry parts (frame_times show when each sampled frame was taken). Several clips "
-    "can come from different moments of the same video, such as a wall opening and then closing; never show the "
-    "same moment twice. clip_seconds, when given, is [shortest, longest] for every clip: keep each clip within "
-    "it and use more clips to fill footage_seconds. footage_only true means the idea asks for clips, so use "
+    "and leave out shaky or blurry parts. frame_times show when each sampled frame was taken; moving lists when "
+    "the picture measurably moves (from, to) and share, the part of the picture that changes: a small share is "
+    "something moving in a still shot, such as a wall lowering or a door opening, and a share near 1 is usually "
+    "the camera. movements lists every movement of the structure or its parts you can see in the videos, such "
+    "as a partition lowering, closing, retracting or opening, or a door, screen or panel opening or closing: "
+    "asset_id, start just before it begins to move, end once it has come to rest, and what moves; place them "
+    "with the frames and moving. Show each movement whole: a clip that includes any part of one starts before it "
+    "begins and ends after it has stopped, never while a wall or door is still moving. The app widens a clip "
+    "that cuts into a listed movement. Several clips can come from different moments of the same video, such "
+    "as a wall opening and then closing; never show the same moment twice. speed (1 to 3) plays a clip that "
+    "many times as fast, like a time-lapse, so a slow movement fits whole in the time it can have; otherwise "
+    "it is 1, and a sped-up clip loses its own sound. clip_seconds, when given, is [shortest, longest] for every "
+    "clip: keep each clip within it, except that a clip showing a whole movement may run longer (or use speed), "
+    "and use more clips to fill footage_seconds. footage_only true means the idea asks for clips, so use "
     "videos only, no photos. A photo can "
     "be shown as a still for end seconds (start 0, at most 6); the app adds a slow push-in. framing fill crops "
     "to the output shape around the focus point; fit shows the whole frame over a blurred copy of itself, for "
@@ -295,10 +329,11 @@ def plan_real_idea(
         plan = fit_plan(plan, candidates, sounds, video, footage, portrait=size[1] > size[0], clip_seconds=clips)
         planner = "fixture/" + VERSION
     if video:
-        used = sum(i.end - i.start for i in plan.items)
+        used = sum(on_screen(i) for i in plan.items)
         if used < footage - 1:
             duration = max(END_CARD_SECONDS + 2, math.ceil(used) + END_CARD_SECONDS)
             notes.append(f"The matching footage fills {math.ceil(used)} seconds, so the video is {duration} seconds long.")
+        notes += movement_notes(plan, clips)
     if plan.changes:
         notes.insert(0, "What the editor changed: " + plan.changes)
     if not pictures:
@@ -315,6 +350,18 @@ def plan_real_idea(
         "notes": notes,
         "planner": planner,
     }
+
+
+def movement_notes(plan, clip_seconds=None):
+    """What the plan page says about clips fitted to whole movements."""
+    notes = []
+    sped = [(n, i.speed) for n, i in enumerate(plan.items, 1) if i.speed > 1]
+    if sped:
+        clips = ", ".join(f"clip {n} at {speed:g}×" for n, speed in sped)
+        notes.append(f"Sped up so each movement shows from start to finish: {clips}.")
+    if clip_seconds and any(on_screen(i) > clip_seconds[1] + 0.05 for i in plan.items):
+        notes.append(f"Clips that show a movement keep all of it, so some run longer than {_span(clip_seconds)} seconds.")
+    return notes
 
 
 def room_for(settings, idea, platforms, current):
@@ -390,7 +437,9 @@ def plan_edit(db, settings, job):
         )
         planner = settings.openai_vision_model
     if prepared or brief["execution_mode"] == "fixture":
-        plan = fit_plan(plan, assets, sounds, video, footage, portrait=size[1] > size[0], clip_seconds=clips)
+        plan = fit_plan(
+            plan, assets, sounds, video, footage, portrait=size[1] > size[0], clip_seconds=clips, whole=not prepared
+        )
     selected = list(dict.fromkeys(i.asset_id for i in plan.items))
     originals = list(dict.fromkeys(selected + [cue.asset_id for cue in plan.audio]))
     if REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [job.platform])) and (error := real_drive_media_error(db, load_assets(db, originals))):
@@ -463,9 +512,13 @@ def fixture_plan(assets, sounds, video, footage, *, clip_seconds=None):
     return RealEditPlan(layout="sequence", items=items, audio=audio, story="Offline fixture edit")
 
 
-def fit_plan(plan, assets, sounds, video, footage, *, portrait=True, clip_seconds=None):
+def fit_plan(plan, assets, sounds, video, footage, *, portrait=True, clip_seconds=None, whole=True):
     """Keep what the media allows: known IDs, the layout's photo count, clips inside their source and length,
-    and, when the idea gives one, each clip's [shortest, longest] length."""
+    and, when the idea gives one, each clip's [shortest, longest] length.
+
+    With `whole`, a clip that cuts into one of the plan's movements is widened to show all of it, past the
+    clip length when it must, and sped up when the footage left can't hold it (see motion.fit_clip). The
+    admin's own trims are kept as they are (whole=False)."""
     by_id = {a.id: a for a in assets}
     items = [i for i in plan.items if i.asset_id in by_id]
     if not video:
@@ -485,26 +538,73 @@ def fit_plan(plan, assets, sounds, video, footage, *, portrait=True, clip_second
         )
     shortest = max(MIN_SECONDS, clip_seconds[0]) if clip_seconds else MIN_SECONDS
     longest = max(shortest, clip_seconds[1]) if clip_seconds else None
-    fitted, total = [], 0.0
-    for item in items[:MAX_ITEMS]:
-        room = footage - total
+    footages = {a.id: a for a in assets if a.media["mime"].startswith("video/")}
+    seen = [m for m in plan.movements if m.asset_id in footages and m.end > m.start][:30]
+    movements = {
+        a.id: placed_movements(
+            [(m.start, m.end) for m in seen if m.asset_id == a.id], float(a.media.get("duration") or 0),
+            a.media.get("motion"),
+        )
+        for a in footages.values()
+    } if whole else {}
+    still = min(MAX_STILL_SECONDS, longest or MAX_STILL_SECONDS)
+
+    def window(item, asset):
+        """The clip's video length, start, end and speed, before the footage left is known."""
+        length, speed = float(asset.media.get("duration") or 0), item.speed
+        start = min(item.start, max(0.0, length - shortest * speed))
+        end = max(item.end, start + shortest * speed)
+        if longest:
+            end = min(end, start + longest * speed)
+        return length, start, min(end, length), speed
+
+    # Clips widened to whole movements share the footage: all of them play equally faster when together
+    # they run too long, so a wall closing later in the plan isn't left out for one opening earlier.
+    together, fixed, reaching, planned = 1.0, 0.0, {}, {}
+    for index, item in enumerate(items[:MAX_ITEMS]):
+        asset = by_id[item.asset_id]
+        if asset.media["mime"].startswith("image/"):
+            fixed += min(max(item.end - item.start, min(shortest, still)), still)
+            continue
+        length, start, end, speed = window(item, asset)
+        moves, earlier = movements.get(asset.id, []), planned.setdefault(asset.id, [])
+        start, end = whole_movements(start, end, length, moves)
+        if _clash(start, end, earlier):
+            continue  # Shown by an earlier clip, so it is left out below.
+        earlier.append((start, end))
+        if any(start < b and a < end for a, b in moves):
+            reaching[index] = end - start
+        else:
+            fixed += (end - start) / speed
+    if reaching and fixed + sum(reaching.values()) > footage and footage - fixed >= MIN_SECONDS:
+        together = min(MAX_SPEED, faster(sum(reaching.values()), footage - fixed))
+    fitted, total, shown = [], 0.0, {}
+    for index, item in enumerate(items[:MAX_ITEMS]):
+        room = round(footage - total, 2)
         if room < MIN_SECONDS:
             break
         asset = by_id[item.asset_id]
+        speed = 1.0
         if asset.media["mime"].startswith("image/"):
-            still = min(MAX_STILL_SECONDS, longest or MAX_STILL_SECONDS)
             start, end = 0.0, min(max(item.end - item.start, min(shortest, still)), still, room)
         else:
-            length = float(asset.media.get("duration") or 0)
-            start = min(item.start, max(0.0, length - shortest))
-            end = max(item.end, start + shortest)
-            if longest:
-                end = min(end, start + longest)
-            end = min(end, length, start + room)
-        if end - start < MIN_SECONDS - 0.01:
+            length, start, end, speed = window(item, asset)
+            if index in reaching:
+                speed = max(speed, together)
+            moves, earlier = movements.get(asset.id, []), shown.setdefault(asset.id, [])
+            start, end, speed = fit_clip(start, end, length, moves, room, speed)
+            if clash := _clash(start, end, earlier):
+                # Widened into a clip already shown: carry on after it, or stop before it.
+                start, end = (clash[1], max(end, clash[1])) if start >= clash[0] else (start, clash[0])
+                start, end, speed = fit_clip(start, end, length, moves, room, speed)
+                if _clash(start, end, earlier):
+                    continue
+        seconds = round((end - start) / speed, 2)
+        if seconds < MIN_SECONDS - 0.01:
             continue
-        fitted.append(item.model_copy(update={"start": round(start, 2), "end": round(end, 2)}))
-        total += round(end, 2) - round(start, 2)
+        fitted.append(item.model_copy(update={"start": round(start, 2), "end": round(end, 2), "speed": speed}))
+        shown.get(asset.id, []).append((start, end))
+        total += seconds
     if not fitted:
         raise NoMatchingMedia(_nothing(plan, video=True))
     by_sound = {s.id: s for s in sounds}
@@ -520,9 +620,19 @@ def fit_plan(plan, assets, sounds, video, footage, *, portrait=True, clip_second
         if duration >= 0.5:
             cues.append(AudioCue(asset_id=sound.id, start=round(start, 2), at=round(at, 2), duration=round(duration, 2)))
     return RealEditPlan(
-        layout="sequence", items=fitted, audio=cues, keep_clip_sound=plan.keep_clip_sound, story=plan.story[:600],
-        changes=plan.changes[:400],
+        layout="sequence", items=fitted, audio=cues, movements=seen, keep_clip_sound=plan.keep_clip_sound,
+        story=plan.story[:600], changes=plan.changes[:400],
     )
+
+
+def _clash(start, end, spans):
+    """The first span of the same video this clip shows again, if any."""
+    return next(((a, b) for a, b in spans if start < b - 0.3 and a + 0.3 < end), None)
+
+
+def on_screen(item):
+    """How long a clip or still is on screen, in seconds."""
+    return (item.end - item.start) / max(1.0, item.speed)
 
 
 def _nothing(plan, *, video=False):
@@ -547,6 +657,8 @@ def _candidate_preview(settings, asset):
         width, height = asset.media.get("width"), asset.media.get("height")
     if not pictures:
         raise NoMatchingMedia("No frames could be read from this candidate.")
+    # Saved on the asset, so the edit can be fitted to whole movements (fit_plan) without reading it again.
+    motion = None if photo else asset_motion(asset, lambda: data)
     record = {
         "asset_id": asset.id,
         "name": asset.original_name,
@@ -557,6 +669,9 @@ def _candidate_preview(settings, asset):
         "duration": None if photo else asset.media.get("duration"),
         "has_sound": bool(asset.media.get("audio_codecs")),
         "frame_times": times,
+        "moving": None if photo else [
+            {"from": r["from"], "to": r["to"], "share": r["share"]} for r in (motion or {}).get("moving", [])[:20]
+        ],
         "summary": (asset.media.get("visual_summary") or {}).get("summary", ""),
     }
     return [{"type": "input_text", "text": json.dumps(record)}, *(_picture(p) for p in pictures)]
@@ -644,10 +759,11 @@ def ask_planner(
 
 
 def sample_times(duration):
-    """When to sample a video for the editor: at least 6 frames, about one every 5 seconds, at most 20."""
+    """When to sample a video for the editor: at least 6 frames, about one every 3 seconds, at most 20, so it
+    sees where a movement such as a wall lowering starts and stops."""
     if duration <= 0:
         return [0.0]
-    count = min(MAX_FRAMES, max(FRAMES_PER_VIDEO, math.ceil(duration / 5)))
+    count = min(MAX_FRAMES, max(FRAMES_PER_VIDEO, math.ceil(duration / 3)))
     return [round(duration * (index + 0.5) / count, 2) for index in range(count)]
 
 
@@ -886,18 +1002,21 @@ def video_post(settings, plan, media, bites, width, height, logo, card, ambient,
     """MP4 bytes and sound tags: the clips in order with their edits, the sound, then the logo."""
     from .platform_media import ambient_sound
 
-    clips, transforms, sounding = [], [], []
+    clips, transforms, sounding, rates = [], [], [], []
     for item in plan.items:
         asset, data = media[item.asset_id]
-        seconds = round(item.end - item.start, 2)
+        seconds = round(on_screen(item), 2)
         if asset.media["mime"].startswith("image/"):
             clips.append((still_clip(_open(data), item, width, height, seconds), 0, seconds))
             transforms.append(None)
             sounding.append(False)
+            rates.append(1)
         else:
             clips.append((data, item.start, seconds))
             transforms.append(_transform(item, width, height))
-            sounding.append(bool(asset.media.get("audio_codecs")))
+            # A sped-up clip's own sound would play too fast, so the music or audio bites carry it.
+            sounding.append(bool(asset.media.get("audio_codecs")) and item.speed == 1)
+            rates.append(item.speed)
     footage = sum(c[2] for c in clips)
     sound = soundtrack(plan, clips, sounding, bites, footage, card)
     if sound is None:
@@ -907,7 +1026,7 @@ def video_post(settings, plan, media, bites, width, height, logo, card, ambient,
         tags = {"video_sound": "upload" if plan.audio else "own"}
     clips.append((logo_card(logo, width, height, card), 0, card))
     transforms.append(None)
-    return video_sequence(clips, width, height, sound, transforms=transforms), tags
+    return video_sequence(clips, width, height, sound, transforms=transforms, playback_rates=rates + [1]), tags
 
 
 def _transform(item, width, height):

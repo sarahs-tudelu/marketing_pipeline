@@ -128,7 +128,10 @@ WRITER_INSTRUCTIONS = (
     "original shot helps tell that story. Use an empty list when it only asks to animate a reference or "
     "when no original fits. Return original_cuts as an ordered list of {asset_id, placement: "
     "opening|middle|closing, seconds, start}. Use each chosen file once for 2 to 5 whole seconds, start 0 "
-    "for photos or a playable interval of the original video. Leave at least 2 seconds of generated footage "
+    "for photos or a playable interval of the original video. moving lists when an original video's picture "
+    "moves (from, to) and share, the part of the picture that changes; start a cut while it is still and show a "
+    "movement such as a wall lowering whole, since the app plays a cut up to 3 times as fast so a whole movement "
+    "fits its seconds. Leave at least 2 seconds of generated footage "
     "plus 3 seconds for the logo. A middle insert needs generated footage on both sides (at least 4 seconds "
     "total). Write the generation prompt for the AI portion and match the cuts visually. An original insert cannot establish "
     "that a generated scene depicts a real installation. "
@@ -197,6 +200,23 @@ def _describe(db, settings, asset, budget):
         # A missing description only narrows the context; it never blocks generation.
         return _summary(asset)
     return _summary(asset)
+
+
+def _with_motion(db, settings, record):
+    """An original video for the writer with when its picture moves, so a cut doesn't stop a movement such as a
+    partition lowering partway (social/motion.py)."""
+    from .motion import measure_footage
+
+    asset = db.get(Asset, record["asset_id"])
+    if record["kind"] != "video" or asset is None:
+        return record
+    try:
+        measure_footage(settings, [asset])
+    except Exception:
+        # Unmeasured footage is cut where the writer chose, as before; it never blocks generation.
+        return record
+    moving = (asset.media.get("motion") or {}).get("moving", [])[:20]
+    return record | {"moving": [{"from": r["from"], "to": r["to"], "share": r["share"]} for r in moving]}
 
 
 def gather_sources(db, settings, job):
@@ -346,7 +366,9 @@ def gather_sources(db, settings, job):
     if brief.get("generated_after_no_match"):
         context["media_intent"] = "Create AI design inspiration from the campaign idea and approved product guidance."
     if cut_ids and brief["duration"] >= 7:
-        context["original_candidates"] = [a for a in selected if a["asset_id"] in cut_ids]
+        context["original_candidates"] = [
+            _with_motion(db, settings, a) for a in selected if a["asset_id"] in cut_ids
+        ]
     provenance = {
         "facts_version": facts.version,
         "visual_guidance": facts.visual_guidance.model_dump(mode="json") if facts.visual_guidance else None,

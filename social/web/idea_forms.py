@@ -6,6 +6,7 @@ import math
 from ..config import PLATFORMS, profiles
 from ..idea_plan import END_CARD_SECONDS, MAX_CLIPS, MIN_CLIP_SECONDS, IdeaPlan, Shot
 from ..real_edit import room_for
+from ..renditions import MAX_SPEED
 from ..studio_pages import MAX_IDEA_PICKS, MAX_IDEA_UPLOADS
 
 
@@ -117,10 +118,14 @@ def real_selection(settings, form, plan):
             continue
         if isinstance(item, dict):
             item = dict(item)
-            for key in ("start", "end"):
-                value = seconds(f"clip_{key}_{index}")
-                # The page shows times to a tenth of a second, so smaller differences are rounding.
-                if value is not None and abs(value - number(item.get(key))) > 0.06:
+            for key in ("start", "end", "speed"):
+                value, current = seconds(f"clip_{key}_{index}"), number(item.get(key))
+                if key == "speed":
+                    # Edits planned before clips could be sped up play at normal speed.
+                    value = None if value is None else min(MAX_SPEED, max(1.0, value))
+                    current = max(1.0, current)
+                # The page shows times and speeds to a tenth, so smaller differences are rounding.
+                if value is not None and abs(value - current) > 0.06:
                     item[key], edited = round(value, 2), True
         kept.append(item)
     planned_ids = {i.get("asset_id") for i in items if isinstance(i, dict)}
@@ -139,7 +144,9 @@ def real_selection(settings, form, plan):
         # Clips trimmed or left out by hand: the edit is kept, and the video is as long as its clips.
         if plan.real_format == "video":
             footage = sum(
-                max(0.0, number(i.get("end")) - number(i.get("start"))) for i in kept if isinstance(i, dict)
+                max(0.0, number(i.get("end")) - number(i.get("start"))) / max(1.0, number(i.get("speed")))
+                for i in kept
+                if isinstance(i, dict)
             )
             platform_profiles = profiles(settings)
             longest = min(platform_profiles[p].max_duration for p in plan_platforms(form))

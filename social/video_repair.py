@@ -195,6 +195,7 @@ def apply_repairs(db, job, brief, sources, repairs):
         target.pop("output_asset_id", None)
         target.pop("source_start", None)
         target.pop("playback_rate", None)
+        target.pop("speed", None)
         target["repair"] = r
         target["repair_history"] = [
             *s.get("repair_history", []),

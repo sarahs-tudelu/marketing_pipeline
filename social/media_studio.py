@@ -56,6 +56,7 @@ from .video_segments import (
     current_segment,
     edit_reference,
     original_shots,
+    playback_rates,
     save_segment_prompt,
     segment_brief,
     sequence_clip,
@@ -437,7 +438,7 @@ def _finish(db, settings, job):
                 clips.append((card, 0, end_card["seconds"]))
                 data = video_sequence(clips, profile.video_width, profile.video_height, soundtrack,
                                       require_full_duration=bool(brief.get("video_segments")),
-                                      playback_rates=[s.get("playback_rate", 1) for s in brief["video_segments"]] + [1]
+                                      playback_rates=playback_rates(db, brief["video_segments"], soundtrack) + [1]
                                       if brief.get("video_segments") else None)
                 name = f"{job.platform}-{job.id}.mp4"
         # A multi-clip video records every clip's prompt, not only the first clip's.

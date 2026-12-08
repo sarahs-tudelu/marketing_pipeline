@@ -6,6 +6,7 @@ import math
 from PIL import Image, ImageOps
 
 from .models import Asset
+from .motion import fit_insert, measured_movements
 from .prompting import utf16_trim
 from .renditions import video_rendition
 from .storage import ingest, storage
@@ -24,6 +25,9 @@ SHOT_DIRECTIONS = (
     "Show the whole system in its surroundings from a fixed viewpoint with a slow pedestal move.",
     "Finish with a calm, wide composition and a gentle camera settle.",
 )
+# A generated take longer than its slot (Veo makes 4, 6 or 8 seconds) plays whole, up to this much faster,
+# instead of losing its last moments, where a partition comes to rest.
+FIT_SPEED = 1.35
 
 
 def plan_segments(duration, maximum, count=None):
@@ -51,9 +55,15 @@ def with_original_cuts(brief, cuts, candidates):
             source["kind"] == "video" and cut.start + cut.seconds > source["seconds"]
         ):
             raise ValueError("The planned original shot does not fit its source. Resume to replan.")
+        start, speed = cut.start, 1.0
+        if source["kind"] == "video":
+            # A cut that would stop a movement partway, such as a wall lowering, shows all of it, sped up.
+            start, speed = fit_insert(
+                cut.start, cut.seconds, source["seconds"], measured_movements({"moving": source.get("moving") or []})
+            )
         placements[cut.placement].append({
             "duration": cut.seconds, "original_asset_id": cut.asset_id, "original_kind": source["kind"],
-            "source_start": cut.start, "output_asset_id": cut.asset_id,
+            "source_start": start, "output_asset_id": cut.asset_id, **({"speed": speed} if speed > 1 else {}),
         })
         remaining -= cut.seconds
     middle = placements["middle"]
@@ -99,6 +109,31 @@ def sequence_clip(db, segment, files, profile):
             clip = still_clip(ImageOps.exif_transpose(picture), EditItem(asset_id=asset.id, framing="fit"),
                               profile.video_width, profile.video_height, segment["duration"])
     return clip, segment.get("source_start", 0), segment["duration"]
+
+
+def playback_rates(db, segments, soundtrack):
+    """How fast each planned clip plays: a repair's slowed take as saved, an original cut at its speed, and a
+    generated take a little longer than its slot whole, slightly faster, so its ending isn't cut off. Only a
+    separate soundtrack can be laid under a changed speed, so without one the others play as recorded."""
+    rates = []
+    for segment in segments:
+        if segment.get("playback_rate"):
+            rates.append(segment["playback_rate"])
+            continue
+        rate = segment.get("speed", 1) if soundtrack is not None else 1
+        asset = db.get(Asset, segment.get("output_asset_id") or "")
+        if (
+            soundtrack is not None
+            and asset is not None
+            and not segment.get("original_asset_id")
+            and "source_start" not in segment
+            and asset.media.get("mime", "").startswith("video/")
+        ):
+            taken = float(asset.media.get("duration") or 0)
+            if 0.25 <= taken - segment["duration"] and taken / segment["duration"] <= FIT_SPEED:
+                rate = math.floor(round(taken / segment["duration"] * 1000, 6)) / 1000
+        rates.append(rate)
+    return rates
 
 
 def current_segment(job):

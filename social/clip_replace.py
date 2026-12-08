@@ -434,7 +434,7 @@ def replace_parts(db, post, requests, actor, *, auto_attempt=0, auto_limit=0, re
             plan = scene_plan(old)
             # A scene clip is planned again from the edited scene description, like Generate corrected
             # scene; the old plan's scene stays in the correction for the planner to diagnose.
-            dropped = {"output_asset_id", "scene_retry", "repair", "source_start", "playback_rate"} | ({"reference_plan"} if plan else set())
+            dropped = {"output_asset_id", "scene_retry", "repair", "source_start", "playback_rate", "speed"} | ({"reference_plan"} if plan else set())
             clip = {k: v for k, v in old.items() if k not in dropped} | {
                 "prompt": prompt,
                 # A different seed gives a different take even when the prompt is unchanged.

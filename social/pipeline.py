@@ -99,6 +99,10 @@ def media_record(asset):
             scenes.append({"seconds": segment.get("duration")} | scene)
     if scenes:
         record["scenes"] = scenes
+    edited = (tags.get("standard_edit") or {}).get("items") or []
+    if any(isinstance(i, dict) and float(i.get("speed") or 1) > 1 for i in edited):
+        # Sped up so a movement shows whole: the video doesn't show how fast anything really moves.
+        record["timing"] = "parts are sped up; never describe how fast something moves or how long it takes"
     if tags.get("end_card"):
         record["ends_with"] = "the Tudelu logo"
     return record

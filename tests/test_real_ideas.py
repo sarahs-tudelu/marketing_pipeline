@@ -185,6 +185,26 @@ def test_trimming_or_leaving_out_clips_keeps_the_edit_and_adding_files_plans_it_
     assert db.get(Asset, kept.output_asset_id).media["duration"] == pytest.approx(6, abs=0.2)
 
 
+def test_a_clip_sped_up_on_the_plan_page_keeps_its_speed_and_shortens_the_video(db, settings, facts, logo):  # noqa: F811
+    install, *_ = library(db, settings)
+    with TestClient(create_app(settings)) as client:
+        page = plan(client, facts).text
+        assert 'name="clip_speed_0"' in page and "keeps each wall, door or panel movement whole" in page
+        form = plan_form(page)
+        assert form["clip_speed_0"] == ["1.0"]
+        # The whole 4-second clip at twice the speed lasts 2 seconds, with the logo ending 5.
+        sped = form | {"real_clip": ["0"], "clip_start_0": ["0"], "clip_end_0": ["4"], "clip_speed_0": ["2"],
+                       "mode": ["once"]}
+        assert client.post("/forms/ideas/create", data=sped).status_code == 200
+    job = db.scalar(select(MediaJob))
+    assert job.brief["duration"] == 5
+    assert [(i["start"], i["end"], i["speed"]) for i in job.brief["prepared_edit"]["items"]] == [(0.0, 4.0, 2.0)]
+    for _ in range(3):
+        process_jobs(db, settings)
+    assert job.state == "complete", job.error
+    assert db.get(Asset, job.output_asset_id).media["duration"] == pytest.approx(5, abs=0.2)
+
+
 @pytest.mark.parametrize("items,kept", [
     ([{"asset_id": "INSTALL", "end": 3, "brightness": 99}], True),
     ([{"asset_id": "INSTALL", "end": 3}, "not an item"], False),
@@ -262,7 +282,7 @@ def test_files_added_with_an_idea_can_be_edited_into_a_real_post(db, settings, f
     assert "Add media from the library" in response.text and "one.jpg" in response.text
 
 
-@pytest.mark.parametrize("seconds,count", [(4, 6), (40, 8), (120, 20)])
+@pytest.mark.parametrize("seconds,count", [(4, 6), (40, 14), (120, 20)])
 def test_longer_videos_get_more_frames_for_the_editor(seconds, count):
     times = sample_times(seconds)
     assert len(times) == count and 0 < times[0] < times[-1] < seconds
