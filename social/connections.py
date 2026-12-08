@@ -5,6 +5,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 import httpx
+from cryptography.fernet import InvalidToken
 from sqlalchemy import select, update
 
 from .config import PLATFORMS
@@ -126,6 +127,30 @@ def saved_pinterest_scope_error(settings, account):
 
 
 LINKEDIN_SPONSORED_SCOPE = "w_organization_social"
+X_ADS_SCOPES = ("ads.read", "ads.write")
+X_ADS_RECONNECT = "Open Ads Optimizer → Connections & CRM and select Authorize X Ads for the connected Studio X account."
+
+
+def _stored_x_grant(settings, account):
+    if not account or not account.credentials:
+        return {}
+    try:
+        return Vault(settings).decrypt(account.credentials)
+    except InvalidToken:
+        return {}  # A fresh authorization can replace an unreadable grant.
+
+
+def x_ads_grant(db, settings):
+    account = db.get(Account, "x", populate_existing=True)
+    if (not ready(settings, "x") or not account or not account.credentials or not account.validated_at
+            or account.auth_error or not account.expires_at or account.expires_at <= now()):
+        return {}
+    return _stored_x_grant(settings, account)
+
+
+def x_ads_allowed(grant, *, write=False):
+    scopes = (grant.get("scope") or "").split()
+    return bool(grant.get("access_token") and "ads.read" in scopes and (not write or "ads.write" in scopes))
 
 
 def begin(db, settings, platform, browser_nonce, *, sponsored_posts=False):
@@ -136,15 +161,22 @@ def begin(db, settings, platform, browser_nonce, *, sponsored_posts=False):
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64) if platform == "x" else ""
     scope = requested_scopes(settings, platform)
+    state_data = verifier
+    if platform == "x":
+        account = db.get(Account, "x")
+        previous = _stored_x_grant(settings, account)
+        granted = (previous.get("scope") or "").split()
+        scope = " ".join([scope, *(s for s in X_ADS_SCOPES if sponsored_posts or s in granted)])
+        state_data = {"code_verifier": verifier, "scope": scope, "ads_consent": sponsored_posts}
     if platform == "linkedin_ads" and sponsored_posts:
         scope += " " + LINKEDIN_SPONSORED_SCOPE
-        verifier = LINKEDIN_SPONSORED_SCOPE
+        state_data = LINKEDIN_SPONSORED_SCOPE
     db.add(
         OAuthState(
             state_hash=digest(state),
             platform=platform,
             browser_hash=digest(browser_nonce),
-            verifier=Vault(settings).encrypt(verifier),
+            verifier=Vault(settings).encrypt(state_data),
             expires_at=now() + timedelta(minutes=10),
         )
     )
@@ -262,6 +294,7 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
     if changed.rowcount != 1:
         raise OAuthStateError(USED_AUTHORIZATION_LINK)
     verifier = Vault(settings).decrypt(record.verifier)
+    x_request = verifier if platform == "x" and isinstance(verifier, dict) else {}
     db.commit()
     data = {
         "grant_type": "authorization_code",
@@ -269,8 +302,14 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
         "redirect_uri": settings.app_base_url.rstrip("/") + f"/oauth/{platform}/callback",
     }
     if platform == "x":
-        data["code_verifier"] = verifier
+        data["code_verifier"] = x_request.get("code_verifier", verifier)
     payload = token_call(settings, platform, data, client)
+    if platform == "x":
+        scope = x_request.get("scope", requested_scopes(settings, platform))
+        # OAuth may omit scope when the grant is identical to the request (RFC 6749 section 5.1).
+        granted = (payload.setdefault("scope", scope) or "").split()
+        if any(s in scope.split() and s not in granted for s in X_ADS_SCOPES):
+            raise OAuthStateError("X did not grant the requested advertising permissions. Check Ads API access for the Studio X app and authorize X Ads again.")
     if platform == "linkedin_ads" and verifier == LINKEDIN_SPONSORED_SCOPE:
         # OAuth may omit scope when the grant is identical to the request (RFC 6749 section 5.1).
         granted = payload.setdefault("scope", requested_scopes(settings, platform) + " " + verifier)
@@ -282,7 +321,9 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
         from .ads.authorization import save_authorization
 
         return save_authorization(db, settings, payload, platform)
-    account = db.get(Account, platform)
+    account = db.scalar(select(Account).where(Account.platform == platform).with_for_update()
+                        .execution_options(populate_existing=True))
+    connected_x_user = account.external_id if x_request.get("ads_consent") and account.credentials else None
     store_tokens(db, settings, account, payload)
     from .adapters import ADAPTERS
 
@@ -290,6 +331,9 @@ def callback(db, settings, platform, state, code, browser_nonce, client=None):
     identity = probe.validate_credentials()
     if platform == "x":
         external_id = identity["data"]["id"]
+        if connected_x_user and external_id != connected_x_user:
+            db.rollback()
+            raise OAuthStateError("Authorize X Ads while signed in to the X user already connected to Social Studio.")
     elif platform == "tiktok":
         external_id = identity["data"]["user"]["open_id"]
     elif platform == "pinterest":
@@ -417,7 +461,8 @@ def import_meta_from_env(db, settings, client=None, *, force=False):
 
 
 def refresh_account(db, settings, platform, client=None, force=False):
-    account = db.scalar(select(Account).where(Account.platform == platform).with_for_update())
+    account = db.scalar(select(Account).where(Account.platform == platform).with_for_update()
+                        .execution_options(populate_existing=True))
     if not account.credentials or platform not in OAUTH:
         return False
     if not force and account.expires_at and account.expires_at > now() + timedelta(minutes=15):

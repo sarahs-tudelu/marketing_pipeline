@@ -62,6 +62,10 @@ Sign in to **OpenAI Ads Manager**, select the advertiser, and complete advertise
 1. As a verified business administrator, open **Reddit Ads Manager → Business → Developer Portal**. Create a developer application, enter its name and web details, and register `https://social.tudelu.com/oauth/reddit_ads/callback`. Copy the app ID and secret into `REDDIT_ADS_CLIENT_ID` and `REDDIT_ADS_CLIENT_SECRET`. [Reddit developer applications](https://ads.reddit.com/business/developer-applications) · [Create a Reddit Ads developer application](https://ads-api.reddit.com/docs/v3/guides/quick-start/create-dev-app)
 2. Set `REDDIT_ADS_USER_AGENT` to a descriptive value, for example `web:tudelu-social-studio:1.0 (by /u/YOUR_USERNAME)`. In Studio, authorize **Reddit Ads** with a user who can access the ad account. The app requests permanent authorization for `adsread` and `adsedit`. Register an ad group with its own daily spend goal. [Reddit authentication](https://ads-api.reddit.com/docs/v3/guides/quick-start/authenticate) · [Ads API user-agent guidance](https://ads-api.reddit.com/docs/v3/api/reddit-advertising-api)
 
+### X Ads
+
+Use the same developer app, `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `https://social.tudelu.com/oauth/x/callback` as Social Studio. With Ads API Standard Access approved for that app, open **Ads Optimizer → Connections & CRM → Authorize X Ads**. Sign in as the X user already connected to Studio who has access to the advertiser. Consent adds `ads.read` and `ads.write` to the existing publishing permissions. Both workflows then use the same encrypted, automatically renewed user token. [X Ads access](https://docs.x.com/x-ads-api/getting-started/step-by-step-guide) · [X Ads authentication](https://docs.x.com/x-ads-api/fundamentals/making-authenticated-requests)
+
 ## Register and verify a line
 
 1. Put the listed values in the web and worker environments. The Droplet supports Google Secret Manager references for credentials. OAuth needs the existing `APP_BASE_URL` and `TOKEN_ENCRYPTION_KEY`. Apply the repository's Alembic migration during your normal release. For a first read-only sync, set `ADS_ENABLED=true`, keep `ADS_WRITES_ENABLED=false` and use **Recommend only**. [Configuration reference](configuration.md)
@@ -73,6 +77,7 @@ Sign in to **OpenAI Ads Manager**, select the advertiser, and complete advertise
    | Google Ads | Advertiser customer ID | Same campaign ID in both fields. Budget management requires a dedicated daily budget. |
    | YouTube Ads | Google Ads advertiser customer ID | Same campaign ID in both fields. Use Demand Gen for automatic launch or a standard Video campaign for reporting. |
    | Microsoft Advertising | Numeric advertising account ID | Same Search campaign ID in both fields. |
+   | X | X Ads account ID | Line item ID for reporting and its dedicated campaign ID for budgeting. |
    | ChatGPT Ads | Ad account ID returned by `/v1/ad_account` | Same campaign ID in both fields. |
    | Reddit Ads | Full Reddit ad account ID, including its prefix | Same ad group ID in both fields. |
 

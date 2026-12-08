@@ -7,6 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased
 
 from ..config import PLATFORMS
+from ..connections import X_ADS_RECONNECT
 from ..db import now
 from ..facts import Facts, content_digest
 from ..gate import check_rights, run_gate
@@ -68,7 +69,9 @@ def destination_issue(db, settings, state, line, daily, platform):
         return "Set a funded monthly core budget in Ads."
     if line.platform == "tiktok" and not settings.ads_tiktok_identity_id:
         return "Set ADS_TIKTOK_IDENTITY_ID to the authorized TikTok advertising identity."
-    if not credentials_ready(db, settings, line.network):
+    if not credentials_ready(db, settings, line.network, write=True):
+        if line.network == "x":
+            return X_ADS_RECONNECT
         return f"Connect the {line.network} advertiser account."
     return ""
 

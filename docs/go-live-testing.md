@@ -42,12 +42,12 @@ The Optimizer only recommends at this stage. Nothing changes on the ad platforms
 1. Set `ADS_ENABLED=true` and the advertising credentials for each network you'll register:
    - Meta: `META_ADS_TOKEN` with `ads_management`.
    - For LinkedIn, set `LINKEDIN_ADS_CLIENT_ID` and `LINKEDIN_ADS_CLIENT_SECRET`. In the LinkedIn Developer Portal, open the advertising app, check **Products → Advertising API**, and add the full Studio HTTPS URL ending in `/oauth/linkedin_ads/callback` under **Auth → Authorized redirect URLs**. Under **Ads Optimizer → Connections & CRM → LinkedIn Advertising**, choose **Authorize sponsored posts** for rewritten ad captions. The member needs ad creation access to the account, a Page role such as Direct Sponsored Content Poster, and the app's `w_organization_social` permission. **Authorize LinkedIn Advertising** requests the base ad and reporting scopes. [LinkedIn image ad permissions](https://learn.microsoft.com/en-us/linkedin/marketing/integrations/ads/advertising-targeting/version/image-ads-integrations)
-   - X: the four `ADS_X_*` keys.
+   - For X, use the existing Studio app with X Ads API Standard Access. In **Connections & CRM**, select **Authorize X Ads** and sign in as the connected X user with access to the advertiser. Studio requests `ads.read` and `ads.write` alongside its publishing permissions and renews the shared user token. The registered callback remains `/oauth/x/callback`. [X Ads API authentication](https://docs.x.com/x-ads-api/fundamentals/making-authenticated-requests)
    - TikTok: `ADS_TIKTOK_TOKEN` and `ADS_TIKTOK_IDENTITY_ID`.
    - Pinterest: `ADS_PINTEREST_TOKEN`. The organic login has no ads scopes.
    - For Google Ads, YouTube Ads, Microsoft Advertising, ChatGPT Ads and Reddit Ads, use the [developer console setup guide](ad-platform-setup.md).
 
-   Copy the variables the Droplet template is missing (`ADS_X_*`, `ADS_TIKTOK_*`, `ADS_PINTEREST_TOKEN`, `ADS_CRM_FEED_*`, `ADS_PREDICTHQ_TOKEN`) from `.env.example`.
+   Copy the variables the Droplet template is missing (`ADS_TIKTOK_*`, `ADS_PINTEREST_TOKEN`, `ADS_CRM_FEED_*`, `ADS_PREDICTHQ_TOKEN`) from `.env.example`.
 2. Create the Studio campaigns. An advertising line runs ads from all of them, or only from those you tick when registering it. Change a line's campaigns later under **Change campaigns**, without registering it again.
 3. **Ads Optimizer → Advertising lines → Register an advertising line**: enter each existing ad set, campaign or line item with its current daily budget. On X, enter the line item for reporting and its campaign for budgeting. On every other network, the reporting and budget IDs are the same; on Meta both are the ad set ID, which differs from the ad account ID.
 4. **Connections & CRM → Qualified leads from Tudelu CRM**: choose the stages Sales counts as qualified. A session import covers through yesterday. Weekly runs without anyone signed in need `ADS_CRM_FEED_URL` and `ADS_CRM_FEED_TOKEN`.

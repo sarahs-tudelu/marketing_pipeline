@@ -6,8 +6,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 import httpx
-from oauthlib.oauth1 import Client as OAuth1
 
+from ..connections import X_ADS_RECONNECT, x_ads_allowed, x_ads_grant
 from ..models import Account
 from ..security import Vault
 from . import linkedin
@@ -67,21 +67,15 @@ class SocialAdsAPI:
         self.network = line.network
         self.line = line
         self.headers = {}
-        self.signer = None
         if self.network == "x":
-            keys = [
-                getattr(settings, "ads_x_" + k).get_secret_value()
-                for k in ("consumer_key", "consumer_secret", "access_token", "token_secret")
-            ]
-            if not all(keys):
-                raise ValueError("Connect the X Ads app and user tokens.")
-            self.signer = OAuth1(
-                keys[0], client_secret=keys[1], resource_owner_key=keys[2], resource_owner_secret=keys[3]
-            )
+            grant = x_ads_grant(db, settings)
+            if not x_ads_allowed(grant):
+                raise ValueError(X_ADS_RECONNECT)
+            token = grant["access_token"]
+            self.x_can_write = x_ads_allowed(grant, write=True)
             self.base = f"https://ads-api.x.com/{settings.ads_x_version}"
             self.path = f"/accounts/{line.account}/campaigns/{line.budget_id}"
-            return
-        if self.network == "meta":
+        elif self.network == "meta":
             self.base = "https://graph.facebook.com/" + settings.meta_api_version
             self.path = "/" + line.budget_id
             token = settings.paid_meta_token()
@@ -120,6 +114,8 @@ class SocialAdsAPI:
             self.headers["Authorization"] = "Bearer " + token
 
     def request(self, method, path, *, params=None, body=None, form=None, headers=None, multipart=None):
+        if self.network == "x" and method != "GET" and not self.x_can_write:
+            raise ValueError(X_ADS_RECONNECT)
         req = self.client.build_request(
             method,
             self.base + path,
@@ -129,9 +125,6 @@ class SocialAdsAPI:
             files={key: (None, value) for key, value in multipart.items()} if multipart else None,
             headers=self.headers | (headers or {}),
         )
-        if self.signer:
-            _, signed, _ = self.signer.sign(str(req.url), http_method=method)
-            req.headers.update(signed)
         try:
             response = self.client.send(req, follow_redirects=False)
         except httpx.HTTPError:

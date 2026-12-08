@@ -29,11 +29,10 @@ from social.models import (
 
 
 @pytest.fixture
-def setup(db, settings, post, assets, monkeypatch):
+def setup(db, settings, post, assets, monkeypatch, connect_x_ads):
     settings.ai_mode, settings.auth_mode = "live", "basic"
     settings.post_promotions_enabled = True
-    for key in ("meta_ads_token", "ads_linkedin_token", "ads_pinterest_token", "ads_tiktok_token",
-                "ads_x_consumer_key", "ads_x_consumer_secret", "ads_x_access_token", "ads_x_token_secret"):
+    for key in ("meta_ads_token", "ads_linkedin_token", "ads_pinterest_token", "ads_tiktok_token"):
         setattr(settings, key, SecretStr("test"))
     settings.ads_tiktok_identity_id = "1234"
     policy(db).monthly_cents = 10000
@@ -51,6 +50,8 @@ def setup(db, settings, post, assets, monkeypatch):
     db.get(Account, "linkedin").external_id = "urn:li:organization:14"
 
     def setup_line(platform, mode="original", selection="published", campaign_ids=()):
+        if platform == "x":
+            connect_x_ads()
         # By default the destination runs every Studio campaign.
         line = register(db, LineInput(campaign_ids=list(campaign_ids), platform=platform, account="10",
                         report_id="20", budget_id="20", daily_cents=200, currency="USD"), "admin")

@@ -68,10 +68,6 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `ADS_META_TREND_TERMS` | `operable partitions,flexible space,pergola` | Comma-separated Ad Library search terms. |
 | `ADS_TIKTOK_IDENTITY_ID` | `(unset)` | Identity authorized on the TikTok advertiser account for approved creative. |
 | `ADS_PINTEREST_TOKEN` | `(unset secret)` | Related configuration in the group above. |
-| `ADS_X_CONSUMER_KEY` | `(unset secret)` | Related configuration in the group above. |
-| `ADS_X_CONSUMER_SECRET` | `(unset secret)` | Related configuration in the group above. |
-| `ADS_X_ACCESS_TOKEN` | `(unset secret)` | Related configuration in the group above. |
-| `ADS_X_TOKEN_SECRET` | `(unset secret)` | Related configuration in the group above. |
 | `ADS_PREDICTHQ_TOKEN` | `(unset secret)` | Related configuration in the group above. |
 | `ADS_CRM_FEED_URL` | `(unset)` | Related configuration in the group above. |
 | `ADS_CRM_FEED_TOKEN` | `(unset secret)` | Related configuration in the group above. |
@@ -95,7 +91,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `LINKEDIN_CLIENT_ID` | `(unset)` | Three-legged LinkedIn OAuth. Organization numeric ID, not a member ID. OAuth client IDs also accept gsm:// references with SECRET_BACKEND=google. |
 | `LINKEDIN_CLIENT_SECRET` | `(unset secret)` | Related configuration in the group above. |
 | `LINKEDIN_ORGANIZATION_ID` | `(unset)` | Related configuration in the group above. |
-| `X_CLIENT_ID` | `(unset)` | X confidential web app; OAuth 2.0 PKCE. offline.access is requested. Client ID accepts a literal value or a gsm:// reference with SECRET_BACKEND=google. |
+| `X_CLIENT_ID` | `(unset)` | Shared X OAuth 2.0 PKCE app for publishing and advertising. Authorize X Ads in Connections & CRM to grant `ads.read` and `ads.write`. Accepts a literal value or a gsm:// reference with SECRET_BACKEND=google. |
 | `X_CLIENT_SECRET` | `(unset secret)` | Related configuration in the group above. |
 | `X_INCLUDE_LINKS` | `false` | Keep links off unless desired; current billing must be checked in the X Console. |
 | `TIKTOK_CLIENT_ID` | `(unset)` | TikTok calls the client ID a client_key. Only inbox upload is implemented. Client ID accepts a literal value or a gsm:// reference with SECRET_BACKEND=google. |

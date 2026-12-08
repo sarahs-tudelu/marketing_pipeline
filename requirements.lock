@@ -1,7 +1,6 @@
 # Verified development dependencies, Python 3.12+. Includes test tools.
 alembic==1.20.1
 annotated-doc==0.0.5
-oauthlib==3.3.1
 annotated-types==0.8.0
 anyio==4.16.0
 APScheduler==3.11.3

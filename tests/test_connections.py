@@ -6,8 +6,19 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from social.ads.insights import credentials_ready
+from social.ads.models import AdLine
+from social.ads.providers import AdsAPI
 from social.app import create_app
-from social.connections import begin, callback, refresh_account, save_meta, store_tokens
+from social.connections import (
+    OAuthStateError,
+    begin,
+    callback,
+    refresh_account,
+    requested_scopes,
+    save_meta,
+    store_tokens,
+)
 from social.db import now
 from social.models import Account, Alert, OAuthState
 from social.security import Vault, digest
@@ -28,6 +39,7 @@ def test_oauth_pkce_state_is_bound_expiring_and_one_use(db, settings):
     url = begin(db, settings, "x", "browser-a")
     params = parse_qs(urlparse(url).query)
     assert params["code_challenge_method"] == ["S256"]
+    assert "ads.read" not in params["scope"][0].split()
     assert "code_verifier" not in params
     state = params["state"][0]
     with pytest.raises(ValueError, match="browser session"):
@@ -78,6 +90,86 @@ def test_stale_oauth_callback_returns_browser_to_connections(db, settings, consu
         browser.cookies.clear()
         unmatched = browser.get("/oauth/x/callback", params=params, headers={"Accept": "application/json"})
         assert unmatched.status_code == 400 and "browser session" in unmatched.json()["detail"]
+
+
+@pytest.mark.parametrize("outcome", ["success", "partial", "wrong-user"])
+def test_x_ads_consent_upgrades_the_same_studio_account(db, settings, outcome):
+    settings = configured(settings)
+    account = db.get(Account, "x")
+    account.external_id, account.validated_at = "studio-user", now()
+    base = requested_scopes(settings, "x")
+    store_tokens(db, settings, account, {"access_token": "organic", "refresh_token": "old",
+                                         "expires_in": 3600, "scope": base})
+    db.commit()
+    assert not credentials_ready(db, settings, "x")
+    url = begin(db, settings, "x", "browser", sponsored_posts=True)
+    params = parse_qs(urlparse(url).query)
+    assert params["client_id"] == [settings.x_client_id]
+    assert params["redirect_uri"] == [settings.app_base_url + "/oauth/x/callback"]
+    assert set(params["scope"][0].split()) == set(base.split()) | {"ads.read", "ads.write"}
+
+    def exchange(req):
+        if req.url.path.endswith("/token"):
+            assert "code_verifier" in parse_qs(req.content.decode())
+            payload = {"access_token": "shared", "refresh_token": "new", "expires_in": 7200}
+            if outcome == "partial":
+                payload["scope"] = base + " ads.read"
+            return httpx.Response(200, json=payload)
+        assert req.url.path.endswith("/users/me") and req.headers["Authorization"] == "Bearer shared"
+        return httpx.Response(200, json={"data": {"id": "other" if outcome == "wrong-user" else "studio-user"}})
+
+    with httpx.Client(transport=httpx.MockTransport(exchange)) as client:
+        if outcome == "success":
+            callback(db, settings, "x", params["state"][0], "code", "browser", client)
+            assert credentials_ready(db, settings, "x", write=True)
+            assert Vault(settings).decrypt(account.credentials)["refresh_token"] == "new"
+            renewed = begin(db, settings, "x", "organic-reconnect")
+            assert parse_qs(urlparse(renewed).query)["scope"] == params["scope"]
+        else:
+            with pytest.raises(OAuthStateError):
+                callback(db, settings, "x", params["state"][0], "code", "browser", client)
+            assert Vault(settings).decrypt(account.credentials)["access_token"] == "organic"
+            assert account.external_id == "studio-user" and not credentials_ready(db, settings, "x")
+
+
+def test_x_ads_read_only_and_rotated_shared_grant(db, settings, connect_x_ads):
+    account = connect_x_ads()
+    old = Vault(settings).decrypt(account.credentials)
+    old["scope"] = old["scope"].replace(" ads.write", "")
+    account.credentials = Vault(settings).encrypt(old)
+    db.commit()
+    assert credentials_ready(db, settings, "x") and not credentials_ready(db, settings, "x", write=True)
+    line = AdLine(network="x", account="advertiser", budget_id="campaign")
+
+    def exchange(req):
+        assert req.url.path.endswith("/token") and "shared-x-refresh" in req.content.decode()
+        return httpx.Response(200, json={"access_token": "renewed", "refresh_token": "rotated", "expires_in": 7200})
+
+    with httpx.Client(transport=httpx.MockTransport(exchange)) as client:
+        with pytest.raises(ValueError, match="Authorize X Ads"):
+            AdsAPI(db, settings, line, client).request("POST", "/never-submitted")
+        account.expires_at = now() - timedelta(seconds=1)
+        db.commit()
+        assert not credentials_ready(db, settings, "x")
+        assert refresh_account(db, settings, "x", client)
+        assert AdsAPI(db, settings, line, client).headers["Authorization"] == "Bearer renewed"
+        assert not credentials_ready(db, settings, "x", write=True)
+
+
+def test_authorize_x_ads_from_optimizer_returns_to_shared_connection(db, settings, monkeypatch):
+    settings = configured(settings)
+    monkeypatch.setattr("social.connections.token_call", lambda *args: {
+        "access_token": "paid-and-organic", "refresh_token": "refresh", "expires_in": 7200})
+    monkeypatch.setattr("social.adapters.platforms.X.validate_credentials", lambda self: {"data": {"id": "studio-user"}})
+    with TestClient(create_app(settings), base_url=settings.app_base_url) as browser:
+        assert "Authorize X Ads" in browser.get("/admin/ads?tab=connections").text
+        csrf = browser.get("/api/session").json()["csrf"]
+        handoff = browser.post("/oauth/x/connect?sponsored_posts=true", data={"csrf": csrf})
+        params = parse_qs(urlparse(handoff.context["authorize_url"]).query)
+        response = browser.get("/oauth/x/callback", params={"state": params["state"][0], "code": "ok"})
+        assert response.url.path == "/admin/ads" and response.url.params["tab"] == "connections"
+        assert "authorized for ad reporting and promotion" in response.text
+    assert db.get(Account, "x").external_id == "studio-user"
 
 
 def test_x_rotating_refresh_token_persisted_encrypted(db, settings):

@@ -6,7 +6,7 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -1841,6 +1841,8 @@ def create_app(settings=None):
     def connect(platform: str, request: Request, db: DB, sponsored_posts: bool = False):
         request.session.setdefault("browser_nonce", secrets.token_urlsafe(32))
         url = connections.begin(db, settings, platform, request.session["browser_nonce"], sponsored_posts=sponsored_posts)
+        if platform == "x" and sponsored_posts:
+            request.session["x_ads_state"] = parse_qs(urlsplit(url).query)["state"][0]
         # Chrome applies form-action 'self' to cross-origin POST redirects too.
         # Finish the protected POST here, then navigate from a same-origin page.
         return templates.TemplateResponse(
@@ -1866,8 +1868,11 @@ def create_app(settings=None):
             if "text/html" not in request.headers.get("accept", ""):
                 raise
             request.session["notice"] = str(exc)
+        from_x_ads = platform == "x" and state and request.session.get("x_ads_state") == state
+        if from_x_ads:
+            request.session.pop("x_ads_state")
         return RedirectResponse(
-            "/admin/ads?tab=connections" if platform in AD_OAUTH else "/admin/connections", status_code=303,
+            "/admin/ads?tab=connections" if platform in AD_OAUTH or from_x_ads else "/admin/connections", status_code=303,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 

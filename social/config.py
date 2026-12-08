@@ -90,10 +90,6 @@ class Settings(BaseSettings):
     ads_meta_trend_terms: str = "operable partitions,flexible space,pergola"
     ads_tiktok_identity_id: str = ""
     ads_pinterest_token: SecretStr = SecretStr("")
-    ads_x_consumer_key: SecretStr = SecretStr("")
-    ads_x_consumer_secret: SecretStr = SecretStr("")
-    ads_x_access_token: SecretStr = SecretStr("")
-    ads_x_token_secret: SecretStr = SecretStr("")
     ads_predicthq_token: SecretStr = SecretStr("")
     ads_crm_feed_url: str = ""
     ads_crm_feed_token: SecretStr = SecretStr("")

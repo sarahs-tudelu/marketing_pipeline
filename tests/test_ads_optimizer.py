@@ -614,7 +614,7 @@ def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfoli
 
 
 @pytest.mark.parametrize("platform", ["facebook", "instagram", "linkedin", "x", "pinterest", "tiktok"])
-def test_provider_reporting_units_write_and_readback(db, settings, platform):
+def test_provider_reporting_units_write_and_readback(db, settings, platform, connect_x_ads):
     day = now().date() - timedelta(days=1)
     campaign = MediaCampaign(name="network contract", brief={})
     db.add(campaign)
@@ -636,14 +636,15 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
         db.get(Account, platform).credentials = Vault(settings).encrypt({"system_token": "organic-only"})
         settings.meta_ads_token = SecretStr("mock-meta")
     elif line.network == "x":
-        for k in ["consumer_key", "consumer_secret", "access_token", "token_secret"]:
-            setattr(settings, "ads_x_" + k, SecretStr("sample-" + k))
+        connect_x_ads()
     else:
         setattr(settings, "ads_" + line.network + "_token", SecretStr("sample"))
     changed = []
 
     def handler(req):
         path = req.url.path
+        if platform == "x":
+            assert req.headers["Authorization"] == "Bearer shared-x-token"
         if req.method != "GET":
             changed.append(req)
             if line.network == "tiktok":
@@ -698,7 +699,6 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
             else:
                 data = {"currency": "USD"}
         elif platform == "x":
-            assert req.headers["Authorization"].startswith("OAuth ")
             if "/stats/" in path:
                 data = {
                     "data": [

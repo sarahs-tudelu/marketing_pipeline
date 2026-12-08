@@ -1,6 +1,12 @@
 <section id="ads-connections" aria-labelledby="ads-connections-title">
   <h2 id="ads-connections-title">Ad platform connections</h2>
-  <p class="muted">Studio reads results and launches ads through these authorizations. Meta, X, TikTok and Pinterest use access tokens set on the server instead.</p>
+  <p class="muted">Studio reads results and launches ads through these authorizations. Meta, TikTok and Pinterest use access tokens set on the server.</p>
+  <h3>X Ads</h3>
+    {% if ads.x_ads_write %}<p>The connected Studio X account is authorized for ad reporting and promotion.</p>
+    {% elif ads.x_ads_read %}<p>The connected Studio X account can read ad results. Authorize X Ads to enable promotion.</p>
+    {% else %}<p>Use the same X app and X user as Social Studio to authorize ad reporting and promotion.</p>{% endif %}
+    {% if ads.x_ready %}<form method="post" action="/oauth/x/connect?sponsored_posts=true">{{ token() }}<button>Authorize X Ads</button></form>
+    {% else %}<p>Configure the Studio X client ID and secret, HTTPS URL and encryption key to enable authorization.</p>{% endif %}
   <h3>LinkedIn Advertising</h3>
     {% if ads.linkedin_static %}<p>Using the configured advertising access token.</p>{% elif ads.linkedin_auth %}<p>Member authorization expires {{ ads.linkedin_auth.expires_at }} UTC.</p>{% endif %}
     {% if ads.linkedin_ready %}<form method="post" action="/oauth/linkedin_ads/connect">{{ token() }}<button>Authorize LinkedIn Advertising</button></form>

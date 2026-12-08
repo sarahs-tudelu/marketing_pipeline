@@ -85,7 +85,7 @@ For Google Ads, YouTube Ads, Microsoft Advertising, ChatGPT Ads and Reddit Ads, 
 | --- | --- |
 | Facebook and Instagram | `META_ADS_TOKEN` for the assigned ad account. The convention scheduler uses the same paid credential. The legacy `CONVENTION_META_TOKEN` is the fallback. |
 | LinkedIn | `LINKEDIN_ADS_CLIENT_ID` and `LINKEDIN_ADS_CLIENT_SECRET` identify the Advertising app. A pre-issued `ADS_LINKEDIN_TOKEN`, when supplied, takes priority. |
-| X | Ads-approved OAuth 1.0a consumer key, consumer secret, user access token and token secret |
+| X | The existing Studio X OAuth 2.0 app and its connected user. Choose **Authorize X Ads** in **Connections & CRM** to grant `ads.read` and `ads.write`. |
 | TikTok | An advertiser-authorized Business API token and the advertiser's creative identity ID |
 | Pinterest | A Studio account token with ads scopes, or the dedicated `ADS_PINTEREST_TOKEN` |
 

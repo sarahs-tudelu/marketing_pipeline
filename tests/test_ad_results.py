@@ -51,9 +51,6 @@ def line_for(db, settings, platform, account="100", report_id="9"):
     if line.network == "meta":
         db.get(Account, platform).credentials = Vault(settings).encrypt({"system_token": "organic-only"})
         settings.meta_ads_token = SecretStr("mock-meta")
-    elif line.network == "x":
-        for key in ["consumer_key", "consumer_secret", "access_token", "token_secret"]:
-            setattr(settings, "ads_x_" + key, SecretStr("sample-" + key))
     elif line.network in {"google", "reddit"}:
         settings.reddit_ads_user_agent = "web:studio-tests:1.0 (by /u/fixture)"
         setattr(settings, line.network + "_ads_client_id", "test-client")
@@ -214,7 +211,9 @@ def mock(name, reply=None):
 
 
 @pytest.mark.parametrize("name", list(INTERACTIONS))
-def test_each_platform_reports_every_ad_in_the_account(db, settings, name):
+def test_each_platform_reports_every_ad_in_the_account(db, settings, name, connect_x_ads):
+    if name == "x":
+        connect_x_ads()
     line = line_for(db, settings, name, ACCOUNTS.get(name, "100"))
     with mock(name) as c:
         [row] = ad_reports.results(AdsAPI(db, settings, line, c), DAY, DAY)
@@ -230,7 +229,9 @@ def test_each_platform_reports_every_ad_in_the_account(db, settings, name):
 
 
 @pytest.mark.parametrize("name", list(INTERACTIONS))
-def test_each_platform_lists_the_accounts_current_ads_with_their_content(db, settings, name):
+def test_each_platform_lists_the_accounts_current_ads_with_their_content(db, settings, name, connect_x_ads):
+    if name == "x":
+        connect_x_ads()
     line = line_for(db, settings, name, ACCOUNTS.get(name, "100"))
     with mock(name) as c:
         [ad] = ad_reports.inventory(AdsAPI(db, settings, line, c))
@@ -287,7 +288,8 @@ def test_line_reporting_reads_on_when_website_clicks_are_refused(db, settings, n
     assert stat["spend"] == 1234 and stat["clicks"] == 2 and stat["website_clicks"] is None
 
 
-def test_paused_line_items_and_ad_groups_stop_their_ads(db, settings):
+def test_paused_line_items_and_ad_groups_stop_their_ads(db, settings, connect_x_ads):
+    connect_x_ads()
     x = line_for(db, settings, "x")
 
     def paused(req):

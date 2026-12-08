@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy import select
 
 from ..config import PLATFORMS
-from ..connections import ready
+from ..connections import ready, x_ads_allowed, x_ads_grant
 from ..db import now
 from ..models import MediaCampaign, Post
 from ..storage import load_assets
@@ -217,6 +217,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                 if job.platform == "linkedin":
                     source = group["sources"][job.source_id]
                     linkedin_targets[job.id] = automatic.destination_for(li_rule, load_assets(db, source.asset_ids))[0]
+    x_grant = x_ads_grant(db, settings) if tab == "connections" else {}
     return {
         "tabs": TABS,
         "tab": tab,
@@ -263,6 +264,9 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
             for key, label in AD_OAUTH.items() if key != "linkedin_ads"
         ],
         "chatgpt_key_set": bool(settings.openai_ads_api_key.get_secret_value()),
+        "x_ready": ready(settings, "x"),
+        "x_ads_read": x_ads_allowed(x_grant),
+        "x_ads_write": x_ads_allowed(x_grant, write=True),
         "linkedin_ready": ready(settings, "linkedin_ads"),
         "linkedin_auth": db.get(AdAuthorization, "linkedin_ads"),
         "linkedin_static": bool(settings.ads_linkedin_token.get_secret_value()),

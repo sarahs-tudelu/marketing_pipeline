@@ -5,8 +5,10 @@ from cryptography.fernet import Fernet
 from PIL import Image
 
 from social.config import Settings
-from social.db import Base, make_engine, sessions
+from social.connections import requested_scopes, store_tokens
+from social.db import Base, make_engine, now, sessions
 from social.facts import load_facts
+from social.models import Account
 from social.pipeline import bootstrap, draft, generate
 from social.storage import ingest
 
@@ -41,6 +43,23 @@ def db(settings):
         bootstrap(session)
         yield session
     engine.dispose()
+
+
+@pytest.fixture
+def connect_x_ads(db, settings):
+    def connect():
+        settings.app_base_url = "https://studio.example.test"
+        settings.x_client_id, settings.x_client_secret = "studio-app", settings.token_encryption_key
+        account = db.get(Account, "x")
+        account.external_id, account.validated_at = "studio-user", now()
+        store_tokens(db, settings, account, {
+            "access_token": "shared-x-token", "refresh_token": "shared-x-refresh", "expires_in": 7200,
+            "scope": requested_scopes(settings, "x") + " ads.read ads.write",
+        })
+        db.commit()
+        return account
+
+    return connect
 
 
 @pytest.fixture

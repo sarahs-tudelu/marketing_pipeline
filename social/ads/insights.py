@@ -545,7 +545,7 @@ def pacing(state, today, month_start, month_days, budgeted, events):
     }
 
 
-def credentials_ready(db, settings, network):
+def credentials_ready(db, settings, network, *, write=False):
     """Whether the server has the advertising credential this network's reporting needs."""
     if network == "chatgpt":
         return bool(settings.openai_ads_api_key.get_secret_value())
@@ -558,10 +558,9 @@ def credentials_ready(db, settings, network):
     if network == "meta":
         return bool(settings.paid_meta_token())
     if network == "x":
-        return all(
-            getattr(settings, "ads_x_" + k).get_secret_value()
-            for k in ("consumer_key", "consumer_secret", "access_token", "token_secret")
-        )
+        from ..connections import x_ads_allowed, x_ads_grant
+
+        return x_ads_allowed(x_ads_grant(db, settings), write=write)
     if network == "linkedin":
         return bool(settings.ads_linkedin_token.get_secret_value() or db.get(AdAuthorization, "linkedin_ads"))
     if network == "tiktok":
@@ -604,7 +603,7 @@ def setup(db, settings, state, lines, today):
         {
             "title": "Connect ad accounts on the server",
             "done": bool(networks) and not missing,
-            "detail": ("Missing credentials for " + ", ".join(missing) + ". Add them to the server's secrets, then restart.")
+            "detail": ("Missing authorization for " + ", ".join(missing) + ". Open Connections & CRM for the setup steps.")
             if missing
             else "Each registered network has its advertising credential."
             if networks
