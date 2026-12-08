@@ -179,6 +179,11 @@ def step(db, settings, client, today, row, done):
                                   "the daily sync. If it stays unconfirmed, check it in the ad account.")
             # Both arms start together, so neither runs ahead of the other.
             if all(c and c.status in {"created_paused", "active"} for c in placed):
+                if any(c.status == "created_paused" and line.network not in {"meta", "linkedin"}
+                       for c, (_, line, _) in zip(placed, arms)):
+                    # Nothing to try again: a person starts these, and Studio isn't told when they have.
+                    raise Waiting("Studio starts experiment ads on Meta and LinkedIn only. If you haven't yet, start "
+                                  "this experiment's two ads in the ad platform.")
                 for c, (arm, line, _) in zip(placed, arms):
                     if c.status == "created_paused":
                         creative.start_test_ad(db, settings, c, AdsAPI(db, settings, line, client), ACTOR)

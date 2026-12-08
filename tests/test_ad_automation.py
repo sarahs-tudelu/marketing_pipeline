@@ -539,6 +539,29 @@ def test_a_failed_service_is_noted_on_the_experiment_and_tried_again_later(db, s
         assert autopilot.advance(db, settings, client, now().date(), force=True) == [f"experiment_ads {row.id}"]
 
 
+def test_ads_on_other_platforms_are_left_for_a_person_to_start(db, settings, planned):
+    api, row, control, variant = planned
+    today = now().date()
+    switches.change_all(db, True, "admin")
+    db.commit()
+    with api.client() as client:
+        autopilot.advance(db, settings, client, today)
+        autopilot.review_queue(db, settings)
+        settings.ai_mode = "live"
+        switches.change(db, "ad_start", False, "admin")
+        db.commit()
+        autopilot.advance(db, settings, client, today)
+        assert set(api.ads.values()) == {"PAUSED"}
+        allow(db, "ad_start")
+        for line in (control, variant):
+            db.get(AdLine, line.id).network = "x"  # As if the two lines were X line items.
+        db.commit()
+        sent = len(api.sent)
+        assert autopilot.advance(db, settings, client, today) == [] and len(api.sent) == sent
+        assert waiting(db, row).startswith("Studio starts experiment ads on Meta and LinkedIn only.")
+        assert "retry_after" not in row.arms["automation"] and set(api.ads.values()) == {"PAUSED"}
+
+
 def test_a_start_whose_answer_is_lost_is_settled_by_the_platform(db, settings, planned):
     api, row, control, variant = planned
     today = now().date()
