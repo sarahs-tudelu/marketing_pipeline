@@ -4,7 +4,9 @@
 # newest approved non-demo facts version (or `facts_version:` at the top of this file), saves every campaign
 # paused and skips names that already exist, so it is safe to run again after adding an entry. A saved
 # campaign keeps its brief and facts version; to change one, import it under a new name and pause the old
-# one. Enable each campaign in Campaigns & advanced when it
+# one. The exception is a platform added to an entry here: `tudelu import-campaigns --add-platforms` gives
+# the saved campaign each listed platform it lacks, once that platform is live and connected, and changes
+# nothing else. Enable each campaign in Campaigns & advanced when it
 # should start. A campaign spends only when AI_MODE=live, Automatic posts is on and every platform it lists
 # is live, connected and unpaused, so remove a platform here before importing if it won't be live soon.
 # Every batch shares one piece of media across the listed platforms and writes a caption for each.
@@ -12,8 +14,14 @@
 # Together they cover the content mix: real proof, broad inspiration, non-promotional planning help, an
 # interior product in motion, outdoor living and commercial entrances for architects and contractors.
 # At these intervals they stay within each platform's target of one post a day: about 6-7 a week on LinkedIn,
-# Instagram and Facebook, and 3-4 on X, TikTok and Pinterest. Caps, windows and the promotional ratio
-# still apply, and a campaign waits while its previous batch is unpublished.
+# Instagram, Facebook and YouTube, and 3-4 on X, TikTok and Pinterest. Caps, windows and the promotional
+# ratio still apply, and a campaign waits while its previous batch is unpublished.
+#
+# YouTube takes video only. In the short campaigns it shares the vertical video the other platforms get,
+# which YouTube shows as a Short. The four YouTube campaigns at the end make longer 16:9 videos for the
+# channel's Videos tab: a minute each, which the Recurring campaign form can raise to the 90-second limit.
+# Photo campaigns can't include YouTube, and Completed projects leaves it out so its photo posts continue:
+# a campaign that lists a video-only platform makes a video every time.
 #
 # Prompts set direction only. Captions take every factual claim from the approved facts for the campaign's
 # product (plus company facts), so keep claims, prices and performance language out of the prompts.
@@ -46,7 +54,7 @@ campaigns:
     operation: mixed
     product: company
     kind: mixed
-    platforms: [instagram, facebook, tiktok, pinterest]
+    platforms: [instagram, facebook, tiktok, pinterest, youtube]
     duration: 15
     interval_hours: 72
     prompt: >-
@@ -77,7 +85,7 @@ campaigns:
     operation: video
     product: partition_walls
     kind: promotional
-    platforms: [linkedin, instagram, tiktok]
+    platforms: [linkedin, instagram, tiktok, youtube]
     duration: 15
     interval_hours: 120
     prompt: >-
@@ -92,7 +100,7 @@ campaigns:
     operation: video
     product: pergolas
     kind: mixed
-    platforms: [instagram, facebook]
+    platforms: [instagram, facebook, youtube]
     duration: 15
     interval_hours: 120
     prompt: >-
@@ -116,3 +124,73 @@ campaigns:
       Architectural photography with straight verticals and plain, unbranded facades without signage or
       lettering, the canopy the hero of the composition. Aimed at architects, contractors and building
       owners.
+
+  # YouTube, longer form. Each prompt asks for 16:9, which makes a standard landscape video instead of a
+  # Short. A one-minute AI video is about eight generated clips, four times the footage of a 15-second
+  # one, so these run every 20 days; the real project film uses no generation and runs every 10.
+
+  # Proof at length: a completed installation shown properly, from the company's own footage.
+  - campaign: "Project films: completed installations"
+    operation: real
+    product: company
+    kind: mixed
+    platforms: [youtube]
+    duration: 60
+    interval_hours: 240
+    prompt: >-
+      A 16:9 landscape film of one completed Tudelü installation, from the company's own videos and photos.
+      Take the time a short clip doesn't have: arrive at the building and see the structure in its
+      surroundings, walk its length, then stay on the details that show how it is made (posts, joints,
+      finishes, lighting), and finish on the space in use where the footage has it. Unhurried cuts, steady
+      shots and the real finishes' colors kept true. Present it as a completed Tudelü project and describe
+      only what the media shows: no invented location, client, size, date or results.
+
+  # One interior followed through a working day, so the room is seen open, divided and open again.
+  - campaign: "One room, a whole day: MUTE partitions"
+    operation: video
+    product: partition_walls
+    kind: promotional
+    platforms: [youtube]
+    duration: 60
+    interval_hours: 480
+    prompt: >-
+      A 16:9 landscape film following one large interior through a day, with a motorized Tudelü MUTE
+      partition changing how it is used. In order: the open room in morning light; the partition lowering
+      from overhead to divide it, with no floor track; the two rooms in use side by side; the partition's
+      clean painted face and the line where it meets the floor; the partition retracting overhead; the
+      whole room open again for an evening event. One interior per film: a hotel ballroom, a conference
+      and training suite, a school multipurpose hall or an open-plan office. Calm, precise movement and
+      a steady camera.
+
+  # Outdoor living at length: one terrace from first light to evening.
+  - campaign: "From morning to evening under a pergola"
+    operation: video
+    product: pergolas
+    kind: mixed
+    platforms: [youtube]
+    duration: 60
+    interval_hours: 480
+    prompt: >-
+      A 16:9 landscape film of one outdoor space under a Tudelü aluminum pergola with fixed louvers, from
+      first light to evening. In order: the empty terrace at sunrise; breakfast in soft morning shade;
+      bands of shade crossing the floor and furniture at midday; a closer look at the louvers, posts and
+      finish; friends or guests gathering in late afternoon; integrated lighting glowing at dusk. The
+      louvers stay fixed and never rotate, open or retract. One setting per film: a family patio, a
+      restaurant terrace, a hotel pool deck or a rooftop. Clear, dry weather; warm and unhurried.
+
+  # Commercial arrivals for architects, contractors and owners: the approach to a building, start to finish.
+  - campaign: "The approach: canopies at the entrance"
+    operation: video
+    product: canopies
+    kind: mixed
+    platforms: [youtube]
+    duration: 60
+    interval_hours: 480
+    prompt: >-
+      A 16:9 landscape film of the approach to one commercial or civic building with a Tudelü
+      architectural canopy over its entrance. In order: the building seen from the street; walking up
+      under the canopy's edge; the slim prefinished aluminum profile and clean edges from below; people
+      arriving and leaving beneath it; the entrance at dusk with the canopy's integrated lighting on. One
+      building per film: an office lobby entrance, a hotel arrival, a clinic or school entrance, a
+      covered drop-off. Straight verticals, plain unbranded facades without signage or lettering, and a
+      slow, steady camera.
