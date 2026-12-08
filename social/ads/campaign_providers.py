@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import timedelta
+from urllib.parse import urljoin
 
 import httpx
 
@@ -208,6 +209,36 @@ class RedditAds(CampaignAPI):
         if not settings.reddit_ads_user_agent:
             raise ValueError("Configure the Reddit Ads application user agent.")
         self.headers["User-Agent"] = settings.reddit_ads_user_agent
+
+    def posting_profile_id(self, selection):
+        """Resolve an assigned posting username or t2_ ID to the ID used for promoted posts."""
+        value = selection.strip()
+        username = re.sub(r"^/?u/", "", value, flags=re.IGNORECASE)
+        by_id = username == value and value.startswith("t2_")
+        if not username or (username == value and value.startswith("a2_")):
+            raise ValueError(
+                "Enter the Reddit posting username or t2_ ID. The a2_ ID belongs in the ad account field."
+            )
+
+        endpoint = f"{self.base}/ad_accounts/{self.line.account}/profiles"
+        expected = value if by_id else username.casefold()
+        url, seen = endpoint, set()
+        while url not in seen and url.partition("?")[0] == endpoint:
+            seen.add(url)
+            page = self.request("GET", url)
+            for profile in page["data"]:
+                user_id = profile.get("reddit_user_id") or profile.get("id") or ""
+                candidate = user_id if by_id else (profile.get("name") or "").casefold()
+                if candidate == expected and re.fullmatch(r"t2_[a-zA-Z0-9]+", user_id):
+                    return user_id
+            following = (page.get("pagination") or {}).get("next_url")
+            if not following:
+                raise ValueError(
+                    "Reddit did not list this posting profile for the selected ad account. "
+                    "Check Business Manager → Profiles."
+                )
+            url = urljoin(url, following)
+        raise ValueError("Reddit returned an invalid next page for the ad account’s posting profiles.")
 
     def group(self):
         account = self.request("GET", self.base + "/ad_accounts/" + self.line.account)["data"]

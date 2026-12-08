@@ -29,7 +29,7 @@
     <p class="muted">Use an existing line in a USD ad account. Enter its current daily budget exactly as the platform shows it. For Facebook and Instagram, enter the ad set ID in both ID fields; it differs from the ad account ID. On X, use the line item for reporting and its dedicated campaign for budgeting. For Google, YouTube, Microsoft and ChatGPT enter the campaign ID in both ID fields. For Reddit use the ad group ID in both. YouTube Video campaign budgets are managed in Google Ads.</p>
     <div class="ads-grid">
     <label>Platform<select name="platform">{% for pl in ads.ad_platforms %}<option value="{{ pl }}">{{ pl|platform }}</option>{% endfor %}</select></label>
-    <label>Ad account ID<input name="account" autocomplete="off" required><small>For Google and YouTube, use the advertiser’s 10-digit customer ID, such as 123-456-7890.</small></label>
+    <label>Ad account ID<input name="account" autocomplete="off" required><small>For Google and YouTube, use the advertiser’s 10-digit customer ID, such as 123-456-7890. For Reddit, copy the full ID from Business Manager → Assets → Ad Accounts, including the a2_ prefix if shown.</small></label>
     <label>Reporting object ID<input name="report_id" required></label>
     <label>Budget object ID<input name="budget_id" required></label>
     <label>Current daily budget, $<input type="number" min="0" step="0.01" name="usd_daily_cents" required></label>

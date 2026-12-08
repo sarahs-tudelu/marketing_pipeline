@@ -32,6 +32,7 @@ class Advertiser:
         self.lost, self.other_parent, self.readback_failure = False, False, False
         self.channels = {"youtubeShorts": True}
         self.reddit_status = "PENDING_APPROVAL"
+        self.reddit_profiles = [{"id": "280", "name": "TestBrand", "reddit_user_id": "t2_actor"}]
         self.thumbnail_url = ""
 
     def handle(self, request):
@@ -197,8 +198,14 @@ class Advertiser:
                 }
             elif path.endswith("/campaigns/13"):
                 data = {"id": "13", "ad_account_id": "a2_test", "configured_status": "ACTIVE"}
-            elif path.endswith("/profiles"):
-                data = [{"id": "t2_actor"}]
+            elif path.endswith("/ad_accounts/a2_test/profiles"):
+                assert method == "GET"
+                if not request.url.params.get("page.token"):
+                    return httpx.Response(200, json={
+                        "data": [{"id": "40", "name": "OtherBrand", "reddit_user_id": "t2_other"}],
+                        "pagination": {"next_url": "?page.token=2"},
+                    })
+                data = self.reddit_profiles
             elif path.endswith("/profiles/t2_actor/structured_posts/jobs"):
                 content = body["data"]["creative"]
                 assert content[content["type"].lower()]["media"]["type"] == "URL"
@@ -258,7 +265,7 @@ def launch(db, settings, post, monkeypatch):
         now(),
     )
 
-    def configure(platform, *, video_source=False, campaign_id="42", demand_gen=False):
+    def configure(platform, *, video_source=False, campaign_id="42", demand_gen=False, profile="u/testbrand"):
         account = "a2_test" if platform == "reddit" else "1234567890"
         line = register(
             db,
@@ -292,7 +299,7 @@ def launch(db, settings, post, monkeypatch):
                 "source_platform": post.platform,
             }
             if platform == "reddit":
-                form["profile_id"] = "t2_actor"
+                form["profile_id"] = profile
             else:
                 form["group_id"] = "12"
             if platform == "youtube" or demand_gen:
@@ -634,7 +641,7 @@ def test_youtube_rejects_ad_group_with_other_channels_before_upload(db, settings
 
 
 def test_blocked_reddit_ad_rechecks_existing_id_after_account_recovers(db, settings, launch):
-    provider = launch("reddit")
+    provider = launch("reddit", profile="t2_actor")
     [job] = tick(db, settings)
     provider.reddit_status = "PENDING_BILLING_INFO"
     job.next_attempt = now()
@@ -647,6 +654,22 @@ def test_blocked_reddit_ad_rechecks_existing_id_after_account_recovers(db, setti
     db.commit()
     [job] = tick(db, settings)
     assert job.status == "launched" and len(provider.writes) == 1
+
+
+def test_reddit_rule_resolves_username_and_rechecks_assigned_profile(db, settings, launch):
+    provider = launch("reddit")
+    rule = db.get(PromotionRule, "reddit")
+    assert rule.destination_options["profile_id"] == "t2_actor"
+    for value, message in (("a2_test", "ad account field"), ("u/unassigned", "did not list")):
+        with pytest.raises(ValueError, match=message):
+            automatic.configure(
+                db, settings, provider.line, 500, "all", "optimize", "", "tester", profile_id=value
+            )
+        db.rollback()
+    provider.reddit_profiles = []
+    [job] = tick(db, settings)
+    assert "did not list" in job.detail
+    assert provider.uploads == 0 and not provider.writes
 
 
 def test_reddit_video_thumbnail_is_available_from_studio_media(db, settings, post, launch):

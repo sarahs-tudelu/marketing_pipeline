@@ -37,7 +37,8 @@
       <label>Advertising line and shared daily budget<select name="destination" required>{% for line in lines %}
         <option value="{{ platform }}/{{ line.id }}/{{ line.daily_cents }}" {% if rule and rule.line_id == line.id %}selected{% endif %}>{{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>
       {% endfor %}</select></label>
-      {% if platform == 'reddit' %}<label>Reddit advertiser profile ID<input name="profile_id" value="{{ rule.destination_options.profile_id if rule else '' }}" placeholder="t2_…" required></label>
+      {% if platform == 'reddit' %}<label>Reddit posting username or t2_ ID<input name="profile_id" value="{{ rule.destination_options.profile_id if rule else '' }}" placeholder="u/username" required></label>
+        <p>Use the username shown on your ads. Find it under Business Manager → Profiles and check that it is assigned to the selected ad account.</p>
       {% else %}<label>Existing ad group ID<input name="group_id" value="{{ rule.destination_options.group_id if rule else '' }}" required></label>{% endif %}
       {% if platform == 'youtube' %}<p>Use a Demand Gen ad group restricted to YouTube channels. Studio uploads the reviewed video as unlisted.</p>
         <label>Square logo asset ID in Google Ads<input name="logo_id" value="{{ rule.destination_options.logo_id if rule else '' }}" required></label>

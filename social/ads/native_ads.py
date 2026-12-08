@@ -4,7 +4,7 @@ import base64
 import hashlib
 import io
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
@@ -395,15 +395,7 @@ class RedditPlacement(Placement):
             or campaign.get("is_campaign_budget_optimization")
         ):
             raise ValueError("Select an active Reddit campaign that supports standard promoted posts.")
-        endpoint = self.api.base + "/ad_accounts/" + self.line.account + "/profiles"
-        page = self.api.request("GET", endpoint)
-        seen = set()
-        while not any(p["id"] == self.options["profile_id"] for p in page["data"]):
-            following = urljoin(endpoint, (page.get("pagination") or {}).get("next_url") or "")
-            if following == endpoint or following in seen or following.partition("?")[0] != endpoint:
-                raise ValueError("The Reddit ad account could not confirm this advertiser profile.")
-            seen.add(following)
-            page = self.api.request("GET", following)
+        self.api.posting_profile_id(self.options["profile_id"])
 
     def thumbnail(self, settings, asset, data):
         from ..real_edit import video_frames

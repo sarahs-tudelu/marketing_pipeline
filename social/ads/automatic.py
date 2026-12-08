@@ -1,6 +1,7 @@
 """Route published Studio posts to an explicitly authorized social advertising destination."""
 
 import re
+from contextlib import nullcontext
 from datetime import timedelta
 
 from sqlalchemy import or_, select
@@ -91,8 +92,8 @@ def configure(db, settings, line, daily, selection, caption_mode, brief, actor, 
         if (source_platform and source_platform not in PLATFORMS) or caption_mode != "optimize":
             raise ValueError("Choose a Studio source and destination-specific ad copy.")
         if platform == "reddit":
-            if not re.fullmatch(r"t2_[a-zA-Z0-9]+", profile_id):
-                raise ValueError("Enter the Reddit advertiser profile ID starting with t2_.")
+            with nullcontext(client) if client is not None else crm.client() as http:
+                profile_id = AdsAPI(db, settings, line, http).posting_profile_id(profile_id)
             options = {"group_id": line.report_id, "profile_id": profile_id}
         else:
             pattern = r"[0-9]{1,20}" if platform != "chatgpt" else r"[a-zA-Z0-9_-]{1,100}"
