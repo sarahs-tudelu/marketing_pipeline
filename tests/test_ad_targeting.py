@@ -529,8 +529,9 @@ def test_the_weekly_review_sees_what_exists_and_plans_an_experiment_on_the_lines
     with pytest.raises(ValueError, match="Ad platform access is off"):
         research.dispatch(db, settings, "find_targeting", {"platform": "facebook", "kind": "location", "query": "x"}, today)
     elsewhere = research.dispatch(db, settings, "get_platform_targeting", {"platform": "pinterest"}, today)
-    assert elsewhere == {"can_create_lines": False,
-                         "why_not": "Studio reads targeting from Meta (facebook, instagram) and LinkedIn."}
+    assert elsewhere == {"can_create_lines": False, "recommended": [], "why_not": (
+        "Studio reads and sets targeting on Meta (facebook, instagram) and LinkedIn only. Here, use "
+        "recommend_targeting to ask an administrator for the test line.")}
     state = policy(db)
     state.mode = "recommend"
     db.commit()

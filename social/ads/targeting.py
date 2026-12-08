@@ -610,7 +610,8 @@ def overview(db, settings, platform, today):
     """What the weekly review can build a test line from on one platform."""
     network = network_of(platform)
     if network not in NETWORKS:
-        raise ValueError("Studio reads targeting from Meta (facebook, instagram) and LinkedIn.")
+        raise ValueError("Studio reads and sets targeting on Meta (facebook, instagram) and LinkedIn only. Here, "
+                         "use recommend_targeting to ask an administrator for the test line.")
     state = policy(db)
     lines = [line for (found, _), rows in accounts(db).items() if found == network for line in rows]
     held = db.scalars(select(AdTarget).where(AdTarget.network == network, AdTarget.kind.in_(ACCOUNT_KINDS),

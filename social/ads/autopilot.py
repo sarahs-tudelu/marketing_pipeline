@@ -16,7 +16,7 @@ from ..lifecycle import PostConflict
 from ..models import Account, Control, Post, Transition
 from ..monitoring import event
 from ..storage import load_assets
-from . import creative, experiments, targeting
+from . import creative, experiments, linkedin, targeting
 from .data import policy
 from .models import AdCreative, AdExperiment, AdLine, AdLineRequest
 from .providers import AdsAPI
@@ -125,7 +125,12 @@ def arm_creative(db, settings, client, line, post, arm):
         raise Waiting(f"The {arm} arm's ad didn't pass its paid-use review "
                       f"({', '.join(row.evidence.get('failed') or [])}). Correct it under Ad drafts.")
     if row.status == "reviewed" and not row.remote_id:
-        creative.deliver(db, settings, row, AdsAPI(db, settings, line, client), ACTOR)
+        try:
+            creative.deliver(db, settings, row, AdsAPI(db, settings, line, client), ACTOR)
+        except linkedin.MediaProcessing:
+            # Sent, and LinkedIn is preparing it. The next pass finds it ready, so nothing waits six hours.
+            raise Waiting(f"LinkedIn is still preparing the {arm} arm's ad media. Studio looks again in a few "
+                          "minutes.") from None
     return row
 
 

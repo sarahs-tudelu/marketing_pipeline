@@ -312,6 +312,9 @@ section>.ads-lead{margin:-12px 0 18px}
 .ads-facts b{color:var(--ink);font-weight:600}
 .ads-table{overflow-x:auto}
 .ads-table table{min-width:640px}
+.ads-table .advice{min-width:860px}
+.ads-table .advice td>p{margin:0 0 6px}
+.ads-table .advice td>form{margin-top:8px}
 .ads-stack span{display:block}
 .ads-stack span+span{margin-top:2px}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}

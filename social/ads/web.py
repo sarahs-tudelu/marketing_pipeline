@@ -16,6 +16,7 @@ from ..post_views import STUDIO_REVIEW_STATES, studio_review_url
 from ..storage import load_assets
 from . import (
     ad_results,
+    advice,
     allocation,
     automatic,
     autopilot,
@@ -125,6 +126,10 @@ ACTIONS = {
     "ad_start_claim": "Experiment ad start sent",
     "ad_started": "Experiment ad started",
     "ad_start_unverified": "Experiment ad start unconfirmed",
+    "ad_media_sent": "Ad media sent to LinkedIn",
+    "targeting_advised": "Targeting recommended for you to set up",
+    "targeting_advice_added": "Recommended targeting set up",
+    "targeting_advice_dismissed": "Recommended targeting dismissed",
     "allocation_review": "Weekly review saved",
     "budget_claim": "Budget change sent",
     "budget_unverified": "Budget change unconfirmed",
@@ -345,6 +350,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "line_requests": db.scalars(
             select(AdLineRequest).order_by(AdLineRequest.created_at.desc()).limit(20)
         ).all() if tab == "lines" else [],
+        # Targeting the weekly review asks a person to set up on an ad platform.
+        "advice": advice.board(db, lines) if tab == "lines" else [],
         "turn_on": {line.id for line in lines if targeting.can_turn_on(db, line)} if tab in {"lines", "experiments"} else set(),
         # Lines a person turned off, or that stopped at a limit, which Studio can turn back on.
         "resumable": {line.id for line in lines if not line.active and line_status.can_resume(line)},
@@ -563,6 +570,12 @@ def perform(db, settings, action, f, request):
                 return "Register a Meta or LinkedIn line first. Studio reads the audiences of ad accounts with a line."
             return ("Audiences and line targeting read from Meta and LinkedIn." if not problems
                     else "Read what the platforms shared. Not read: " + " ".join(problems)[:300])
+        elif action in {"advice_added", "advice_dismiss"}:
+            row = advice.close(db, key, actor, line_id=f.get("line_id", ""), dismiss=action == "advice_dismiss")
+            if action == "advice_dismiss":
+                return "Recommendation dismissed. The weekly review won't ask for it again for 90 days."
+            return ("Recorded. The next weekly review can plan an experiment on this line." if row.line_id else
+                    "Recorded. The next weekly review can plan with this audience.")
         elif action == "line_on":
             line = required(db, AdLine, key)
             if targeting.can_turn_on(db, line):

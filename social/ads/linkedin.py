@@ -1,19 +1,137 @@
-"""LinkedIn Advertising authorization, placement checks and creative lookup."""
+"""LinkedIn Advertising authorization, placement checks, ad media and creative lookup."""
 
-from urllib.parse import quote
+from datetime import timedelta
+from urllib.parse import quote, urlsplit
+
+import httpx
+from sqlalchemy import select
 
 from ..connections import LINKEDIN_SPONSORED_SCOPE
+from ..db import now
+from ..models import Account
 from ..security import Vault
+from ..storage import storage
 from .authorization import access_token, refresh, save_authorization
-from .models import AdAuthorization
+from .data import audit
+from .models import AdAuthorization, AdMedia
 
 PLATFORM = "linkedin_ads"
+PREPARING = timedelta(hours=1)  # How long LinkedIn may take over a file before Studio sends it again
 
 __all__ = ["access_token", "refresh", "save_authorization"]
 
 
 class LinkedInPlacementError(ValueError):
     """The operator can correct a destination, grant or rejected creative."""
+
+
+class MediaProcessing(LinkedInPlacementError):
+    """LinkedIn has the file and is still preparing it. Looking again costs nothing."""
+
+
+def held_media(db, line, asset):
+    """The URN of LinkedIn's copy of this exact file for the line's ad account, once it is ready to show."""
+    return db.scalar(select(AdMedia.remote_id).where(
+        AdMedia.network == "linkedin", AdMedia.account == line.account, AdMedia.asset_id == asset.id,
+        AdMedia.checksum == asset.checksum, AdMedia.ready.is_(True)).order_by(AdMedia.created_at).limit(1)) or ""
+
+
+def upload(api, owner, data, mime):
+    """Send one image or video to LinkedIn as the Page's media, the way a Page post does. Returns its URN."""
+    video = mime.startswith("video/")
+    ask = {"owner": owner} | (
+        {"fileSizeBytes": len(data), "uploadCaptions": False, "uploadThumbnail": False} if video else {})
+    value = api.request("POST", f"/{'videos' if video else 'images'}?action=initializeUpload",
+                        body={"initializeUploadRequest": ask}).get("value") or {}
+    urn = str(value.get("video" if video else "image") or "")
+    steps = value.get("uploadInstructions") if video else [{"uploadUrl": value.get("uploadUrl")}]
+    if not urn.startswith("urn:li:") or not steps or not all(isinstance(s, dict) and s.get("uploadUrl") for s in steps):
+        raise ValueError("LinkedIn didn't say where to send the ad's media.")
+
+    def put(url, content, headers):
+        target = urlsplit(url)
+        host = target.hostname or ""
+        own = target.scheme == "https" and any(host == h or host.endswith("." + h) for h in ("linkedin.com", "licdn.com"))
+        # The sign-in goes only to LinkedIn's own upload address. Video parts carry none.
+        if not own or ("Authorization" in headers and not (host == "www.linkedin.com"
+                                                           and target.path.startswith("/dms-uploads/"))):
+            raise ValueError("LinkedIn returned an upload address outside its own hosts.")
+        try:
+            response = api.client.put(url, content=content, headers=headers, follow_redirects=False)
+        except httpx.HTTPError:
+            raise ValueError("linkedin ads connection failed.") from None
+        if not response.is_success:
+            raise ValueError(f"LinkedIn didn't accept the ad's media (HTTP {response.status_code}).")
+        return response
+
+    if not video:
+        put(value["uploadUrl"], data, api.headers | {"Content-Type": mime})
+        return urn
+    parts = [put(step["uploadUrl"], data[int(step.get("firstByte", 0)):int(step.get("lastByte", len(data) - 1)) + 1],
+                 {"Content-Type": "application/octet-stream"}).headers.get("etag") for step in steps]
+    if not all(parts):
+        raise ValueError("LinkedIn didn't confirm every part of the ad's video.")
+    api.request("POST", "/videos?action=finalizeUpload", body={"finalizeUploadRequest": {
+        "video": urn, "uploadToken": value.get("uploadToken", ""), "uploadedPartIds": parts}})
+    return urn
+
+
+def link_media(db, settings, api, line, asset, actor):
+    """Make sure LinkedIn holds this exact image or video, and return its URN.
+
+    Runs before delivery takes the shared ad lock, because sending a file can take a while and changes
+    no ad. The file is sent once for an ad account: what LinkedIn answered is kept before LinkedIn says
+    the file is ready, and a file still being prepared is only looked at again.
+    """
+    if urn := held_media(db, line, asset):
+        return urn
+    what = "video" if asset.media["mime"].startswith("video/") else "image"
+    sent = db.scalar(select(AdMedia).where(
+        AdMedia.network == "linkedin", AdMedia.account == line.account, AdMedia.asset_id == asset.id,
+        AdMedia.checksum == asset.checksum).order_by(AdMedia.created_at.desc()).limit(1))
+    if sent is None:
+        page = db.get(Account, "linkedin")
+        org = (page.external_id if page else "") or settings.linkedin_organization_id
+        if not org:
+            raise LinkedInPlacementError("Connect the LinkedIn Page before placing LinkedIn ads.")
+        data = storage(settings).read(asset.storage_key)
+        db.commit()  # Nothing is held while the file travels.
+        try:
+            urn = upload(api, org if org.startswith("urn:li:organization:") else "urn:li:organization:" + org,
+                         data, asset.media["mime"])
+        except ValueError as exc:
+            # LinkedIn lets a Page's admins and sponsored-content posters add media to it.
+            if "HTTP 403" in str(exc) or "HTTP 401" in str(exc):
+                raise LinkedInPlacementError(
+                    f"LinkedIn refused the ad's {what} upload. The member who authorized LinkedIn Advertising must "
+                    "be a Page admin or Direct Sponsored Content Poster, and sponsored posts must be authorized."
+                ) from None
+            raise
+        sent = AdMedia(network="linkedin", account=line.account, asset_id=asset.id, checksum=asset.checksum,
+                       remote_id=urn)
+        db.add(sent)
+        audit(db, actor, "ad_media_sent", asset.id, {"platform": "linkedin", "account": line.account, "media": urn})
+        db.commit()
+    urn = sent.remote_id
+    status = api.request("GET", f"/{'videos' if what == 'video' else 'images'}/" + quote(urn, safe="")).get("status")
+    if status == "PROCESSING_FAILED":
+        db.delete(sent)
+        db.commit()
+        raise LinkedInPlacementError(
+            f"LinkedIn couldn't process this ad's {what}. "
+            + ("It takes MP4 video of 3 seconds to 30 minutes, up to 500 MB." if what == "video"
+               else "It takes JPG, PNG and GIF images.")
+            + " Replace the media, or place the ad again to send the file once more.")
+    if status != "AVAILABLE" and now() - sent.created_at > PREPARING:
+        db.delete(sent)
+        db.commit()
+        raise LinkedInPlacementError(
+            f"LinkedIn didn't finish preparing this ad's {what}. Place the ad again to send the file once more.")
+    if status != "AVAILABLE":
+        raise MediaProcessing(f"LinkedIn is still preparing this ad's {what}. Place the ad again in a few minutes.")
+    sent.ready = True
+    db.commit()
+    return urn
 
 
 def check_format(line, ad_format, media_types):

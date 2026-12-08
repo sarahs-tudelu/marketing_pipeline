@@ -30,6 +30,9 @@ SWITCHES = (
            "The weekly review proposes experiments and has both arms' ads written and checked.", True),
     Switch("agent_test_lines", AGENT, "Create test lines",
            "The weekly review creates paused test lines on Meta and LinkedIn for an experiment's arms.", True),
+    Switch("agent_targeting_advice", AGENT, "Recommend targeting to set up",
+           "The weekly review writes down an audience or a test line for an administrator to create on an ad "
+           "platform, where Studio can't create it itself.", True),
     Switch("agent_trend_media", AGENT, "Commission media from trends",
            "The weekly review orders a new paid-only image or video from a recent trend, and directs the next "
            "batch of an enabled campaign.", True),
@@ -54,9 +57,9 @@ SWITCHES = (
     Switch("experiment_start", EXPERIMENTS, "Start experiments on their planned lines",
            "An experiment starts once both arms' ads are approved and both of the lines planned for it are on."),
     Switch("ad_delivery", EXPERIMENTS, "Place experiment ads on their lines",
-           "Each arm's ad gets its paid-use review and is created, paused, on its test line. On Meta. On other "
-           "platforms Studio can do this only when the ad's media is already linked in the ad account, so "
-           "create those ads in the platform."),
+           "Each arm's ad gets its paid-use review and is created, paused, on its test line. On Meta and "
+           "LinkedIn, where Studio sends the ad's image or video itself. On other platforms, create those ads "
+           "in the platform."),
     Switch("ad_start", EXPERIMENTS, "Start experiment ads",
            "Once Studio has placed both arms' ads, it starts them together. From then the lines spend their "
            "daily budgets until the experiment ends. Meta and LinkedIn."),
@@ -68,6 +71,7 @@ BY_KEY = {switch.key: switch for switch in SWITCHES}
 AGENT_TOOLS = {
     "propose_experiment": "agent_experiments", "request_variants": "agent_experiments",
     "create_test_line": "agent_test_lines",
+    "recommend_targeting": "agent_targeting_advice",
     "queue_trend_draft": "agent_trend_media", "direct_next_campaign": "agent_trend_media",
     "propose_playbook_change": "agent_style_guidance",
 }

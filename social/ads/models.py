@@ -316,3 +316,46 @@ class AdLineRequest(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     actor: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class AdMedia(Base):
+    """A Studio asset's copy on an ad platform, sent once and shown by every ad that uses the asset.
+
+    Kept here and not in the asset's tags: a tag is part of what a reviewer approves, so writing one
+    would undo the approval of every post that shows the asset.
+    """
+
+    __tablename__ = "ad_media"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    network: Mapped[str] = mapped_column(String(20))
+    account: Mapped[str] = mapped_column(String(100))
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), index=True)
+    checksum: Mapped[str] = mapped_column(String(64))  # The exact file sent
+    remote_id: Mapped[str] = mapped_column(String(200))
+    ready: Mapped[bool] = mapped_column(default=False)  # False while the platform is still preparing it
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class TargetingAdvice(Base):
+    """Targeting the weekly review wants tried that Studio can't set up itself.
+
+    Either an audience to create in the ad account (a customer or company list, website visitors, a
+    lookalike), or a test line to create on a platform where Studio can't create one. An administrator
+    sets it up on the ad platform and says so in Studio. The next review finds it ready to test.
+    """
+
+    __tablename__ = "ad_targeting_advice"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
+    kind: Mapped[str] = mapped_column(String(20))  # audience or line
+    name: Mapped[str] = mapped_column(String(150))  # What to call it on the platform
+    audience: Mapped[str] = mapped_column(String(40), default="general")
+    location: Mapped[str] = mapped_column(String(200), default="")
+    spec: Mapped[dict] = mapped_column(JSON, default=dict)  # Who, where, who to leave out, and what to build it from
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open, added or dismissed
+    line_id: Mapped[str | None] = mapped_column(ForeignKey("ad_lines.id"))  # The test line an administrator registered for it
+    actor: Mapped[str] = mapped_column(String(200), default="")
+    reviewer: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    closed_at: Mapped[datetime | None]

@@ -12,7 +12,7 @@ from ..analytics import published_with_metrics
 from ..db import uid
 from ..facts import headline
 from ..models import Control, FactSheet, MediaCampaign, Post
-from . import ideas, targeting
+from . import advice, ideas, targeting
 from .allocation import monday, plan_week
 from .audiences import AUDIENCES, EMPHASES
 from .data import locked_policy, policy
@@ -114,6 +114,15 @@ TOOLS = [
         "for a test of the ad itself. Call it once for each arm, with arm set to control and then variant. "
         "A person turns the line on before it can run.",
         input_schema=targeting.LineSpec.model_json_schema(),
+    ),
+    dict(
+        name="recommend_targeting",
+        description="Ask an administrator to set up targeting Studio can't create itself, so a later review can "
+        "test it: a custom audience in the ad account (a customer or company list, website visitors, a "
+        "lookalike), or a test line on a platform where create_test_line can't make one. Where "
+        "create_test_line can make the line, use that instead. Asking again for the same name returns the "
+        "first request.",
+        input_schema=advice.Advice.model_json_schema(),
     ),
     dict(
         name="write_report",
@@ -238,9 +247,23 @@ def dispatch(db, settings, name, args, today, client=None):
         return allocation_plan(db, today)
     if name == "get_platform_targeting":
         try:
-            return targeting.overview(db, settings, args["platform"], today)
-        except ValueError as exc:  # Another platform: the agent reads why, and asks the operator for the line.
-            return {"can_create_lines": False, "why_not": str(exc)}
+            found = targeting.overview(db, settings, args["platform"], today)
+        except ValueError as exc:  # Another platform: the agent reads why, and asks an administrator for the line.
+            found = {"can_create_lines": False, "why_not": str(exc)}
+        # What the review asked an administrator to set up here, and what has come of it.
+        return found | {"recommended": advice.listing(db, args["platform"])}
+    if name == "recommend_targeting":
+        # Why it wasn't recorded is the agent's to act on, so it is returned, not raised.
+        try:
+            row = advice.recommend(db, advice.Advice.model_validate(args), "weekly-agent")
+        except ValueError as exc:
+            return {"status": "not_recorded", "reason": str(exc)[:600]}
+        told = next(item for item in advice.listing(db, row.platform) if item["id"] == row.id)
+        if row.kind == "line" and targeting.network_of(row.platform) in targeting.NETWORKS and (
+                targeting.overview(db, settings, row.platform, today)["can_create_lines"]):
+            told["note"] = ("Studio can create test lines on this platform. Use create_test_line unless the "
+                            "targeting needs something it can't set.")
+        return told
     if name in {"find_targeting", "create_test_line"} and (client is None or not settings.ads_enabled):
         raise ValueError("Ad platform access is off.")
     if name == "find_targeting":
@@ -350,6 +373,8 @@ def weekly_agent(db, settings, client, today):
         "audience_playbooks": {p: found for p in PLATFORMS if (found := audience_playbooks(db, p))},
         "audiences": AUDIENCES,
         "emphases": EMPHASES,
+        # Targeting earlier reviews asked an administrator to set up, and whether it is ready to test.
+        "recommended_targeting": advice.listing(db),
     }
     system = [
         {

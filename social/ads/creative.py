@@ -16,7 +16,7 @@ from ..monitoring import alert
 from ..storage import load_assets
 from . import linkedin, meta_promotions
 from .audiences import AUDIENCES, listed, readers
-from .data import audit, locked_policy, require_registered
+from .data import audit, locked_policy, policy, require_registered
 from .models import AdCreative, AdEvent, AdLine
 from .platforms import PAID_ONLY
 
@@ -440,11 +440,35 @@ def checked_content(db, settings, row, line, p):
     return assets
 
 
+def send_linkedin_media(db, settings, row, api, actor):
+    """Give LinkedIn a paid-only ad's image or video when it holds no copy for the ad account.
+
+    A step of its own, taken before delivery locks ad changes. It sends nothing for an ad that delivery
+    is about to refuse: delivery then says why.
+    """
+    line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
+    if (line.network != "linkedin" or not p.ad_only or row.status != "reviewed" or row.remote_id
+            or row.evidence.get("automatic_promotion")):
+        return
+    assets = load_assets(db, p.asset_ids)
+    if (len(assets) != 1 or assets[0] is None or assets[0].demo_only or assets[0].removed_at or p.simulation_only
+            or row.evidence.get("review_mode") != "live" or content_digest(p, assets) != row.evidence.get("digest")):
+        return
+    from . import trafficking
+
+    delivery_access(db, settings, line, policy(db))
+    trafficking.flight(db, p, line)
+    linkedin.check_sponsored_scope(db, settings)
+    linkedin.link_media(db, settings, api, line, assets[0], actor)
+
+
 def deliver(db, settings, row, api, actor, *, promotion=None):
     """Manual delivery stages a paused ad. A current automatic rule authorizes an active ad."""
     from . import trafficking
     from .promotion_content import check_manual_placement, reserve_creative
 
+    if not promotion:
+        send_linkedin_media(db, settings, row, api, actor)
     state = locked_policy(db)
     db.refresh(row)
     line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
@@ -485,6 +509,8 @@ def deliver(db, settings, row, api, actor, *, promotion=None):
             line.network == "pinterest" and assets[0].media["mime"].startswith("video/")
         ):
             media_id = trafficking.promotion_media(db, settings, api, line, db.get(Post, promotion.source_id), assets[0])
+    elif line.network == "linkedin" and p.ad_only and len(assets) == 1:
+        media_id = linkedin.held_media(db, line, assets[0])  # Sent by the step above
     if line.network == "meta" and p.ad_only and len(assets) == 1 and assets[0].media["mime"].startswith("video/"):
         video = meta_promotions.video_data(db, settings, api, row, line, assets[0])
     row.status = "sending"
