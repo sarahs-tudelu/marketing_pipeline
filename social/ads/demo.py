@@ -237,11 +237,26 @@ def seed_ad_results(db, settings, today):
             apply_inventory(db, line.network, line.account, listing, now())
         db.add(AdAccountSync(network=line.network, account=line.account, through=end, attempted_at=now(),
                              listed_at=None if line.network == "x" else now(), error="",
-                             list_error="X ads returned HTTP 403." if line.network == "x" else ""))
+                             list_error="X ads returned HTTP 403." if line.network == "x" else "",
+                             audiences_at=now() if line.network in {"meta", "linkedin"} else None))
         studio = [row for _, row, *_ in ads[line.id] if row]
         for k, lead in enumerate(db.scalars(select(AdLead).where(AdLead.line_id == line.id).order_by(AdLead.id))):
             if studio:
                 lead.creative_id = studio[k % len(studio)].id
+    # What the daily read of Meta and LinkedIn would find: each line's targeting and the account's audiences.
+    from .targeting import described, remember
+
+    read = {"read_at": now().isoformat(timespec="seconds")}
+    lines["linkedin"].targeting = read | described(
+        ["United States"], ["Industries: Construction, Architecture and Planning"])
+    lines["facebook"].targeting = read | described(
+        ["US"], ["Ages 30+", "Interests: Home improvement"],
+        ["Meta's Advantage+ audience is on, so Meta may show these ads beyond this targeting."])
+    remember(db, "meta", "saved", "sample-saved", "Remodelers in Texas", account=meta.account, size=410000,
+             detail="Texas · Ages 35+; and Interests: Renovation",
+             spec={"geo_locations": {"regions": [{"key": "3886", "name": "Texas"}]}, "age_min": 35})
+    remember(db, "meta", "custom", "sample-custom", "Past project inquiries", account=meta.account, size=2300,
+             detail="Customer list")
     _seed_promotions(db, settings, sheet, campaign, lines, first)
     db.commit()
 
@@ -322,6 +337,8 @@ def main():
                 assert "$4,000.00" in client.get("/admin/ads?tab=monthly").text
                 assert "Sample construction expo" in client.get("/admin/ads?tab=events").text
                 assert "Design, construction and contracting firms" in client.get("/admin/ads?tab=campaigns").text
+                lines_page = client.get("/admin/ads?tab=lines").text
+                assert "Targeting on LinkedIn" in lines_page and "Remodelers in Texas" in lines_page
                 print(
                     "Sample Ads workspace rendered with campaigns, qualified leads, allocation and event flights."
                 )

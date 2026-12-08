@@ -12,7 +12,7 @@ from ..analytics import published_with_metrics
 from ..db import uid
 from ..facts import headline
 from ..models import Control, FactSheet, MediaCampaign, Post
-from . import ideas
+from . import ideas, targeting
 from .allocation import monday, plan_week
 from .audiences import AUDIENCES, EMPHASES
 from .data import locked_policy, policy
@@ -90,6 +90,30 @@ TOOLS = [
             ("propose_playbook_change", "Propose a winning style for human review."),
         ]
     ],
+    tool(
+        "get_platform_targeting",
+        "Read what a platform's registered lines target as the platform reports it, the saved and custom "
+        "audiences its ad account already holds, and whether Studio can create test lines there. Meta "
+        "(facebook, instagram) and LinkedIn.",
+        {"platform": {"type": "string"}},
+        ["platform"],
+    ),
+    tool(
+        "find_targeting",
+        "Search a platform's own targeting options and get refs for create_test_line. kind is location or "
+        "another kind get_platform_targeting lists under search_kinds. LinkedIn's job_function, seniority "
+        "and company_size are short lists: an empty query returns all of them.",
+        {"platform": {"type": "string"}, "kind": {"type": "string"}, "query": {"type": "string"}},
+        ["platform", "kind", "query"],
+    ),
+    dict(
+        name="create_test_line",
+        description="Create one paused test line on Meta or LinkedIn for an experiment arm: a copy of a "
+        "registered line with who it reaches or where replaced. With nothing replaced it is an exact copy, "
+        "for a test of the ad itself. Call it once for each arm, with arm set to control and then variant. "
+        "A person turns the line on before it can run.",
+        input_schema=targeting.LineSpec.model_json_schema(),
+    ),
     dict(
         name="write_report",
         description="Finish this review, selecting exact proposals and recording holds.",
@@ -156,6 +180,8 @@ def performance(db, today):
                 "campaigns": campaign_names(db, line.campaign_ids),
                 "audience": line.audience,
                 "location": line.location,
+                # The platform's own account of the line's targeting, where Studio reads it.
+                "targets": (line.targeting or {}).get("summary"),
                 "daily_cents": line.daily_cents if line.active else 0,
                 "event_id": line.event_id,
                 "metrics": observed,
@@ -196,9 +222,36 @@ def performance(db, today):
     }
 
 
-def dispatch(db, settings, name, args, today):
+def dispatch(db, settings, name, args, today, client=None):
     if name == "get_allocation_plan":
         return allocation_plan(db, today)
+    if name == "get_platform_targeting":
+        try:
+            return targeting.overview(db, settings, args["platform"], today)
+        except ValueError as exc:  # Another platform: the agent reads why, and asks the operator for the line.
+            return {"can_create_lines": False, "why_not": str(exc)}
+    if name in {"find_targeting", "create_test_line"} and (client is None or not settings.ads_enabled):
+        raise ValueError("Ad platform access is off.")
+    if name == "find_targeting":
+        try:
+            found = targeting.search(db, settings, client, args["platform"], args["kind"], args.get("query", ""))
+        except ValueError as exc:
+            return {"options": [], "problem": str(exc)[:300]}
+        return {"options": [{"ref": t.id, "kind": t.kind, "name": t.name, "detail": t.detail, "people": t.size}
+                            for t in found]}
+    if name == "create_test_line":
+        # The reason a line wasn't made is the agent's to report, so it is returned, not raised.
+        try:
+            if allocation_plan(db, today)["data_health"]["status"] != "ok":
+                raise ValueError("Resolve reporting issues before creating test lines.")
+            made = targeting.create_line(db, settings, client, targeting.LineSpec.model_validate(args),
+                                         "weekly-agent", today)
+        except ValueError as exc:
+            return {"status": "not_created", "reason": str(exc)[:600]}
+        return {"status": made.state, "line": made.line_id, "name": made.plan.get("name"),
+                "targets": made.plan.get("summary"),
+                "next": made.detail or "Created paused. A person turns it on under Advertising lines before it "
+                "can carry an experiment arm."}
     if name == "get_convention_calendar":
         return convention_calendar(db, today)
     if name == "get_performance":
@@ -365,7 +418,7 @@ def weekly_agent(db, settings, client, today):
                     )
                     db.commit()
                     return report
-                value = dispatch(db, settings, b["name"], b["input"], today)
+                value = dispatch(db, settings, b["name"], b["input"], today, client)
                 db.commit()
                 results.append(
                     {"type": "tool_result", "tool_use_id": b["id"], "content": json.dumps(value, default=str)}

@@ -67,6 +67,8 @@ class AdLine(Base):
     location: Mapped[str] = mapped_column(String(200), default="")
     # Who the line's targeting reaches, from ads.audiences. Ad copy written for the line speaks to them.
     audience: Mapped[str] = mapped_column(String(40), default="general", server_default="general")
+    # What the ad platform says the line targets, as last read: a summary, its places and the platform's own spec.
+    targeting: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     through: Mapped[date | None] = mapped_column(Date)
     pending_report: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     report_started_at: Mapped[datetime | None]
@@ -268,3 +270,47 @@ class AdAccountSync(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     listed_at: Mapped[datetime | None]  # Last complete list of the account's current ads
     list_error: Mapped[str] = mapped_column(Text, default="")
+    audiences_at: Mapped[datetime | None]  # Last read of the account's audiences and its lines' targeting
+    audiences_error: Mapped[str] = mapped_column(Text, default="", server_default="")  # What that read couldn't get
+
+
+class AdTarget(Base):
+    """Something an ad set can target, as the ad platform describes it.
+
+    Either an audience saved in an ad account (`saved`, with its whole targeting, or `custom`: a customer
+    list, website visitors or a lookalike), or one option from the platform's own catalogue of places,
+    industries, job titles and interests. Studio only sends a platform an option it has read from it.
+    """
+
+    __tablename__ = "ad_targets"
+    __table_args__ = (UniqueConstraint("network", "account", "kind", "remote_id"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    network: Mapped[str] = mapped_column(String(20))
+    account: Mapped[str] = mapped_column(String(100), default="")  # Empty for catalogue options
+    kind: Mapped[str] = mapped_column(String(30))
+    remote_id: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(300), default="")
+    detail: Mapped[str] = mapped_column(String(300), default="")  # Its type, or where it sits in the catalogue
+    size: Mapped[int | None]  # People it reaches, where the platform estimates it
+    spec: Mapped[dict] = mapped_column(JSON, default=dict)  # A saved audience's targeting; a place's type
+    usable: Mapped[bool] = mapped_column(default=True)  # False while the platform can't deliver to it
+    seen_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class AdLineRequest(Base):
+    """A test line Studio was asked to create on an ad platform, recorded before anything is sent."""
+
+    __tablename__ = "ad_line_requests"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    key: Mapped[str] = mapped_column(String(64), unique=True)  # The same request in one week is made once
+    platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
+    network: Mapped[str] = mapped_column(String(20))
+    account: Mapped[str] = mapped_column(String(100))
+    spec: Mapped[dict] = mapped_column(JSON)  # What was asked for
+    plan: Mapped[dict] = mapped_column(JSON, default=dict)  # Its name, what it targets and why
+    state: Mapped[str] = mapped_column(String(20), default="sending")  # sending, created, refused or uncertain
+    remote_id: Mapped[str] = mapped_column(String(100), default="")
+    line_id: Mapped[str | None] = mapped_column(ForeignKey("ad_lines.id"))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    actor: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(default=now)

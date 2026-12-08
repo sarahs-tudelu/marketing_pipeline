@@ -16,6 +16,8 @@ from . import linkedin
 class MetaRequestRejected(ValueError):
     """Graph explicitly refused the request before applying it."""
 
+    explanation = ""
+
 
 def cents(amount, micros=False):
     value = Decimal(str(amount)) * (Decimal("0.0001") if micros else 100)
@@ -137,9 +139,13 @@ class SocialAdsAPI:
                     error = {}
                 if (isinstance(error, dict) and not error.get("is_transient")
                         and error.get("code") in {10, 100, 190, 200, 294}):
-                    raise MetaRequestRejected(
+                    rejected = MetaRequestRejected(
                         f"Meta rejected the request (code {error['code']}, subcode {error.get('error_subcode', 0)})."
                     )
+                    # Meta's own explanation, for callers that show it. It describes the request, never a credential.
+                    rejected.explanation = " ".join(
+                        str(error.get("error_user_msg") or error.get("message") or "").split())[:240]
+                    raise rejected
             raise ValueError(f"{self.network} ads returned HTTP {response.status_code}.")
         data = response.json() if response.content else {}
         if self.network == "tiktok":

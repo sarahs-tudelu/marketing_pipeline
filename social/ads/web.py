@@ -13,7 +13,19 @@ from ..connections import ready, x_ads_allowed, x_ads_grant
 from ..db import now
 from ..models import MediaCampaign, Post
 from ..storage import load_assets
-from . import ad_results, allocation, automatic, creative, crm, events, experiments, flights, jobs, research
+from . import (
+    ad_results,
+    allocation,
+    automatic,
+    creative,
+    crm,
+    events,
+    experiments,
+    flights,
+    jobs,
+    research,
+    targeting,
+)
 from .audiences import AUDIENCES, EMPHASES
 from .data import (
     LeadBatch,
@@ -32,6 +44,7 @@ from .data import (
 )
 from .ideas import recent_jobs
 from .models import (
+    AdAccountSync,
     AdAudit,
     AdAuthorization,
     AdCreative,
@@ -39,8 +52,10 @@ from .models import (
     AdEvent,
     AdExperiment,
     AdLine,
+    AdLineRequest,
     AdPlaybook,
     AdReport,
+    AdTarget,
     PostPromotion,
     PromotionRule,
 )
@@ -88,6 +103,13 @@ ACTIONS = {
     "delete_line": "Advertising line deleted from Studio",
     "line_campaigns": "Line campaigns changed",
     "line_targeting": "Line audience or location changed",
+    "line_create_claim": "Test line sent to the ad platform",
+    "line_created": "Test line created, paused",
+    "line_create_refused": "Test line refused by the ad platform",
+    "line_create_unverified": "Test line unconfirmed",
+    "line_on_claim": "Test line turn-on sent",
+    "line_on": "Test line turned on",
+    "line_on_unverified": "Test line turn-on unconfirmed",
     "allocation_review": "Weekly review saved",
     "budget_claim": "Budget change sent",
     "budget_unverified": "Budget change unconfirmed",
@@ -293,6 +315,20 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "audiences": AUDIENCES,
         "emphases": EMPHASES,
         "locations": sorted({line.location for line in lines if line.location}),
+        # What Meta and LinkedIn hold: each account's saved and custom audiences, and the lines Studio made there.
+        "platform_audiences": db.scalars(
+            select(AdTarget).where(AdTarget.kind.in_(targeting.ACCOUNT_KINDS))
+            .order_by(AdTarget.network, AdTarget.kind.desc(), AdTarget.name).limit(200)
+        ).all() if tab == "lines" else [],
+        "audience_reads": db.scalars(
+            select(AdAccountSync).where(AdAccountSync.network.in_(targeting.NETWORKS), AdAccountSync.audiences_at.is_not(None))
+            .order_by(AdAccountSync.network, AdAccountSync.account)
+        ).all() if tab == "lines" else [],
+        "line_requests": db.scalars(
+            select(AdLineRequest).order_by(AdLineRequest.created_at.desc()).limit(20)
+        ).all() if tab == "lines" else [],
+        "turn_on": {line.id for line in lines if targeting.can_turn_on(db, line)} if tab in {"lines", "experiments"} else set(),
+        "targeting_networks": targeting.NAMES,
         "trend_signals": recent_signals(db, today) if tab == "experiments" else [],
         "trend_jobs": recent_jobs(db) if tab == "experiments" else [],
     }
@@ -492,6 +528,18 @@ def perform(db, settings, action, f, request):
         elif action == "delete_line":
             delete_line(db, key, actor)
             return "Advertising line deleted from Studio."
+        elif action == "audiences":
+            if not settings.ads_enabled:
+                raise ValueError("Enable ads reporting before reading audiences from the ad platforms.")
+            problems = [p for found in targeting.accounts(db).values()
+                        for p in targeting.sync_account(db, settings, found, client)]
+            if not targeting.accounts(db):
+                return "Register a Meta or LinkedIn line first. Studio reads the audiences of ad accounts with a line."
+            return ("Audiences and line targeting read from Meta and LinkedIn." if not problems
+                    else "Read what the platforms shared. Not read: " + " ".join(problems)[:300])
+        elif action == "line_on":
+            targeting.turn_on(db, settings, client, key, actor, today)
+            return "The ad platform confirmed the line is on. It spends nothing until an experiment's ads start."
         elif action == "plan":
             row = allocation.plan_week(db, today)
             return row.data.get("issue", "Weekly proposals ready.")

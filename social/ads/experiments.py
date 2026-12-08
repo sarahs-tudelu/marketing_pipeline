@@ -198,6 +198,12 @@ class ExperimentInput(Input):
         "", max_length=200,
         description="Where both arms' test lines run. Required in a location test, as the control arm's place.",
     )
+    control_line: str = Field(
+        "", max_length=36,
+        description="The test line meant to carry the control arm, such as one create_test_line made. Give "
+        "both lines or neither. The person who starts the split confirms them.",
+    )
+    variant_line: str = Field("", max_length=36, description="The test line meant to carry the variant arm.")
 
 
 def tested(row):
@@ -303,6 +309,12 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         change = {spec.tag: value}
     if place(control[spec.tag]) == place(value):
         raise ValueError("The variant must change one tag.")
+    planned = {arm: key for arm, key in (("control", spec.control_line), ("variant", spec.variant_line)) if key}
+    if planned and (len(set(planned.values())) != 2 or any(
+        not (line := db.get(AdLine, key)) or line.deleted_at is not None or line.pool != "test"
+        or line.platform != source.platform for key in planned.values()
+    )):
+        raise ValueError("Name two different registered test lines on the source's platform, or neither.")
     retired = db.scalars(
         select(AdExperiment).where(
             AdExperiment.platform == source.platform,
@@ -358,7 +370,9 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         variant=control | change | ({"copy_brief": brief} if brief else {}),
         hypothesis=spec.hypothesis,
         cap_cents=spec.cap_cents,
-        arms={"origin": spec.origin, "variant_asset_ids": spec.variant_asset_ids},
+        # Planned lines are a suggestion. Binding checks them and starts the split.
+        arms={"origin": spec.origin, "variant_asset_ids": spec.variant_asset_ids}
+        | ({"planned_lines": planned} if planned else {}),
     )
     db.add(row)
     db.flush()

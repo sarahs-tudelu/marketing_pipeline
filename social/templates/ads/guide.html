@@ -79,6 +79,7 @@
       <ul>{% for key, a in ads.audiences.items() %}
         <li><b>{{ a.label }}</b> ({{ a.who }}): {{ 'no particular lean' if a.emphasis == 'balanced' else a.emphasis }}.</li>{% endfor %}
       </ul>An emphasis chooses which approved facts and details lead; it never adds a claim. An experiment can try a different emphasis with one audience, and a winner guides that audience's ads only.</dd></div>
+    <div><dt>Test lines on Meta and LinkedIn</dt><dd>Studio reads what each Meta and LinkedIn line targets and the saved and custom audiences in its ad account, once a day. The weekly review can create a test line for an experiment arm: a paused copy of a registered line with who it reaches or where replaced, built from a saved audience or from the platform's own targeting options. It waits under <a href="/admin/ads?tab=lines#ads-lines">Advertising lines</a> for you to check its targeting and turn it on. It holds no ads, so nothing is spent until the experiment's ads start. On other platforms you create the ad set and register it.</dd></div>
     <div><dt>Event flight budget</dt><dd>For each day of the flight: that day's event budget × this event's weight ÷ the total weight of all flights running that day. Weight = √attendance × relevance × history factor. The history factor is (past leads + 1) ÷ (past spend ÷ $250 + 1), kept between 0.5 and 2.</dd></div>
   </dl>
 </section>

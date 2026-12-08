@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from ..db import now
 from ..monitoring import alert
-from . import ad_results, creative, crm, limits, linkedin, research
+from . import ad_results, creative, crm, limits, linkedin, research, targeting
 from .allocation import agent_selected, apply_budget, monday, plan_week
 from .data import audit, locked_policy, policy, replace_days, reported_days
 from .events import discover, official_calendar
@@ -139,6 +139,9 @@ def run_daily(db, settings, client, today):
     for (network, account), lines in ad_results.accounts(db).items():
         attempt(f"ad results {network} {account}",
                 lambda: ad_results.sync_account(db, settings, lines, client, today))
+    # What each Meta and LinkedIn line targets, and the audiences its ad account holds.
+    for (network, account), lines in targeting.accounts(db).items():
+        attempt(f"targeting {network} {account}", lambda: targeting.sync_account(db, settings, lines, client))
     for row in db.scalars(select(AdCreative).join(AdLine).where(AdLine.deleted_at.is_(None), AdCreative.remote_id != "")).all():
 
         def observe():
