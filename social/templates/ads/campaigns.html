@@ -70,6 +70,16 @@
   {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th><th class="num">Website clicks</th></tr></thead><tbody>
   {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td><td class="num">{% if n.website_clicks is none %}<span class="muted">Not reported</span>{% else %}{{ n.website_clicks|compact }}{% if n.cost_per_website_click is not none %}<small>{{ money(n.cost_per_website_click) }} each</small>{% endif %}{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
+</section>
+
+<section id="ads-targeting" aria-labelledby="ads-targeting-title">
+  <div class="section-head"><div><h2 id="ads-targeting-title">By audience and location</h2>
+    <details class="inline-help"><summary>Where these come from</summary><p>Each advertising line records the audience and location its targeting reaches, set on the <a href="/admin/ads?tab=lines#ads-lines">Advertising lines tab</a>. These tables add up the lines that share one. Lines on different platforms or with different budgets aren't a matched comparison: to find out whether an audience or a place is really better, run an <a href="/admin/ads?tab=experiments#ads-experiments">audience or location experiment</a>.</p></details></div></div>
+  {% for field, heading in [('audience', 'Audience'), ('location', 'Location')] %}{% set groups = cr.targeting[field] %}
+  {% if groups|length > 1 %}<div class="ads-table"><table class="usage-table"><thead><tr><th>{{ heading }}</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Clicks</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead><tbody>
+  {% for g in groups %}<tr><td>{{ g.name }}<small>{{ plural(g.lines, 'line') }}</small></td><td class="num">{{ money(g.spend) }}</td><td><span class="num">{{ pct(g.spend_share) }}</span>{{ charts.share_bar(g.spend_share) }}</td><td class="num">{{ g.clicks|compact }}<small>{{ pct(g.ctr, 2) }} CTR</small></td>{{ lead_cells(g) }}</tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="chart-empty">Every line {{ 'targets the same audience' if field == 'audience' else 'has the same location' }}{% if groups %} ({{ groups[0].name }}){% endif %}. Set each line's {{ field }} on the <a href="/admin/ads?tab=lines#ads-lines">Advertising lines tab</a> to compare {{ field }}s here.</p>{% endif %}{% endfor %}
 </section>{% endif %}
 
 <section id="ads-campaigns" aria-labelledby="ads-campaigns-title">

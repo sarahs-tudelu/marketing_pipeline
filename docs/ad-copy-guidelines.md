@@ -21,6 +21,21 @@ Ads reach people who don't follow Tudelü and may never have heard of it. Studio
 
 The six social platforms use the paid-copy settings in `config/platforms.yaml`. The five console destinations use the formats in `social/ads/console.py`. The ad writer receives the destination’s guidance along with any experiment direction or approved playbook changes.
 
+### Who the ad is for
+
+An ad is written for the audience its advertising line targets. Set the targeting on the ad platform and label the line under **Ads Optimizer → Advertising lines**.
+
+| Audience | Who they are | The ad leans into |
+| --- | --- | --- |
+| General | Anyone planning or improving a space | Whatever the media and the strongest approved fact support |
+| Design, construction and contracting firms | Architects, interior designers, general contractors, builders and estimators working on clients' projects | Manufacturing: the materials, fabrication, engineering, drawings and technical resources the facts give, told as what they mean on a project |
+| Homeowners and other individuals | People improving their own home, not buying for a business | Home improvement: how the space would look, feel and be used by the people who live there |
+| Businesses | Business owners, office managers and facility teams fitting out their own space | Offices and commercial space: how the system serves a workplace, storefront, entrance or venue |
+
+The lean chooses which approved facts and details lead. It never adds a claim: an ad for firms says nothing about where or by whom a system is made unless an approved fact does. An experiment can try a different lean with one audience, or compare two audiences or two locations.
+
+### By platform
+
 | Platform | Who's reading | Text | Headline |
 | --- | --- | --- | --- |
 | Facebook | Homeowners and business owners, on phones, between friends' posts | Friendly and concrete: a scene or question, the product, one reason to click. Hook within 125 characters | Up to 40 characters: the product and what it's for, like a link title |

@@ -14,15 +14,18 @@ from ..facts import headline
 from ..models import Control, FactSheet, MediaCampaign, Post
 from . import ideas
 from .allocation import monday, plan_week
-from .data import locked_policy
+from .audiences import AUDIENCES, EMPHASES
+from .data import locked_policy, policy
 from .experiments import (
     ExperimentInput,
+    audience_playbooks,
     conclude,
     playbook,
     propose_experiment,
     propose_playbook,
     request_variants,
     style,
+    tested,
 )
 from .models import AdCreative, AdExperiment, AdLine, AdReport
 from .review import ReviewInput, allocation_plan, convention_calendar, save_review
@@ -62,7 +65,11 @@ TOOLS = [
     tool("get_performance", "Read paid campaign and organic style results for the week."),
     tool("get_trend_signals", "Read recent observed trends."),
     tool(
-        "get_playbook", "Read human-approved style guidance.", {"platform": {"type": "string"}}, ["platform"]
+        "get_playbook",
+        "Read human-approved style guidance for a platform. Give an audience to include the guidance "
+        "proven with that audience.",
+        {"platform": {"type": "string"}, "audience": {"type": "string"}},
+        ["platform"],
     ),
     dict(name="queue_trend_draft", description="Create an original paid-only Studio image or video outside any campaign, "
          "grounded in recent signal IDs. Returns its durable media job.", input_schema=ideas.IndependentIdea.model_json_schema()),
@@ -70,8 +77,9 @@ TOOLS = [
          "recent signal IDs. The reviewed brief and normal cadence still apply.", input_schema=ideas.CampaignDirection.model_json_schema()),
     dict(
         name="propose_experiment",
-        description="Reserve two equal test arms with one changed style tag. copy_brief tells the ad "
-        "writer how the variant's copy carries out that change. For a visual test, generate_visual can commission new media.",
+        description="Reserve two equal test arms with one change: a style tag, or the audience or location "
+        "the variant's test line targets. copy_brief tells the ad writer how the variant's copy carries out "
+        "that change. For a visual test, generate_visual can commission new media.",
         input_schema=ExperimentInput.model_json_schema(),
     ),
     *[
@@ -117,7 +125,10 @@ def performance(db, today):
             "platform": e.platform,
             "source": e.source_id,
             "hypothesis": e.hypothesis,
+            "tests": tested(e),
+            "audience": e.control.get("audience", "general"),
             "change": {k: v for k, v in e.variant.items() if e.control.get(k) != v},
+            "from": {k: e.control.get(k) for k, v in e.variant.items() if e.control.get(k) != v and k != "copy_brief"},
             "result": e.result,
             "retest_due": e.status in {"winner", "retired"} and today >= e.starts + timedelta(days=90),
         }
@@ -143,7 +154,9 @@ def performance(db, today):
                 "platform": line.platform,
                 "pool": line.pool,
                 "campaigns": campaign_names(db, line.campaign_ids),
+                "audience": line.audience,
                 "location": line.location,
+                "daily_cents": line.daily_cents if line.active else 0,
                 "event_id": line.event_id,
                 "metrics": observed,
                 "creatives": [
@@ -160,11 +173,24 @@ def performance(db, today):
                 "attribution": "line-level aggregate",
             }
         )
+    from .insights import campaigns
+
+    # The same 28 days, added up by who the lines target and where.
+    targeting = {
+        field: [
+            {"value": g["key"] if field == "audience" else g["name"] if g["key"] else "",
+             "lines": g["lines"], "spend": g["spend"], "impressions": g["impressions"],
+             "clicks": g["clicks"], "ctr": g["ctr"], "qualified_leads": g["leads"], "qualified_cpa_cents": g["cpl"]}
+            for g in groups
+        ]
+        for field, groups in campaigns(db, policy(db), today, 28)["targeting"].items()
+    }
     return {
         "paid": {k: v for k, v in report.data.items() if k not in {"allocation_review", "reviewed_decisions"}}
         if report
         else {},
         "paid_lines": paid_lines,
+        "paid_by_targeting": targeting,
         "organic": posts,
         "experiments": tests,
     }
@@ -188,7 +214,7 @@ def dispatch(db, settings, name, args, today):
         job = ideas.independent_draft(db, settings, ideas.IndependentIdea.model_validate(args), today)
         return {"media_job_id": job.id, "status": job.state, "post_id": job.post_id}
     if name == "get_playbook":
-        return playbook(db, args["platform"])
+        return playbook(db, args["platform"], args.get("audience", ""))
     if name in {"propose_experiment", "request_variants", "conclude_experiment", "propose_playbook_change"}:
         locked_policy(db)
         if allocation_plan(db, today)["data_health"]["status"] != "ok":
@@ -254,6 +280,10 @@ def weekly_agent(db, settings, client, today):
             for c in db.scalars(select(MediaCampaign).where(MediaCampaign.enabled.is_(True)).order_by(MediaCampaign.id))
         ],
         "approved_playbooks": {p: playbook(db, p) for p in PLATFORMS},
+        # Guidance proven with one audience only, and what each audience's ads lean into by default.
+        "audience_playbooks": {p: found for p in PLATFORMS if (found := audience_playbooks(db, p))},
+        "audiences": AUDIENCES,
+        "emphases": EMPHASES,
     }
     system = [
         {

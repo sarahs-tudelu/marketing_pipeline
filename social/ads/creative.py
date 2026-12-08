@@ -3,7 +3,7 @@
 import re
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..analytics import engagement_rate, published_with_metrics
 from ..db import now
@@ -15,6 +15,7 @@ from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post,
 from ..monitoring import alert
 from ..storage import load_assets
 from . import linkedin, meta_promotions
+from .audiences import AUDIENCES, listed, readers
 from .data import audit, locked_policy, require_registered
 from .models import AdCreative, AdEvent, AdLine
 from .platforms import PAID_ONLY
@@ -125,13 +126,25 @@ def promotion_source(db, choice, line, *, match_platform):
     raise ValueError("This recommendation has expired. Refresh the promotion candidates.")
 
 
-def from_studio_post(db, source, actor, destination=None, *, asset_id=None, settings=None):
+def written_audience(p):
+    """The audience an ad's copy speaks to. Posts and ads for everyone are general."""
+    return ((p.style_tags or {}).get("audience") or "general") if p.ad_only else "general"
+
+
+def audience_fits(line, p):
+    """An ad written for one audience doesn't go to a line that targets another."""
+    wrote = written_audience(p)
+    return wrote == line.audience or "general" in (wrote, line.audience) or wrote not in AUDIENCES
+
+
+def from_studio_post(db, source, actor, destination=None, *, asset_id=None, settings=None, audience="general"):
     from ..pipeline import draft
 
     lock_post(db, source)
     db.refresh(source)
     if source.ad_only or source.status == "deleted":
         raise ValueError("Choose a current social post to create an ad draft.")
+    audience = listed(audience or "general")
     destination = destination or source.platform
     if destination != source.platform and destination not in PAID_ONLY:
         raise ValueError("Choose this post's platform or a listed ad destination.")
@@ -141,6 +154,9 @@ def from_studio_post(db, source, actor, destination=None, *, asset_id=None, sett
     if asset_id and asset_id not in source.asset_ids:
         raise ValueError("Select media attached to this Studio post.")
     source_version = content_digest(source, assets)
+    # Each audience gets its own ad of the post. An ad for everyone is any that names no listed audience.
+    wrote = func.coalesce(Post.style_tags["audience"].as_string(), "general")
+    specific = [a for a in AUDIENCES if a != "general"]
     existing = db.scalar(
         select(Post).where(
             Post.ad_only.is_(True), Post.status != "deleted",
@@ -150,6 +166,7 @@ def from_studio_post(db, source, actor, destination=None, *, asset_id=None, sett
             Post.style_tags["source_post_id"].as_string() == source.id,
             Post.style_tags["source_version"].as_string() == source_version,
             Post.style_tags["source_asset_id"].as_string() == (asset_id or None),
+            wrote.not_in(specific) if audience == "general" else wrote == audience,
         )
     )
     if existing:
@@ -167,11 +184,13 @@ def from_studio_post(db, source, actor, destination=None, *, asset_id=None, sett
         post.style_tags = post.style_tags | {"source_caption": source.caption, "source_platform": source.platform}
     if asset_id:
         post.style_tags = post.style_tags | {"source_asset_id": asset_id}
+    if audience != "general":
+        post.style_tags = post.style_tags | {"audience": audience}
     post.simulation_only = requires_simulation(db, source)
     post.prompted_by, post.prompted_by_label = source.prompted_by, source.prompted_by_label
     # The draft keeps the source's media and facts but gets its own ad copy: the worker writes it
     # for people who don't follow Tudelu, then runs the checks.
-    audit(db, actor, "studio_ad_draft", post.id, {"source_post_id": source.id})
+    audit(db, actor, "studio_ad_draft", post.id, {"source_post_id": source.id, "audience": audience})
     db.commit()
     return post
 
@@ -223,6 +242,12 @@ def propose(db, line, p, actor, *, promotion=None):
             raise ValueError("Automatic promotion destination changed.")
     elif not carries(db, line, p):
         raise ValueError(NOT_CARRIED)
+    elif not audience_fits(line, p):
+        raise ValueError(
+            f"This ad is written for {readers(written_audience(p))}, and the line targets "
+            f"{readers(line.audience)}. Choose a line with that audience, or create the ad again for this "
+            "line's audience."
+        )
     if p.ad_only:
         if requires_simulation(db, p):
             raise ValueError("This Studio post is marked for internal use.")
@@ -579,7 +604,9 @@ def event_draft(db, settings, line, source, actor):
     )
     p.ad_only = True
     p.simulation_only = requires_simulation(db, source)
-    p.style_tags = {"origin": "event", "event_id": event.id, "source_post_id": source.id}
+    p.style_tags = {"origin": "event", "event_id": event.id, "source_post_id": source.id} | (
+        {"audience": line.audience} if line.audience != "general" else {}
+    )
     db.commit()
     generate(
         db,

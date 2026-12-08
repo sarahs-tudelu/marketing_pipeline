@@ -131,6 +131,8 @@ def create_app(settings=None):
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     from .ads.platforms import AD_OAUTH, PAID_ONLY
     templates.env.globals["paid_only_platforms"] = PAID_ONLY
+    from .ads.audiences import AUDIENCES
+    templates.env.globals["ad_audiences"] = AUDIENCES
     from .ads.web import MENU, PAGES, TABS
     templates.env.globals.update(ads_menu=MENU, ads_pages=PAGES, ads_tabs=TABS)
 
@@ -1145,7 +1147,7 @@ def create_app(settings=None):
         return {"id": post.id, "status": post.status}
 
     def action_impl(db, post, action, actor, parts=None, revision_request="", reviewed_digest="", confirmed_removed=False,
-                    ad_platform=None, source_asset_id=None):
+                    ad_platform=None, source_asset_id=None, ad_audience=None):
         if action in {"check", "approve", "reject", "edit", "tiktok_status"}:
             lock_post(db, post)
         if action in {"check", "approve"} and not post.caption:
@@ -1156,7 +1158,8 @@ def create_app(settings=None):
         elif action == "create-ad":
             from .ads.creative import from_studio_post
 
-            post = from_studio_post(db, post, actor, ad_platform, asset_id=source_asset_id, settings=settings)
+            post = from_studio_post(db, post, actor, ad_platform, asset_id=source_asset_id, settings=settings,
+                                    audience=ad_audience or "general")
         elif action == "rewrite":
             rewrite_caption(db, settings, post, actor, revision_request)
         elif action == "retry":
@@ -1279,12 +1282,13 @@ def create_app(settings=None):
     @app.post("/api/posts/{post_id}/{action}", dependencies=mutation)
     def post_action(post_id: str, action: str, request: Request, db: DB, parts: list[dict] | None = None,
                     revision_request: str = "", reviewed_digest: str = "", confirmed_removed: bool = False,
-                    ad_platform: str | None = None, source_asset_id: str | None = None):
+                    ad_platform: str | None = None, source_asset_id: str | None = None,
+                    ad_audience: str | None = None):
         post = db.get(Post, post_id)
         if not post or post.status == "deleted":
             raise HTTPException(404)
         return action_impl(db, post, action, request.state.actor, parts, revision_request, reviewed_digest,
-                           confirmed_removed, ad_platform, source_asset_id)
+                           confirmed_removed, ad_platform, source_asset_id, ad_audience)
 
     def compose_post(db, values):
         asset_ids = values["asset_ids"]
@@ -1481,7 +1485,7 @@ def create_app(settings=None):
             result = await run_in_threadpool(
                 action_impl, db, post, action, request.state.actor, parts, str(form.get("revision_request", "")),
                 str(form.get("reviewed_digest", "")), form.get("confirmed_removed") == "on",
-                form.get("ad_platform"), form.get("source_asset_id") or None,
+                form.get("ad_platform"), form.get("source_asset_id") or None, form.get("ad_audience") or None,
             )
         except PostBusy:
             db.rollback()

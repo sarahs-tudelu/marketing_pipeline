@@ -16,6 +16,7 @@
   <label>Ad destination<select name="ad_platform"><option value="{{ post.platform }}">{{ post.platform|platform }}</option>
     {% for key, label in paid_only_platforms.items() %}<option value="{{ key }}">{{ label }}{{ ' · Responsive search ad' if key in ['google','microsoft'] else '' }}</option>{% endfor %}
   </select></label>
+  <label>Write the ad for<select name="ad_audience">{% for key, a in ad_audiences.items() %}<option value="{{ key }}">{{ a.label }}</option>{% endfor %}</select></label>
   {% if posting_assets|length > 1 %}<label>Source media<select name="source_asset_id"><option value="">All attached media</option>
     {% for asset in posting_assets %}<option value="{{ asset.id }}">{{ asset.original_name }}</option>{% endfor %}
   </select></label>{% endif %}<button>Create ad from post</button></form>
@@ -44,7 +45,7 @@
     {% if not console_ad or not post.parts %}<div class="caption">{{ post.caption or 'Generate a caption to preview the post.' }}</div>{% endif %}
     {% if post.ad_only and post.caption %}{% set ad_heading = (post.parts or [])|selectattr('kind', 'equalto', 'headline')|map(attribute='text')|first %}{% set tags = post.style_tags or {} %}
     {% if ad_heading and not console_ad %}<p><b>Ad headline:</b> {{ ad_heading }}</p>{% endif %}
-    <p class="muted">Ad copy approach: {% for key in ['angle', 'hook', 'tone', 'length', 'cta', 'audience'] if tags.get(key) %}{{ key }} {{ tags[key] }}{{ ' · ' if not loop.last }}{% endfor %}{% if tags.get('copy_brief') %}<br>Direction: {{ tags.copy_brief }}{% endif %}</p>{% endif %}
+    <p class="muted">Ad copy approach: {% for key in ['audience', 'emphasis', 'angle', 'hook', 'tone', 'length', 'cta'] if tags.get(key) %}{{ key }} {{ (ad_audiences[tags[key]].label|lower) if key == 'audience' and tags[key] in ad_audiences else tags[key] }}{{ ' · ' if not loop.last }}{% endfor %}{% if tags.get('copy_brief') %}<br>Direction: {{ tags.copy_brief }}{% endif %}</p>{% endif %}
     {% if console_ad and post.parts %}
       {% for label, texts in console_ad.fields.items() %}{% for copy in texts %}
         <label>{{ label }}{% if texts|length > 1 %} {{ loop.index }}{% endif %}<textarea readonly rows="2">{{ copy }}</textarea></label>

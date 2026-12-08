@@ -1,6 +1,6 @@
 <section id="ads-automatic" aria-labelledby="ads-automatic-title">
   <h2 id="ads-automatic-title">Automatic post promotion</h2>
-  <p>Choose a destination once per platform. Studio promotes eligible posts from the Studio campaigns that line runs, using its audience and shared daily budget.</p>
+  <p>Choose a destination once per platform. Studio promotes eligible posts from the Studio campaigns that line runs, using its audience and shared daily budget. A paid caption is written for the audience the line targets, set under <a href="/admin/ads?tab=lines#ads-lines">Advertising lines</a>; the published caption stays as it is.</p>
   {% if not settings.post_promotions_enabled %}<p class="muted">Set POST_PROMOTIONS_ENABLED=true on the web and worker to enable rules across platforms.{% if settings.meta_promotions_enabled %} Facebook and Instagram rules are already available through the Meta promotion setting.{% endif %}</p>{% endif %}
   {% set selections = {'published':'New posts and current candidates', 'all':'All eligible posts, including older posts', 'candidates':'Measured candidates only'} %}
   {% set captions = {'optimize':'Write a paid caption', 'original':'Use the published caption', 'compare':'Run both captions as separate ads'} %}
@@ -29,7 +29,7 @@
 
 <section id="ads-launch" aria-labelledby="ads-launch-title">
   <h2 id="ads-launch-title">Launch ads from Studio posts</h2>
-  <p>Choose an ads-only destination to launch eligible posts automatically. Each ad uses the selected ad group’s audience and shares the campaign’s existing budget.</p>
+  <p>Choose an ads-only destination to launch eligible posts automatically. Each ad uses the selected ad group’s audience and shares the campaign’s existing budget. Its copy is written for the audience the advertising line targets.</p>
   {% for platform, lines in ads.native_promotion_lines.items() if lines %}
     {% set rule = (ads.promotion_rules|map('first')|selectattr('platform','equalto',platform)|list)|first %}
     <details><summary>{{ platform|platform }}</summary>

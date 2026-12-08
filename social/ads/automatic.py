@@ -18,8 +18,10 @@ from ..storage import load_assets
 from ..video_provenance import matches_video_declaration
 from . import console, creative, crm, linkedin, meta_promotions, native_ads, trafficking
 from .ad_results import content_keys
+from .audiences import AUDIENCES
 from .campaign_providers import CampaignRejected
 from .data import audit, locked_policy
+from .experiments import written_for
 from .insights import credentials_ready
 from .models import AdCreative, AdLine, PostPromotion, PromotionRule
 from .platforms import AD_PLATFORMS, PAID_ONLY
@@ -329,6 +331,7 @@ def paid_copy(db, settings, source, rule, job):
         raise PromotionHeld("Paid caption rewrites support one image or video. Use the published caption for this post.")
     post = db.get(Post, job.post_id) if job.post_id else None
     if not post:
+        reader = db.get(AdLine, job.line_id).audience
         asset_ids = list(source.asset_ids)
         if job.platform in PAID_ONLY:
             selected = selected_assets(job.platform, load_assets(db, asset_ids), rule.destination_options)
@@ -337,15 +340,20 @@ def paid_copy(db, settings, source, rule, job):
                      source.product, source.kind, commit=False, ad_only=True, human_review_required=False)
         post.style_tags = post.style_tags | {"source_post_id": source.id, "source_version": job.source_digest,
                                            "automatic_promotion": job.id, "copy_brief": rule.copy_brief}
+        if reader != "general":
+            post.style_tags = written_for(post.style_tags, reader)  # The ad speaks to the line's audience.
         post.prompted_by, post.prompted_by_label = source.prompted_by, source.prompted_by_label
         if job.platform in PAID_ONLY:
             post.style_tags = post.style_tags | {"source_caption": source.caption, "source_platform": source.platform}
         job.post_id = post.id
         db.commit()
     if post.status == "draft":
+        reader = AUDIENCES.get(post.style_tags.get("audience"))
         generate(db, settings, post, previous_caption=source.caption, revision_request=(
             "Write a distinct paid caption for someone new to the brand. Use the published caption as context. "
             "Keep the approved facts and disclosures, choose a specific benefit and a suitable call to action. "
+            + (f"This ad's targeting reaches {reader['who']}: write for them, following "
+               "style_brief.approach.audience and style_brief.approach.emphasis. " if reader else "")
             + rule.copy_brief
         ))
     if post.status == "generated":
@@ -581,8 +589,11 @@ def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, clien
             if remote:
                 raise ValueError(f"LinkedIn already has ad {remote} in ad set {previous.budget_id}. Recheck the original promotion.")
         row.status = "superseded"
-    if job.variant == "optimized" and job.post_id and db.get(Post, job.post_id).style_tags.get("copy_brief") != rule.copy_brief:
-        job.post_id = None
+    if job.variant == "optimized" and job.post_id:
+        written = db.get(Post, job.post_id).style_tags
+        # A new direction or a destination with another audience needs its own paid caption.
+        if written.get("copy_brief") != rule.copy_brief or (written.get("audience") or "general") != line.audience:
+            job.post_id = None
     job.line_id, job.revision, job.creative_id = line.id, rule.revision, None
     job.status, job.attempts, job.next_attempt, job.detail = "queued", 0, now(), ""
     db.flush()

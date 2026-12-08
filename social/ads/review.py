@@ -170,6 +170,7 @@ def allocation_plan(db, today):
                 "campaign_ids": line.campaign_ids,
                 "platform": line.platform,
                 "network": line.network,
+                "audience": line.audience,
                 "location": line.location,
                 "type": "pause" if not after else "budget_change" if before != after else "hold",
                 "status": decision.status,

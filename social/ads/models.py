@@ -65,6 +65,8 @@ class AdLine(Base):
     pool: Mapped[str] = mapped_column(String(20), default="core")
     event_id: Mapped[str | None] = mapped_column(ForeignKey("ad_events.id"))
     location: Mapped[str] = mapped_column(String(200), default="")
+    # Who the line's targeting reaches, from ads.audiences. Ad copy written for the line speaks to them.
+    audience: Mapped[str] = mapped_column(String(40), default="general", server_default="general")
     through: Mapped[date | None] = mapped_column(Date)
     pending_report: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     report_started_at: Mapped[datetime | None]
@@ -139,6 +141,8 @@ class AdPlaybook(Base):
     experiment_id: Mapped[str] = mapped_column(ForeignKey("ad_experiments.id"), unique=True)
     platform: Mapped[str] = mapped_column(ForeignKey("accounts.platform"))
     tags: Mapped[dict] = mapped_column(JSON)
+    # The audience the style was tested on and guides. Empty guides ads for every audience.
+    audience: Mapped[str] = mapped_column(String(40), default="", server_default="")
     status: Mapped[str] = mapped_column(String(20), default="pending")
     approved_at: Mapped[datetime | None]
     actor: Mapped[str] = mapped_column(String(200), default="")

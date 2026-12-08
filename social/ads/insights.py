@@ -11,6 +11,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 
 from ..models import Account
+from .audiences import label, place
 from .models import AdAuthorization, AdDay, AdLead, AdLine
 from .platforms import PAID_ONLY
 
@@ -366,8 +367,33 @@ def campaigns(db, state, today, days=DEFAULT_PERIOD):
         "end": end,
         "rows": rows,
         "totals": totals,
+        "targeting": by_targeting(rows, total_spend),
         "data": _availability(state, list(shown.values()), today, start, end),
     }
+
+
+def by_targeting(rows, total_spend):
+    """The lines' results added together by the audience they target and by location, largest spend first."""
+    fields = {
+        "audience": lambda line: (line.audience, label(line.audience)),
+        "location": lambda line: (place(line.location), line.location or "No location set"),
+    }
+    found = {}
+    for field, describe in fields.items():
+        groups = {}
+        for row in rows:
+            key, name = describe(row["line"])
+            groups.setdefault(key, {"key": key, "name": name, "rows": []})["rows"].append(row)
+        found[field] = sorted(
+            (
+                _results(*(sum(r[k] for r in g["rows"]) for k in
+                           ("spend", "impressions", "clicks", "conversions", "crm_leads", "leads")), total_spend)
+                | {"key": g["key"], "name": g["name"], "lines": len(g["rows"])}
+                for g in groups.values()
+            ),
+            key=lambda g: (-g["spend"], g["name"]),
+        )
+    return found
 
 
 def campaign(db, state, line, today, days=DEFAULT_PERIOD):

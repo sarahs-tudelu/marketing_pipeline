@@ -79,7 +79,7 @@ def test_ad_copy_has_its_own_brief_and_no_hashtags_or_links(db, settings, assets
 
 def test_organic_captions_keep_their_voice_and_try_new_shapes(db, settings, assets, monkeypatch):
     settings.ads_enabled = True
-    monkeypatch.setattr(experiments, "playbook", lambda db, platform: {"tone": "technical"})
+    monkeypatch.setattr(experiments, "playbook", lambda db, platform, audience="": {"tone": "technical"})
     provider = Capture(settings)
     facts = load_facts(db, settings.facts_path)
     post = draft(db, "facebook", "Organic", [a.id for a in assets], facts.id, product="demo")
@@ -94,13 +94,14 @@ def test_organic_captions_keep_their_voice_and_try_new_shapes(db, settings, asse
 
 
 def test_ad_styles_rotate_then_follow_the_playbook_and_the_post(db, monkeypatch):
-    monkeypatch.setattr(experiments, "playbook", lambda db, platform: {})
+    monkeypatch.setattr(experiments, "playbook", lambda db, platform, audience="": {})
     styles = [experiments.copy_style(db, SimpleNamespace(id=c, platform="x", style_tags={})) for c in "abcdefghij"]
     for dim in experiments.ROTATED:
         assert len({s[dim] for s in styles}) > 1
     assert {s["audience"] for s in styles} == {"general"}
     monkeypatch.setattr(
-        experiments, "playbook", lambda db, platform: {"angle": "problem", "copy_brief": "Name the product.", "visual": "x"}
+        experiments, "playbook",
+        lambda db, platform, audience="": {"angle": "problem", "copy_brief": "Name the product.", "visual": "x"},
     )
     post = SimpleNamespace(id="a", platform="x", style_tags={"tone": "technical", "studio_ad": True})
     chosen = experiments.copy_style(db, post)

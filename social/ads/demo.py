@@ -40,6 +40,8 @@ def seed(db, settings, today):
     db.add(c)
     db.flush()
     leads = []
+    # Who each sample line targets: firms on LinkedIn, homeowners on Facebook, everyone elsewhere.
+    reach = {"linkedin": "trade", "facebook": "homeowners"}
     for i, (platform, daily, count) in enumerate(
         [("linkedin", 3500, 12), ("facebook", 3000, 4), ("x", 2500, 1), ("tiktok", 1800, 0)]
     ):
@@ -53,6 +55,7 @@ def seed(db, settings, today):
                 budget_id=str(100 + i),
                 daily_cents=daily,
                 currency="USD",
+                audience=reach.get(platform, "general"),
             ),
             "sample",
         )
@@ -312,10 +315,13 @@ def main():
             from fastapi.testclient import TestClient
 
             with TestClient(app) as client:
-                r = client.get("/admin/ads")
-                r.raise_for_status()
-                assert "$4,000.00" in r.text
+                from .web import TABS
+
+                for tab in TABS:
+                    client.get("/admin/ads?tab=" + tab).raise_for_status()
+                assert "$4,000.00" in client.get("/admin/ads?tab=monthly").text
                 assert "Sample construction expo" in client.get("/admin/ads?tab=events").text
+                assert "Design, construction and contracting firms" in client.get("/admin/ads?tab=campaigns").text
                 print(
                     "Sample Ads workspace rendered with campaigns, qualified leads, allocation and event flights."
                 )

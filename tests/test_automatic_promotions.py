@@ -8,8 +8,8 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from social import gate, pipeline
-from social.ads import automatic, creative, linkedin, trafficking
-from social.ads.data import LineInput, policy, register, set_line_campaigns
+from social.ads import automatic, creative, experiments, linkedin, trafficking
+from social.ads.data import LineInput, policy, register, set_line_campaigns, set_line_targeting
 from social.ads.models import AdCreative, PostPromotion, PromotionRule
 from social.ads.providers import AdsAPI
 from social.app import create_app
@@ -489,6 +489,56 @@ def test_held_rewrite_leaves_organic_source_and_budget_intact(db, settings, post
     paid = db.get(Post, job.post_id)
     assert paid.id != post.id and post.status == "published" and post.caption == caption
     assert job.status == paid.status == "held" and job.attempts == 1 and not api.writes
+
+
+def test_paid_caption_is_written_for_the_audience_its_line_targets(db, settings, post, setup, monkeypatch):
+    line, _ = setup("linkedin", "optimize")
+    db.add(RequestRecord(post_id=post.id, step="publish", state="done", dry_run=False,
+                         request={"json": {"content": {"media": {"id": "urn:li:image:asset"}}}}))
+    set_line_targeting(db, line.id, "trade", "Dallas", "admin")
+    db.commit()
+    seen = []
+
+    def caption(db, settings, paid, providers, *, previous_caption, revision_request):
+        seen.append((experiments.copy_style(db, paid), revision_request))
+        return [{"kind": "claim", "text": "Tudelu.", "fact_ids": ["company.name"]}], "Specifying an entrance? Explore Tudelu."
+
+    monkeypatch.setattr(pipeline, "caption_proposal", caption)
+    [job] = worker(db, settings, monkeypatch, Advertiser("linkedin"))
+    assert job.status == "launched", job.detail
+    [(approach, request)] = seen
+    assert (approach["audience"], approach["emphasis"]) == ("trade", "manufacturing")
+    assert "architects, interior designers" in request and request.endswith("Try a question.")
+    paid = db.get(Post, job.post_id)
+    assert (paid.style_tags["audience"], paid.style_tags["emphasis"]) == ("trade", "manufacturing")
+    assert post.caption == "A corner of our showroom." and "audience" not in (post.style_tags or {})
+    # An ad that has launched keeps its wording when the line is relabelled.
+    set_line_targeting(db, line.id, "business", "Dallas", "admin")
+    db.commit()
+    assert job.post_id == paid.id and db.get(AdCreative, job.creative_id).status == "active"
+
+
+def test_relabelling_a_line_rewrites_the_paid_caption_still_waiting(db, settings, post, setup, monkeypatch):
+    line, _ = setup("facebook", "optimize")
+    organic, seen = post.caption, []
+
+    def caption(db, settings, paid, providers, *, previous_caption, revision_request):
+        seen.append(experiments.copy_style(db, paid))
+        return [], organic  # Held: the paid caption repeats the published one.
+
+    monkeypatch.setattr(pipeline, "caption_proposal", caption)
+    api = Advertiser("facebook")
+    [job] = worker(db, settings, monkeypatch, api)
+    first = job.post_id
+    assert job.status == "held" and (seen[0]["audience"], seen[0]["emphasis"]) == ("general", "balanced")
+    set_line_targeting(db, line.id, "homeowners", "", "admin")
+    db.commit()
+    assert job.post_id is None
+    automatic.retry(db, job, "admin")
+    db.commit()
+    [job] = worker(db, settings, monkeypatch, api)
+    assert job.post_id != first and not api.writes
+    assert (seen[1]["audience"], seen[1]["emphasis"]) == ("homeowners", "home improvement")
 
 
 def test_tiktok_rewrite_uploads_reviewed_video_and_uses_ads_only_identity(db, settings, post, assets, setup):

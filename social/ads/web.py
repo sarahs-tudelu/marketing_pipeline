@@ -14,6 +14,7 @@ from ..db import now
 from ..models import MediaCampaign, Post
 from ..storage import load_assets
 from . import ad_results, allocation, automatic, creative, crm, events, experiments, flights, jobs, research
+from .audiences import AUDIENCES, EMPHASES
 from .data import (
     LeadBatch,
     LineInput,
@@ -25,6 +26,7 @@ from .data import (
     policy,
     register,
     set_line_campaigns,
+    set_line_targeting,
     set_policy,
     tracking,
 )
@@ -85,6 +87,7 @@ def required(db, model, key):
 ACTIONS = {
     "delete_line": "Advertising line deleted from Studio",
     "line_campaigns": "Line campaigns changed",
+    "line_targeting": "Line audience or location changed",
     "allocation_review": "Weekly review saved",
     "budget_claim": "Budget change sent",
     "budget_unverified": "Budget change unconfirmed",
@@ -200,7 +203,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         for post in drafts:
             campaign_ids = memberships[post.id]
             matching = [line for line in lines if line.platform == post.platform and line.pool == "core"
-                        and creative.carries(db, line, post, campaign_ids)]
+                        and creative.carries(db, line, post, campaign_ids) and creative.audience_fits(line, post)]
             studio_ads.setdefault(keys[post.id], []).append((post, matching))
     promotions = recent_groups(db) if tab == "pending" else []
     linkedin_targets = {}
@@ -278,7 +281,14 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "creatives": db.scalars(select(AdCreative).where(AdCreative.line_id.in_(registered)).limit(100)).all() if tab == "creative" else [],
         "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all() if tab == "activity" else [],
         "action_label": action_label,
-        "style_tags": sorted(experiments.STYLE_FIELDS),
+        # What an experiment can change: the targeting of its test lines, or one thing about the ad.
+        "test_tags": {"Who sees the ad and where": ["audience", "location"],
+                      "The ad itself": sorted(experiments.STYLE_FIELDS - {"audience"})},
+        "tested": experiments.tested,
+        "targeting_test": experiments.targeting_test,
+        "audiences": AUDIENCES,
+        "emphases": EMPHASES,
+        "locations": sorted({line.location for line in lines if line.location}),
         "trend_signals": recent_signals(db, today) if tab == "experiments" else [],
         "trend_jobs": recent_jobs(db) if tab == "experiments" else [],
     }
@@ -472,6 +482,9 @@ def perform(db, settings, action, f, request):
         elif action == "line_campaigns":
             set_line_campaigns(db, key, campaign_choice(f), actor)
             return "Line campaigns saved."
+        elif action == "line_targeting":
+            set_line_targeting(db, key, f.get("audience", "general"), f.get("location", ""), actor)
+            return "Line audience and location saved. Ads written for this line from now on speak to that audience."
         elif action == "delete_line":
             delete_line(db, key, actor)
             return "Advertising line deleted from Studio."
@@ -599,7 +612,8 @@ def perform(db, settings, action, f, request):
             if "data" in f:
                 spec = experiments.ExperimentInput.model_validate_json(f["data"])
             else:
-                fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin", "copy_brief")
+                fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin", "copy_brief",
+                          "audience", "location")
                 assets = [a.strip() for a in f.get("variant_asset_ids", "").split(",") if a.strip()]
                 visual = None
                 if f.get("visual_direction", "").strip():
@@ -615,7 +629,7 @@ def perform(db, settings, action, f, request):
             if action == "variants":
                 experiments.request_variants(db, settings, e)
             elif action == "bind":
-                experiments.bind(db, e, f["control_line"], f["variant_line"], f["audience"], actor)
+                experiments.bind(db, e, f["control_line"].strip(), f["variant_line"].strip(), actor)
             elif action == "conclude":
                 experiments.conclude(db, e, today)
             else:

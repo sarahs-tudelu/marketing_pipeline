@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 
 from ..db import now
 from ..models import Account, Control, MediaCampaign
+from .audiences import label, listed, place
 from .models import (
     AdAudit,
     AdCreative,
@@ -62,6 +63,13 @@ class LineInput(Input):
     pool: Literal["core", "event", "test"] = "core"
     event_id: str | None = None
     location: str = Field("", max_length=200)
+    # Who the line's targeting reaches. Ad copy written for the line speaks to them.
+    audience: str = "general"
+
+    @field_validator("audience")
+    @classmethod
+    def listed_audience(cls, value):
+        return listed(value)
 
     @field_validator("account", mode="before")
     @classmethod
@@ -204,6 +212,44 @@ def set_line_campaigns(db, key, ids, actor):
     if ids != line.campaign_ids:
         line.campaign_ids = ids
         audit(db, actor, "line_campaigns", key, {"campaigns": campaign_names(db, ids)})
+
+
+def set_line_targeting(db, key, audience, location, actor):
+    """Record who a line's ad set reaches and where. The targeting itself is set on the ad platform.
+
+    Ads already written keep their wording. A paid caption still waiting to launch is written again
+    for the new audience.
+    """
+    locked_policy(db)
+    line = db.get(AdLine, key, populate_existing=True)
+    if not line or line.deleted_at is not None:
+        raise ValueError("Advertising line not found.")
+    audience, location = listed(audience), " ".join(location.split())[:200]
+    if line.event_id and not location:
+        raise ValueError("An event line keeps its event's location.")
+    if (line.audience, place(line.location)) == (audience, place(location)):
+        line.location = location
+        return
+    if db.scalar(select(AdExperiment.id).where(
+        AdExperiment.status == "running",
+        (AdExperiment.arms["control_line"].as_string() == key) | (AdExperiment.arms["variant_line"].as_string() == key),
+    )):
+        raise ValueError("This line is an arm of a running experiment. Change its targeting after the experiment ends.")
+    if line.audience != audience:
+        from .promotion_content import attempted
+
+        waiting = select(PostPromotion, AdCreative).outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id).where(
+            PostPromotion.line_id == key, PostPromotion.variant == "optimized", PostPromotion.post_id.is_not(None),
+            PostPromotion.status.in_(["queued", "held"]),
+        )
+        for job, creative in db.execute(waiting).all():
+            if not attempted(creative):  # Nothing has gone to the advertiser, so the copy can still change.
+                if creative:
+                    creative.status = "superseded"
+                job.post_id = job.creative_id = None
+    audit(db, actor, "line_targeting", key, {"audience": label(audience), "location": location,
+                                              "was": {"audience": label(line.audience), "location": line.location}})
+    line.audience, line.location = audience, location
 
 
 def require_registered(db, line):

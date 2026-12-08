@@ -627,25 +627,27 @@ def test_migration_keeps_per_ad_history_across_registrations(settings):
                 db.add(c)
                 db.flush()
 
-                def line(report):
-                    return register(db, LineInput(campaign_ids=[c.id], platform="facebook", account="100",
-                                                  report_id=report, budget_id=report, daily_cents=900,
-                                                  currency="USD"), "t")
+                def line(key, deleted_at=None):
+                    # Written as the table stood at that revision; the model has gained columns since.
+                    conn.execute(text(
+                        "INSERT INTO ad_lines (id,campaign_ids,platform,network,account,report_id,budget_id,"
+                        "daily_cents,active,deleted_at,pool,location) VALUES (:id,:campaigns,'facebook','meta',"
+                        "'100','9','9',900,true,:deleted_at,'core','')"
+                    ), {"id": key, "campaigns": json.dumps([c.id]), "deleted_at": deleted_at})
+                    return key
 
-                old = line("9")
-                old.deleted_at = now()
-                db.flush()
-                new = line("9")
+                # The same ad set, registered, deleted and registered again.
+                old_id = line("line-old", "2026-11-01 00:00:00.000000")
+                new_id = line("line-new")
                 db.commit()
-                for key, owner, remote in (("i-old", old.id, "77"), ("i-new", new.id, "77"), ("i-two", new.id, "78")):
+                for key, owner, remote in (("i-old", old_id, "77"), ("i-new", new_id, "77"), ("i-two", new_id, "78")):
                     conn.execute(text("INSERT INTO ad_items (id, line_id, remote_id, name) VALUES (:k, :l, :r, 'Ad')"),
                                  {"k": key, "l": owner, "r": remote})
                 for key, d in (("i-old", "2026-11-01"), ("i-new", "2026-11-02"), ("i-two", "2026-11-02")):
                     conn.execute(text("INSERT INTO ad_item_days (item_id, day, spend, impressions, clicks, conversions)"
                                       " VALUES (:k, :d, 100, 10, 1, 0)"), {"k": key, "d": d})
                 conn.execute(text("INSERT INTO ad_item_syncs (line_id, through) VALUES (:l, '2026-11-02')"),
-                             {"l": new.id})
-                new_id = new.id
+                             {"l": new_id})
             command.upgrade(cfg, "head")
             command.check(cfg)
             with engine.connect() as conn:

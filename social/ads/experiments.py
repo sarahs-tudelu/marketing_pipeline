@@ -12,11 +12,15 @@ from ..lifecycle import PostConflict
 from ..models import Control, FactSheet, MediaJob, Post
 from ..storage import load_assets
 from .allocation import daily_pool, monday, reserved_tests, totals
+from .audiences import AUDIENCES, EMPHASES, default_emphasis, label, listed, place, readers
 from .data import Input, audit, locked_policy
 from .ideas import VisualIdea, queue_visual
 from .models import AdDay, AdExperiment, AdLine, AdPlaybook
 
-STYLE_FIELDS = {"format", "hook", "visual", "tone", "length", "cta", "angle", "audience"}
+STYLE_FIELDS = {"format", "hook", "visual", "tone", "length", "cta", "angle", "audience", "emphasis"}
+# Who sees the ad and where. Each arm's test line carries these; a location isn't written into the ad.
+TARGETING_FIELDS = {"audience", "location"}
+TEST_FIELDS = STYLE_FIELDS | TARGETING_FIELDS
 
 # Ad copy dimensions and what each value asks of the writer. Experiments and the playbook may also
 # use values of their own; the writer then reads the value as written.
@@ -54,16 +58,17 @@ AD_COPY = {
         "see": "invite them to see how it works",
         "none": "a soft, low-key next step",
     },
-    "audience": {
-        "general": "anyone planning or improving a space",
+    "audience": {key: entry["who"] for key, entry in AUDIENCES.items()}
+    | {
         "contractors": "general contractors, builders and estimators planning a project",
         "designers": "architects and interior designers specifying a space",
         "owners": "property and business owners improving their space",
     },
+    "emphasis": EMPHASES,
 }
 # Each Studio ad draft tries a different combination, so ad results can be compared by style.
-# The audience stays general unless an experiment or the playbook sets it, since it must match the
-# line's targeting.
+# The audience is the one the ad's line targets, and the emphasis follows the audience unless an
+# experiment or the playbook sets it.
 ROTATED = ("angle", "hook", "tone", "length", "cta")
 ROTATION = {
     "angle": list(AD_COPY["angle"]),
@@ -76,15 +81,24 @@ COPY_FIELDS = set(AD_COPY) | {"copy_brief"}
 
 
 def copy_style(db, post):
-    """The ad copy approach: a rotating start, then the approved playbook, then the post's own tags."""
+    """The ad copy approach: a rotating start, what the audience's ads lean into, then the approved
+    playbook for that audience, then the post's own tags."""
     n = int(hashlib.sha256(post.id.encode()).hexdigest()[:8], 16)
-    chosen = {"audience": "general"}
+    chosen = {}
     for dim in ROTATED:
         options = ROTATION[dim]
         chosen[dim] = options[n % len(options)]
         n //= len(options)
-    chosen |= {k: v for k, v in playbook(db, post.platform).items() if k in COPY_FIELDS}
-    return chosen | {k: v for k, v in (post.style_tags or {}).items() if k in COPY_FIELDS}
+    own = {k: v for k, v in (post.style_tags or {}).items() if k in COPY_FIELDS}
+    audience = own.get("audience") or playbook(db, post.platform).get("audience") or "general"
+    approved = {k: v for k, v in playbook(db, post.platform, audience).items() if k in COPY_FIELDS}
+    return chosen | {"emphasis": default_emphasis(audience)} | approved | own | {"audience": audience}
+
+
+def written_for(tags, audience):
+    """Style tags for an ad addressed to an audience. Its emphasis is chosen again for that audience."""
+    tags = {k: v for k, v in (tags or {}).items() if k != "emphasis"}
+    return tags | {"audience": audience}
 
 
 def writer_brief(style_tags):
@@ -99,16 +113,35 @@ def writer_brief(style_tags):
     }
 
 
-def playbook(db, platform):
+def playbook(db, platform, audience=""):
+    """Approved style guidance for a platform: what guides every audience, then this audience's own."""
     rows = db.scalars(
         select(AdPlaybook)
-        .where(AdPlaybook.platform == platform, AdPlaybook.status == "approved")
-        .order_by(AdPlaybook.approved_at, AdPlaybook.id)
+        .where(
+            AdPlaybook.platform == platform,
+            AdPlaybook.status == "approved",
+            AdPlaybook.audience.in_(("", audience) if audience else ("",)),
+        )
+        .order_by(AdPlaybook.audience != "", AdPlaybook.approved_at, AdPlaybook.id)
     )
     tags = {}
     for row in rows:
         tags.update(row.tags)
     return tags
+
+
+def audience_playbooks(db, platform):
+    """Approved guidance that applies to one audience only, by audience."""
+    scoped = db.scalars(
+        select(AdPlaybook.audience)
+        .where(AdPlaybook.platform == platform, AdPlaybook.status == "approved", AdPlaybook.audience != "")
+        .distinct()
+    )
+    everyone = playbook(db, platform)
+    return {
+        audience: {k: v for k, v in playbook(db, platform, audience).items() if everyone.get(k) != v}
+        for audience in sorted(scoped)
+    }
 
 
 def style(db, p, assets=None):
@@ -132,6 +165,7 @@ def style(db, p, assets=None):
         "cta": "invitation" if p.kind == "promotional" else "none",
         "angle": "scene",
         "audience": "general",
+        "emphasis": "balanced",
         "origin": "organic",
         "experiment_id": "",
     } | (p.style_tags or {})
@@ -140,21 +174,93 @@ def style(db, p, assets=None):
 class ExperimentInput(Input):
     source_id: str
     hypothesis: str = Field(min_length=5, max_length=600)
-    tag: str
-    value: str = Field(min_length=1, max_length=100)
+    tag: str = Field(
+        description="The one thing the variant changes: a style tag (format, visual, hook, tone, length, cta, "
+        "angle, emphasis), or the targeting of its test line (audience, location)."
+    )
+    value: str = Field(
+        min_length=1, max_length=100,
+        description="The variant's value. For audience, a listed audience. For location, the place the "
+        "variant's test line targets, as that line is labelled.",
+    )
     cap_cents: int = Field(gt=1, le=100000000)
     origin: str = Field("internal", max_length=150)
     variant_asset_ids: list[str] = Field(default_factory=list, max_length=10)
     generate_visual: VisualIdea | None = None
     # How the variant's ad copy should carry out the changed tag, in the agent's or admin's words.
     copy_brief: str = Field("", max_length=800)
+    audience: str = Field(
+        "", max_length=40,
+        description="The listed audience both arms' test lines target and the copy is written for. In an "
+        "audience test, the control arm's. Empty keeps the source's audience.",
+    )
+    location: str = Field(
+        "", max_length=200,
+        description="Where both arms' test lines run. Required in a location test, as the control arm's place.",
+    )
+
+
+def tested(row):
+    """What an experiment changes: the targeting of its lines, or else one style tag."""
+    changed = [k for k, v in row.variant.items() if row.control.get(k) != v and k != "copy_brief"]
+    return next((k for k in ("location", "audience") if k in changed), changed[0] if changed else "")
+
+
+def same_creative(row):
+    """Whether both arms run one ad: nothing about its copy or media differs between them."""
+    return not row.arms.get("variant_asset_ids") and not row.arms.get("media_job_id") and all(
+        row.control.get(k) == row.variant.get(k) for k in (STYLE_FIELDS | COPY_FIELDS)
+    )
+
+
+def targeting_test(row):
+    """Whether the arms' lines differ in who or where they target.
+
+    Audience tests proposed before lines recorded their audience changed only the copy.
+    """
+    change = tested(row)
+    return change == "location" or (change == "audience" and "location" in row.control)
+
+
+def tailored(row):
+    """Whether each arm speaks to its own reader, so it may lead with different approved facts."""
+    return tested(row) in {"audience", "emphasis"}
+
+
+def targeting_issue(row, control_line, variant_line):
+    """Why two test lines can't carry the arms: each must target who and where its arm says."""
+    lines = {"control": control_line, "variant": variant_line}
+    targeted = targeting_test(row)
+    for arm, tags in (("control", row.control), ("variant", row.variant)):
+        wanted = (tags if targeted else row.control).get("audience", "general")
+        line = lines[arm]
+        if wanted in AUDIENCES and line.audience != wanted:
+            return (
+                f"The {arm} arm's test line must target {readers(wanted)}; this one targets "
+                f"{readers(line.audience)}. Choose another test line, or change the line's audience under "
+                "Advertising lines."
+            )
+        if tags.get("location") and place(line.location) != place(tags["location"]):
+            return (
+                f"The {arm} arm's test line must target {tags['location']}; this one "
+                + (f"is labelled {line.location}" if line.location else "has no location")
+                + ". Choose another test line, or change the line's location under Advertising lines."
+            )
+    change = tested(row) if targeted else ""
+    if change != "audience" and control_line.audience != variant_line.audience:
+        return "Both test lines must target the same audience."
+    if change != "location" and place(control_line.location) != place(variant_line.location):
+        return "Both test lines must target the same location."
+    return ""
 
 
 def propose_experiment(db, spec, today, actor, *, settings=None):
     policy = locked_policy(db)
     source = db.get(Post, spec.source_id)
-    if not source or spec.tag not in STYLE_FIELDS or spec.cap_cents % 2:
-        raise ValueError("Select a source, a single style tag, and an evenly divisible split budget.")
+    if not source or spec.tag not in TEST_FIELDS or spec.cap_cents % 2:
+        raise ValueError(
+            "Select a source, one style tag, audience or location to change, and an evenly divisible split budget."
+        )
     visual_test = spec.tag in {"format", "visual"}
     has_assets = bool(spec.variant_asset_ids)
     wants_generation = spec.generate_visual is not None
@@ -175,10 +281,27 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         not all(load_assets(db, spec.variant_asset_ids)) or spec.variant_asset_ids == source.asset_ids
     ):
         raise ValueError("Choose existing alternative assets for the visual variant.")
-    control = {
-        k: v for k, v in (style(db, source) | playbook(db, source.platform)).items() if k in STYLE_FIELDS
-    }
-    if control[spec.tag] == spec.value:
+    observed = style(db, source)
+    audience = listed(spec.audience) if spec.audience else (observed | playbook(db, source.platform))["audience"]
+    # Copy for another audience than the source's leans into what that audience cares about.
+    kept = audience == observed["audience"] and "emphasis" in (source.style_tags or {})
+    lean = {} if kept else {"emphasis": default_emphasis(audience)}
+    approved = playbook(db, source.platform, audience)
+    control = {k: v for k, v in (observed | lean | approved | {"audience": audience}).items() if k in STYLE_FIELDS}
+    control["location"] = " ".join(spec.location.split())
+    value = " ".join(spec.value.split())
+    if spec.tag == "audience":
+        # The variant's line targets another audience, and its copy is written for that audience.
+        theirs = audience_playbooks(db, source.platform).get(listed(value), {})
+        change = {"emphasis": default_emphasis(value)} | {k: v for k, v in theirs.items() if k in STYLE_FIELDS}
+        change["audience"] = value
+    elif spec.tag == "location":
+        if not control["location"]:
+            raise ValueError("For a location test, enter the location the control arm's line targets.")
+        change = {"location": value}
+    else:
+        change = {spec.tag: value}
+    if place(control[spec.tag]) == place(value):
         raise ValueError("The variant must change one tag.")
     retired = db.scalars(
         select(AdExperiment).where(
@@ -188,9 +311,15 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         )
     )
     if any(
-        old.variant.get(spec.tag) == spec.value and old.control.get(spec.tag) != spec.value for old in retired
+        place(old.variant.get(spec.tag)) == place(value)
+        and place(old.control.get(spec.tag)) != place(value)
+        # What lost with one audience can still be tried with another.
+        and old.control.get("audience", "general") == audience
+        for old in retired
     ):
-        raise ValueError("This style is retired until its 90-day retest window.")
+        raise ValueError(
+            f"This {spec.tag if spec.tag in TARGETING_FIELDS else 'style'} is retired until its 90-day retest window."
+        )
     week = monday(today)
     if (
         db.scalar(
@@ -226,7 +355,7 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         source_id=source.id,
         starts=today,
         control=control,
-        variant=control | {spec.tag: spec.value} | ({"copy_brief": brief} if brief else {}),
+        variant=control | change | ({"copy_brief": brief} if brief else {}),
         hypothesis=spec.hypothesis,
         cap_cents=spec.cap_cents,
         arms={"origin": spec.origin, "variant_asset_ids": spec.variant_asset_ids},
@@ -261,6 +390,10 @@ def request_variants(db, settings, row):
         row.arms = row.arms | {"variant_asset_ids": [job.output_asset_id]}
     for arm, tags in (("control", row.control), ("variant", row.variant)):
         if arm not in row.arms:
+            if arm == "variant" and same_creative(row):
+                # Only the lines' targeting differs, so both arms run the control's ad.
+                row.arms = row.arms | {"variant": row.arms["control"]}
+                continue
             media = (row.arms.get("variant_asset_ids") if arm == "variant" else None) or source.asset_ids
             p = draft(
                 db,
@@ -274,11 +407,20 @@ def request_variants(db, settings, row):
             )
             p.ad_only = True
             p.simulation_only = requires_simulation(db, source)
-            p.style_tags = tags | {"experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id}
+            # Where an arm runs is its line's targeting, not part of the ad.
+            p.style_tags = {k: v for k, v in tags.items() if k != "location"} | {
+                "experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id}
             row.arms = row.arms | {arm: p.id}
     if not job_id:
         row.status = "drafted"
     db.commit()
+    request = (
+        "Write this experiment arm's ad copy from its style_brief, for the audience and emphasis it names. "
+        "Lead with the approved facts that matter most to that reader. For context, the source caption: "
+        if tailored(row)
+        else "Write this experiment arm's ad copy from its style_brief. Retain the "
+        "control message and cited facts from this source caption: "
+    )
     for arm in ("control", "variant"):
         p = db.get(Post, row.arms[arm])
         if p.status == "draft":
@@ -286,8 +428,7 @@ def request_variants(db, settings, row):
                 db,
                 settings,
                 p,
-                revision_request="Write this experiment arm's ad copy from its style_brief. Retain the "
-                "control message and cited facts from this source caption: " + source.caption,
+                revision_request=request + source.caption,
                 previous_caption=source.caption,
             )
         if p.status == "generated":
@@ -323,13 +464,15 @@ def finish_generated_variants(db, settings):
             db.commit()
 
 
-def bind(db, row, control_id, variant_id, audience, actor):
+def bind(db, row, control_id, variant_id, actor):
     locked_policy(db)
     db.refresh(row)
-    if row.status != "drafted" or control_id == variant_id or not audience.strip():
-        raise ValueError("Assign two distinct testing lines and a shared audience.")
+    if row.status != "drafted" or control_id == variant_id:
+        raise ValueError("Assign two distinct testing lines to a drafted experiment.")
     from .creative import carries
 
+    # Arms that share one ad, or that each speak to their own reader, aren't held to the source's facts.
+    matched = not tailored(row) and row.arms["control"] != row.arms["variant"]
     for arm, key in (("control", control_id), ("variant", variant_id)):
         line, p = db.get(AdLine, key, populate_existing=True), db.get(Post, row.arms[arm])
         if (
@@ -341,15 +484,13 @@ def bind(db, row, control_id, variant_id, audience, actor):
             or not carries(db, line, p)
         ):
             raise ValueError("Use reviewed creatives and dedicated test lines that run their Studio campaign.")
-        if set(p.fact_ids) != set(db.get(Post, row.source_id).fact_ids):
+        if matched and set(p.fact_ids) != set(db.get(Post, row.source_id).fact_ids):
             raise ValueError("Both arms must use the same approved facts and message.")
     a, b = db.get(AdLine, control_id), db.get(AdLine, variant_id)
-    if (
-        a.daily_cents != b.daily_cents
-        or not 0 < a.daily_cents * 14 <= row.cap_cents // 2
-        or a.location != b.location
-    ):
-        raise ValueError("The arms need equal budgets, location, and audience.")
+    if a.daily_cents != b.daily_cents or not 0 < a.daily_cents * 14 <= row.cap_cents // 2:
+        raise ValueError("The arms need equal daily budgets that fit the experiment's budget over 14 days.")
+    if issue := targeting_issue(row, a, b):
+        raise ValueError(issue)
     occupied = db.scalars(
         select(AdExperiment).where(AdExperiment.id != row.id, AdExperiment.status == "running")
     )
@@ -358,7 +499,11 @@ def bind(db, row, control_id, variant_id, audience, actor):
         for e in occupied
     ):
         raise ValueError("A testing line is in another experiment.")
-    row.arms = row.arms | {"control_line": control_id, "variant_line": variant_id, "audience": audience}
+    row.arms = row.arms | {
+        "control_line": control_id,
+        "variant_line": variant_id,
+        "audience": " / ".join(dict.fromkeys(label(line.audience) for line in (a, b))),
+    }
     row.status = "running"
     audit(db, actor, "split_bound", row.id, {"per_arm_cap": row.cap_cents // 2})
 
@@ -414,13 +559,21 @@ def conclude(db, row, today):
 def propose_playbook(db, row):
     if row.status != "winner":
         raise ValueError("A completed winning experiment is required.")
+    if targeting_test(row):
+        raise ValueError(
+            "A winning audience or location is a targeting result, not style guidance. "
+            "Give it a core advertising line so the weekly budget can follow it."
+        )
     existing = db.scalar(select(AdPlaybook).where(AdPlaybook.experiment_id == row.id))
     if existing:
         return existing
+    audience = row.control.get("audience", "general")
     change = AdPlaybook(
         experiment_id=row.id,
         platform=row.platform,
         tags={k: v for k, v in row.variant.items() if row.control.get(k) != v},
+        # A style proven with one audience guides that audience's ads only.
+        audience=audience if audience in AUDIENCES and audience != "general" else "",
     )
     db.add(change)
     db.flush()

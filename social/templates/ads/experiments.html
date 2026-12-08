@@ -1,21 +1,35 @@
 <section id="ads-experiments" aria-labelledby="ads-experiments-title">
-  <h2 id="ads-experiments-title">Style and copy experiments</h2>
-  <details class="inline-help"><summary>How experiments work</summary><p>Tests one change at a time, such as a question hook instead of a statement, a problem-first angle or copy written for contractors, on two matched test lines paid from the testing reserve. Both lines have the same facts, audience, location and daily budget. Copy direction tells the ad writer how the variant's copy carries out the change; both arms still pass the same fact checks. A winning style becomes guidance for ad copy and visuals only after you approve it. Social Studio's organic captions keep their own voice.</p>
-  <ol class="steps ads-steps"><li><span class="step-number">1</span>Propose</li><li><span class="step-number">2</span>Generate and check variants</li><li><span class="step-number">3</span>Bind two test lines</li><li><span class="step-number">4</span>Run up to 14 days</li><li><span class="step-number">5</span>Approve the winning style</li></ol></details>
+  <h2 id="ads-experiments-title">Audience, location and style experiments</h2>
+  <details class="inline-help"><summary>How experiments work</summary><p>Tests one change at a time on two test lines with the same daily budget, paid from the testing reserve.</p>
+  <ul class="ads-list">
+    <li><b>Audience.</b> The two lines target different audiences, and each arm's ad is written for its audience: {% for key, a in ads.audiences.items() if a.emphasis != 'balanced' %}{{ a.emphasis }} for {{ a.label|lower }}{{ ', ' if not loop.last }}{% endfor %}.</li>
+    <li><b>Location.</b> The two lines target different places and run the same ad, so the place is the only difference.</li>
+    <li><b>The ad itself.</b> Both lines target the same audience and location. One thing changes: what the ad leans into (emphasis), its angle, hook, tone, length, call to action, format or visual.</li>
+  </ul>
+  <p>Copy direction tells the ad writer how the variant's copy carries out the change; every arm still passes the same fact checks. A winning style becomes guidance for that audience's ad copy and visuals only after you approve it. A winning audience or location is a targeting result: give it a core advertising line so the weekly budget can follow it. Social Studio's organic captions keep their own voice.</p>
+  <ol class="steps ads-steps"><li><span class="step-number">1</span>Propose</li><li><span class="step-number">2</span>Generate and check variants</li><li><span class="step-number">3</span>Bind two test lines</li><li><span class="step-number">4</span>Run up to 14 days</li><li><span class="step-number">5</span>Act on the winner</li></ol></details>
   {% if ads.experiments %}<div class="ads-table"><table><thead><tr><th>Hypothesis</th><th>Change tested</th><th>Budget</th><th>Status</th><th>Result</th></tr></thead><tbody>
-  {% for e in ads.experiments %}  <tr><td><strong>{{ e.hypothesis }}</strong><small>{{ e.platform|platform }} · started {{ e.starts }}</small></td>
-    <td>{% for k, v in e.variant.items() if e.control.get(k) != v %}{{ k }}: {{ e.control.get(k) }} → <b>{{ v }}</b>{% endfor %}</td>
+  {% for e in ads.experiments %}{% set targeted = ads.targeting_test(e) %}{% set base = e.control.get('audience', 'general') %}
+  <tr><td><strong>{{ e.hypothesis }}</strong><small>{{ e.platform|platform }} · started {{ e.starts }}{% if base != 'general' and ads.tested(e) != 'audience' %} · for {{ audience_label(base)|lower }}{% endif %}{% if e.control.get('location') and ads.tested(e) != 'location' %} · in {{ e.control.location }}{% endif %}</small></td>
+    <td>{% for k, v in e.variant.items() if e.control.get(k) != v %}{{ k|replace('_',' ') }}: {{ (audience_label(e.control.get(k)) if k == 'audience' else e.control.get(k)) or 'none' }} → <b>{{ audience_label(v) if k == 'audience' else v }}</b>{% if not loop.last %}<br>{% endif %}{% endfor %}
+      <small>{{ 'Targeting test: the lines differ, ' ~ ('each arm has its own wording' if ads.tested(e) == 'audience' else 'both run one ad') if targeted else 'Ad test: the lines match' }}</small></td>
     <td class="num">{{ money(e.cap_cents) }}<small>{{ money(e.cap_cents // 2) }} per arm</small></td>
     <td><span class="status {{ 'approved' if e.status == 'winner' else 'scheduled' if e.status == 'running' else '' }}">{{ e.status|replace('_',' ') }}</span></td>
     <td>{% if e.result %}{{ pct(e.result.probability) }} chance the variant is better<small>{{ e.result.metric }} · through {{ e.result.through }}{% if not e.result.balanced %} · delivery unbalanced{% endif %}</small>{% endif %}
       <div class="ads-buttons">
       {% if e.status in ['proposed','drafted'] %}{{ button('variants','Generate and check variants',e.id,'compact-button') }}{% endif %}
       {% if e.status=='running' %}{{ button('conclude','Evaluate stop rule',e.id,'compact-button') }}{% endif %}
-      {% if e.status=='winner' %}{{ button('playbook','Propose playbook change',e.id,'compact-button primary') }}{% endif %}
+      {% if e.status=='winner' and not targeted %}{{ button('playbook','Propose playbook change',e.id,'compact-button primary') }}{% endif %}
       </div>
-      {% if e.status=='drafted' %}<form method="post" action="/forms/ads/bind">{{ token() }}<input type="hidden" name="id" value="{{ e.id }}"><div class="ads-grid">{% for arm in ['control','variant'] %}<label>{{ arm|title }} test line ID{% if e.arms[arm] %} · <a href="/posts/{{ e.arms[arm] }}">review draft</a>{% endif %}<input name="{{ arm }}_line" required></label>{% endfor %}<label>Shared audience<input name="audience" required></label></div><button class="compact-button">Start matched split</button></form>{% endif %}</td></tr>
+      {% if e.status=='winner' and targeted %}{% set won = e.variant[ads.tested(e)] %}<small>{{ audience_label(won) if ads.tested(e) == 'audience' else won }} won this test. <a href="/admin/ads?tab=lines#ads-register">Give it a core advertising line</a> so the weekly budget can follow it.</small>{% endif %}
+      {% if e.status=='drafted' %}<form method="post" action="/forms/ads/bind">{{ token() }}<input type="hidden" name="id" value="{{ e.id }}"><div class="ads-grid">{% for arm in ['control','variant'] %}{% set tags = e[arm] %}{% set who = (tags if targeted else e.control).get('audience', 'general') %}
+        <label>{{ arm|title }} test line{% if e.arms[arm] %} · <a href="/posts/{{ e.arms[arm] }}">review draft</a>{% endif %}
+          <select name="{{ arm }}_line" required><option value="">Choose a test line</option>{% for l in ads.lines if l.pool == 'test' and l.platform == e.platform %}<option value="{{ l.id }}">{{ l.report_id }}{{ line_targeting(l) }} · {{ money(l.daily_cents) }}/day</option>{% endfor %}</select>
+          <small>Targets {{ audience_readers(who) }}{% if tags.get('location') %} in {{ tags.location }}{% endif %}</small></label>{% endfor %}</div>
+        <p class="muted">{% if ads.lines|selectattr('pool', 'equalto', 'test')|selectattr('platform', 'equalto', e.platform)|list|length < 2 %}<a href="/admin/ads?tab=lines#ads-register">Register two {{ e.platform|platform }} test lines</a> first: one ad set, campaign or line item for each arm, created on the ad platform with the arm's targeting. {% endif %}Each line's audience and location, set under <a href="/admin/ads?tab=lines#ads-lines">Advertising lines</a>, must match its arm. Both lines need the same daily budget, at most {{ money(e.cap_cents // 28) }} a day.</p>
+        <button class="compact-button">Start matched split</button></form>{% endif %}</td></tr>
   {% endfor %}</tbody></table></div>{% else %}<p class="muted">No experiments yet.</p>{% endif %}
-  {% if ads.playbook %}<h3>Style guidance</h3><ul class="ads-list">{% for b in ads.playbook %}<li><b>{{ b.platform|platform }}</b>: {% for k, v in b.tags.items() %}{{ k }} → {{ v }}{{ ', ' if not loop.last }}{% endfor %} <span class="status {{ 'approved' if b.status == 'approved' else 'awaiting_review' }}">{{ b.status }}</span>{% if b.status=='pending' %}{{ button('approve_playbook','Approve style guidance',b.id,'compact-button') }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+  {% if ads.playbook %}<h3>Style guidance</h3><ul class="ads-list">{% for b in ads.playbook %}<li><b>{{ b.platform|platform }}{% if b.audience %} · {{ audience_label(b.audience)|lower }}{% endif %}</b>: {% for k, v in b.tags.items() %}{{ k|replace('_',' ') }} → {{ v }}{{ ', ' if not loop.last }}{% endfor %} <span class="status {{ 'approved' if b.status == 'approved' else 'awaiting_review' }}">{{ b.status }}</span>{% if b.status=='pending' %}{{ button('approve_playbook','Approve style guidance',b.id,'compact-button') }}{% endif %}</li>{% endfor %}</ul>{% endif %}
   {% if ads.trend_signals %}<details><summary>Recent trend signals</summary>
     <ul class="ads-list">{% for s in ads.trend_signals %}<li><strong>{{ s.source }}</strong> · {{ s.observed }}<br>{{ s.signal }}</li>{% endfor %}</ul></details>{% endif %}
   {% for c in ads.campaigns if c.brief.next_trend_direction %}<p><strong>{{ c.name }} · next batch</strong><br>{{ c.brief.next_trend_direction.direction }}
@@ -28,19 +42,23 @@
   <details><summary>Propose an experiment</summary><form method="post" action="/forms/ads/experiment">{{ token() }}
     <div class="ads-grid">
     <label>Source post ID<input name="source_id" required></label>
-    <label>Style tag to change<select name="tag" required>{% for t in ads.style_tags %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></label>
-    <label>New value<input name="value" required placeholder="question"></label>
+    <label>What to change<select name="tag" required>{% for group, tags in ads.test_tags.items() %}<optgroup label="{{ group }}">{% for t in tags %}<option value="{{ t }}">{{ 'Call to action' if t == 'cta' else t|capitalize }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+    <label>The variant's value<input name="value" required maxlength="100" list="ads-test-values" placeholder="question"><small>For audience: {{ ads.audiences|join(', ') }}. For location: the place the variant's test line targets. For emphasis: {{ ads.emphases|join(', ') }}, or your own.</small></label>
     <label>Total budget for both arms, $<input type="number" min="0.02" step="0.02" name="usd_cap_cents" required></label>
+    <label>Audience both arms target<select name="audience"><option value="">Same as the source post</option>{% for key, a in ads.audiences.items() %}<option value="{{ key }}">{{ a.label }}</option>{% endfor %}</select><small>In an audience test, the control arm's audience.</small></label>
+    <label>Location both arms run in<input name="location" maxlength="200" list="ads-test-locations"><small>Required for a location test, as the control arm's place. Otherwise optional.</small></label>
     <label>Variant asset IDs (format or visual tests, comma separated)<input name="variant_asset_ids"></label>
     <label>Idea source (optional)<input name="origin" maxlength="150" placeholder="internal"></label>
     </div>
-    <label>Hypothesis<textarea name="hypothesis" rows="2" minlength="5" maxlength="600" required placeholder="A question hook attracts more project inquiries."></textarea></label>
+    <datalist id="ads-test-values">{% for key in ads.audiences %}<option value="{{ key }}">{% endfor %}{% for key in ads.emphases %}<option value="{{ key }}">{% endfor %}{% for place in ads.locations %}<option value="{{ place }}">{% endfor %}</datalist>
+    <datalist id="ads-test-locations">{% for place in ads.locations %}<option value="{{ place }}">{% endfor %}</datalist>
+    <label>Hypothesis<textarea name="hypothesis" rows="2" minlength="5" maxlength="600" required placeholder="Contracting firms in Dallas–Fort Worth bring in more project inquiries per dollar than in Phoenix."></textarea></label>
     {% if ads.trend_signals %}<details><summary>Generate new media for a visual or format test</summary>
       <label>What should the variant show?<textarea name="visual_direction" maxlength="700" rows="2"></textarea></label>
       <div class="ads-grid"><label>Media format<select name="visual_format"><option value="image">Image</option><option value="video">Video</option></select></label>
       <label>Trend behind this idea<select name="signal_id"><option value="">Choose a signal</option>{% for s in ads.trend_signals %}<option value="{{ s.id }}">{{ s.source }} · {{ s.observed }} · {{ s.signal|truncate(90) }}</option>{% endfor %}</select></label></div></details>{% endif %}
     <label>Copy direction for the variant (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Open on the scheduling headache a contractor knows, then show the system as the clean answer."></textarea></label>
-    <p class="muted">The budget must fit the unreserved testing reserve. At most three experiments can start each week. A retired style can't be retested for 90 days.</p>
+    <p class="muted">The budget must fit the unreserved testing reserve. At most three experiments can start each week. A retired style, audience or location can't be retested for 90 days.</p>
     <button>Propose experiment</button></form></details>
   <details><summary>Save a trend signal</summary><p class="muted">Signals are ideas for the weekly review to consider, not evidence for budget changes.</p><form method="post" action="/forms/ads/signal">{{ token() }}<div class="ads-grid"><label>Trend source<input name="source" required></label><label>Observed signal<input name="signal" required></label></div><button>Save signal</button></form></details>
 </section>
