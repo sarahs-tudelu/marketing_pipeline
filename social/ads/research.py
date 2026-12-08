@@ -29,6 +29,7 @@ from .experiments import (
 )
 from .models import AdCreative, AdExperiment, AdLine, AdReport
 from .review import ReviewInput, allocation_plan, convention_calendar, save_review
+from .switches import AGENT_TOOLS, on
 from .trends import recent_signals
 
 
@@ -222,7 +223,17 @@ def performance(db, today):
     }
 
 
+def offered_tools(db):
+    """The tools administrators leave on for the weekly review."""
+    return [t for t in TOOLS if not (key := AGENT_TOOLS.get(t["name"])) or on(db, key)]
+
+
 def dispatch(db, settings, name, args, today, client=None):
+    if (key := AGENT_TOOLS.get(name)) and not on(db, key):
+        if name == "create_test_line":
+            return {"status": "not_created", "reason": "Administrators have turned off creating test lines. "
+                    "Say in the report which test line the operator must create."}
+        raise ValueError("An administrator has turned this off.")
     if name == "get_allocation_plan":
         return allocation_plan(db, today)
     if name == "get_platform_targeting":
@@ -248,10 +259,11 @@ def dispatch(db, settings, name, args, today, client=None):
                                          "weekly-agent", today)
         except ValueError as exc:
             return {"status": "not_created", "reason": str(exc)[:600]}
+        waits = ("Created paused. Studio turns it on once it is planned for an experiment."
+                 if on(db, "line_on") else
+                 "Created paused. A person turns it on under Advertising lines before it can carry an experiment arm.")
         return {"status": made.state, "line": made.line_id, "name": made.plan.get("name"),
-                "targets": made.plan.get("summary"),
-                "next": made.detail or "Created paused. A person turns it on under Advertising lines before it "
-                "can carry an experiment arm."}
+                "targets": made.plan.get("summary"), "next": made.detail or waits}
     if name == "get_convention_calendar":
         return convention_calendar(db, today)
     if name == "get_performance":
@@ -311,7 +323,8 @@ def weekly_agent(db, settings, client, today):
     if not token:
         raise ValueError("Connect Studio's Anthropic API key.")
     domains = [v.strip() for v in settings.ads_web_domains.split(",") if v.strip()]
-    tools = list(TOOLS)
+    allowed = offered_tools(db)
+    tools = list(allowed)
     if domains:
         tools.append(dict(type="web_search_20260318", name="web_search", max_uses=3, allowed_domains=domains))
     facts = db.scalar(select(FactSheet).order_by(FactSheet.created_at.desc()).limit(1))
@@ -387,7 +400,7 @@ def weekly_agent(db, settings, client, today):
         blocks = data["content"]
         searches += sum(b.get("type") == "server_tool_use" and b.get("name") == "web_search" for b in blocks)
         if domains:
-            tools = list(TOOLS)
+            tools = list(allowed)
             if searches < 3:
                 tools.append(
                     dict(

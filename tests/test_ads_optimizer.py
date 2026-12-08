@@ -872,7 +872,8 @@ def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
                     "campaigns": "ads-campaigns", "promotions": "ads-content", "downloads": "ads-downloads",
                     "pending": "ads-pending", "automatic": "ads-automatic", "creative": "ads-creative",
                     "experiments": "ads-experiments", "events": "ads-conventions", "lines": "ads-lines",
-                    "connections": "crm-leads", "guide": "ads-workflow", "activity": "ads-activity"}
+                    "automation": "ads-automation", "connections": "crm-leads", "guide": "ads-workflow",
+                    "activity": "ads-activity"}
         assert set(sections) == set(TABS)
         for tab, section in sections.items():
             page = client.get("/admin/ads", params={"tab": tab})

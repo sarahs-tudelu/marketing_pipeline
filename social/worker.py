@@ -103,6 +103,14 @@ def tick(factory, settings):
 
         finish_generated_variants(db, settings)
         advance_queue(db, settings)
+        from .ads.autopilot import review_queue
+
+        # Reviews and caption requests administrators have let Studio make without a person.
+        try:
+            review_queue(db, settings)
+        except Exception as exc:
+            db.rollback()  # Publishing below must not wait on a review that could not be made.
+            event("automation_review_failed", error=type(exc).__name__)
         publish_due(db, settings)
         held = db.scalar(select(func.count()).select_from(Post).where(Post.status == "held"))
         if held >= settings.held_alert_threshold:
@@ -147,6 +155,11 @@ def make_scheduler(factory, settings):
                           max_instances=1, coalesce=True, misfire_grace_time=3600)
     if settings.ads_enabled:
         scheduler.add_job(poll_reports, "interval", minutes=5, args=[factory, settings], max_instances=1, coalesce=True)
+        from .ads.autopilot import tick as autopilot_tick
+
+        # Experiment steps administrators have switched on. It places and starts ads, so it shares the media lane.
+        scheduler.add_job(autopilot_tick, "interval", minutes=5, args=[factory, settings],
+                          max_instances=1, coalesce=True, executor="media", misfire_grace_time=None)
         scheduler.add_job(ads_tick, "cron", hour=7, minute=15, args=[factory, settings],
                           max_instances=1, coalesce=True, misfire_grace_time=86400)
     if settings.post_promotions_enabled or settings.meta_promotions_enabled:

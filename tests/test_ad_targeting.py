@@ -584,11 +584,11 @@ def test_the_lines_page_shows_platform_targeting_audiences_and_the_turn_on_step(
         assert "confirmed the line is on" in page and 'action="/forms/ads/line_on"' not in page
         assert "Waiting for you to turn it on" not in page
         refused = web.post("/forms/ads/line_on", data={"csrf": csrf, "tab": "lines", "id": made.line_id}).text
-        assert "Only a paused test line that Studio created" in refused
+        assert "Studio already shows this line as on." in refused
         api.segments = True
         page = web.post("/forms/ads/audiences", data={"csrf": csrf, "tab": "lines"}).text
         assert "Audiences and line targeting read from Meta and LinkedIn." in page and "Customer companies" in page
-        assert "Test line turned on" in web.get("/admin/ads?tab=activity").text
+        assert "Line turned on" in web.get("/admin/ads?tab=activity").text
     assert api.status["555"] == "ACTIVE"
 
 

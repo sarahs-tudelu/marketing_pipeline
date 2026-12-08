@@ -30,6 +30,8 @@ class AdPolicy(Base):
     killed: Mapped[bool] = mapped_column(default=False)
     started: Mapped[date | None] = mapped_column(Date)
     crm_through: Mapped[date | None] = mapped_column(Date)
+    # What administrators let Studio do without a person, by switch. A switch not listed keeps its default.
+    automation: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class AdEvent(Base):

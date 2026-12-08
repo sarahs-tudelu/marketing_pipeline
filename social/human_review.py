@@ -63,7 +63,11 @@ def approve(db, settings, post, actor, reviewed_digest):
     require_no_replacement(db, post)
     if not reviewed_digest or reviewed_digest != content_digest(post, load_assets(db, post.asset_ids)):
         raise ValueError("This post changed since you opened it. Refresh and review the current media and caption.")
-    transition(db, post, "generated", "Human requested approval; rerunning checks", actor)
+    from .ads.switches import ACTOR
+
+    # The record says who asked: a person, or Studio where administrators allow it.
+    transition(db, post, "generated", "Studio requested approval, as administrators allow; rerunning checks"
+               if actor == ACTOR else "Human requested approval; rerunning checks", actor)
     live = (settings.ai_mode == "live" if post.ad_only and post.platform in PAID_ONLY
             else settings.wants_live(post.platform, db.get(Account, post.platform)))
     return run_gate(db, settings, post, human_actor=actor, live=not post.simulation_only and live)

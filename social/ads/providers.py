@@ -476,3 +476,25 @@ class SocialAdsAPI:
         else:
             fields = {"budget_in_micro_currency": amount * 10000} if amount else {"status": "PAUSED"}
             self.request("PATCH", self.path, body=[{"id": line.budget_id} | fields])
+
+    def resume(self, line):
+        """Turn a paused line back on. The opposite of set_budget(line, 0); the budget is left as it is."""
+        if self.network == "meta":
+            self.request("POST", self.path, form={"status": "ACTIVE"})
+        elif self.network == "linkedin":
+            self.request(
+                "POST",
+                self.path,
+                headers={"X-RestLi-Method": "PARTIAL_UPDATE"},
+                body={"patch": {"$set": {"status": "ACTIVE"}}},
+            )
+        elif self.network == "x":
+            self.request("PUT", self.path, params={"entity_status": "ACTIVE"})
+        elif self.network == "tiktok":
+            self.request(
+                "POST",
+                self.path + "/status/update/",
+                body={"adgroup_ids": [line.budget_id], "operation_status": "ENABLE", "advertiser_id": line.account},
+            )
+        else:
+            self.request("PATCH", self.path, body=[{"id": line.budget_id, "status": "ACTIVE"}])

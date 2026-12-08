@@ -528,7 +528,14 @@ def run_gate(db, settings, post, *, human_actor=None, **kwargs):
         if post.human_review_required and post.human_approved_digest != post.approved_digest:
             transition(db, post, "awaiting_review", "All checks passed; waiting for human review")
         else:
-            transition(db, post, "approved", "Human approved this media and caption; all checks passed" if human_actor else "All checks passed", human_actor or "pipeline")
+            from .ads.switches import ACTOR
+
+            reason = "All checks passed"
+            if human_actor:
+                # The record says who approved: a person, or Studio where administrators allow it.
+                reason = ("Approved without a person, as administrators allow; all checks passed"
+                          if human_actor == ACTOR else "Human approved this media and caption; all checks passed")
+            transition(db, post, "approved", reason, human_actor or "pipeline")
     from .clip_replace import source_job
 
     repair_job = source_job(db, post)

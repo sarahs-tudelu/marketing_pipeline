@@ -580,6 +580,55 @@ def control_meta_ad(db, settings, row, api, actor, action, daily_cents=None):
     meta_promotions.record_status(db, row, ad, actor)
 
 
+def start_test_ad(db, settings, row, api, actor):
+    """Start an experiment arm's paused ad. Its line then spends its daily budget until the experiment ends."""
+    from urllib.parse import quote
+
+    from . import trafficking
+
+    state = locked_policy(db)
+    db.refresh(row)
+    line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
+    require_registered(db, line)
+    if line.pool != "test" or line.network not in {"meta", "linkedin"}:
+        raise ValueError("Studio starts experiment ads on Meta and LinkedIn. Start this ad in the ad platform.")
+    if row.status != "created_paused" or not row.remote_id:
+        raise ValueError("Place the ad on its line, paused, before starting it.")
+    delivery_access(db, settings, line, state)
+    checked_content(db, settings, row, line, p)
+    if api.budget(line) != line.daily_cents:
+        raise ValueError("The line's budget changed or the line is off. Check the line before starting its ad.")
+    # Claimed like a delivery, so a second request can't start while this one is unanswered.
+    row.status, row.evidence = "sending", row.evidence | {"start_asked": True}
+    audit(db, actor, "ad_start_claim", row.id, {"ad": row.remote_id})
+    db.commit()  # Recorded before the request, so an unanswered one is checked, never sent again blindly.
+    try:
+        state = locked_policy(db)
+        db.refresh(row)
+        delivery_access(db, settings, line, state)
+        if line.network == "meta":
+            api.request("POST", "/" + row.remote_id, form={"status": "ACTIVE"})
+        else:
+            api.request("POST", f"/adAccounts/{line.account}/creatives/" + quote(row.remote_id, safe=""),
+                        headers={"X-RestLi-Method": "PARTIAL_UPDATE"},
+                        body={"patch": {"$set": {"intendedStatus": "ACTIVE"}}})
+        verified, delivery_state = trafficking.read_creative(api, line, row.remote_id, active=True)
+        if not verified:
+            raise ValueError("Status change pending.")
+        row.status = "active"
+        row.evidence = row.evidence | {"delivery_state": delivery_state}
+        audit(db, actor, "ad_started", row.id, {"ad": row.remote_id, "daily_cents": line.daily_cents})
+        db.commit()
+    except Exception:
+        db.rollback()
+        locked_policy(db)
+        db.refresh(row)
+        row.status = "uncertain"
+        audit(db, actor, "ad_start_unverified", row.id)
+        db.commit()
+        raise ValueError("The ad platform didn't confirm the ad started. Check it in the ad account.") from None
+
+
 def event_draft(db, settings, line, source, actor):
     from ..gate import run_gate
     from ..pipeline import draft, generate
@@ -648,6 +697,11 @@ def observe_delivery(db, row, api):
     if row.status in {"sending", "uncertain"} and paused:
         row.status = "created_paused"
         audit(db, "worker", "creative_reconciled", row.id, {"remote": row.remote_id})
+    elif row.status in {"sending", "uncertain"} and row.evidence.get("start_asked") and line.pool == "test":
+        # A start whose answer never arrived. The platform's own status settles whether it took.
+        if read_creative(api, line, row.remote_id, active=True)[0]:
+            row.status = "active"
+            audit(db, "worker", "ad_started", row.id, {"ad": row.remote_id, "reconciled": True})
     latest = db.scalar(
         select(Engagement)
         .where(Engagement.post_id == row.post_id, Engagement.simulated.is_(False))

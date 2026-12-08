@@ -17,13 +17,16 @@ from . import (
     ad_results,
     allocation,
     automatic,
+    autopilot,
     creative,
     crm,
     events,
     experiments,
     flights,
     jobs,
+    line_status,
     research,
+    switches,
     targeting,
 )
 from .audiences import AUDIENCES, EMPHASES
@@ -71,7 +74,8 @@ TABS = {
     "campaigns": "Ad campaigns", "promotions": "Promotions", "downloads": "Downloads",
     "pending": "Pending promotions", "automatic": "Automatic promotion", "creative": "Ad drafts",
     "experiments": "Experiments", "events": "Events",
-    "lines": "Advertising lines", "connections": "Connections & CRM", "guide": "How it works", "activity": "Activity log",
+    "lines": "Advertising lines", "automation": "Automation", "connections": "Connections & CRM",
+    "guide": "How it works", "activity": "Activity log",
 }
 # Pages of their own that sit in the Ads Optimizer's side menu.
 PAGES = {"conventions": ("/admin/conventions", "Convention ads"), "usage": ("/admin/usage", "Usage & costs")}
@@ -80,7 +84,7 @@ MENU = (
     ("Budgets", ("budgets", "monthly")),
     ("Results", ("campaigns", "promotions", "downloads")),
     ("Promote", ("pending", "automatic", "creative", "experiments", "events", "conventions")),
-    ("Setup", ("lines", "connections", "guide", "activity", "usage")),
+    ("Setup", ("lines", "automation", "connections", "guide", "activity", "usage")),
 )
 # Tabs that were renamed keep their old address.
 ALIASES = {"reporting": "lines"}
@@ -107,9 +111,19 @@ ACTIONS = {
     "line_created": "Test line created, paused",
     "line_create_refused": "Test line refused by the ad platform",
     "line_create_unverified": "Test line unconfirmed",
-    "line_on_claim": "Test line turn-on sent",
-    "line_on": "Test line turned on",
-    "line_on_unverified": "Test line turn-on unconfirmed",
+    "line_on_claim": "Line turn-on sent",
+    "line_on": "Line turned on",
+    "line_on_unverified": "Line turn-on unconfirmed",
+    "line_off_claim": "Line turn-off sent",
+    "line_off": "Line turned off",
+    "line_off_unverified": "Line turn-off unconfirmed",
+    "switch_on": "Automation switch turned on",
+    "switch_off": "Automation switch turned off",
+    "switches_all_on": "Every automation switch turned on",
+    "switches_all_off": "Every automation switch turned off",
+    "ad_start_claim": "Experiment ad start sent",
+    "ad_started": "Experiment ad started",
+    "ad_start_unverified": "Experiment ad start unconfirmed",
     "allocation_review": "Weekly review saved",
     "budget_claim": "Budget change sent",
     "budget_unverified": "Budget change unconfirmed",
@@ -328,6 +342,12 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
             select(AdLineRequest).order_by(AdLineRequest.created_at.desc()).limit(20)
         ).all() if tab == "lines" else [],
         "turn_on": {line.id for line in lines if targeting.can_turn_on(db, line)} if tab in {"lines", "experiments"} else set(),
+        # Lines a person turned off, or that stopped at a limit, which Studio can turn back on.
+        "resumable": {line.id for line in lines if not line.active and line_status.can_resume(line)},
+        "switchable": {line.id for line in lines if line_status.can_switch(line)},
+        # What administrators let Studio do without a person.
+        "switches": switches.grouped(db) if tab == "automation" else [],
+        "auto": {switch.key: enabled for switch, enabled in switches.states(db)},
         "targeting_networks": targeting.NAMES,
         "trend_signals": recent_signals(db, today) if tab == "experiments" else [],
         "trend_jobs": recent_jobs(db) if tab == "experiments" else [],
@@ -538,8 +558,29 @@ def perform(db, settings, action, f, request):
             return ("Audiences and line targeting read from Meta and LinkedIn." if not problems
                     else "Read what the platforms shared. Not read: " + " ".join(problems)[:300])
         elif action == "line_on":
-            targeting.turn_on(db, settings, client, key, actor, today)
-            return "The ad platform confirmed the line is on. It spends nothing until an experiment's ads start."
+            line = required(db, AdLine, key)
+            if targeting.can_turn_on(db, line):
+                targeting.turn_on(db, settings, client, key, actor, today)
+                return "The ad platform confirmed the line is on. It spends nothing until an experiment's ads start."
+            if line_status.turn_on(db, settings, client, key, actor, today):
+                return "The ad platform confirmed the line is on. The ads it holds are spending again."
+            return "The line was already on at the ad platform. Studio's record now matches."
+        elif action == "line_off":
+            line_status.turn_off(db, settings, client, key, actor)
+            return "The ad platform confirmed the line is off. Its ads and budget are kept."
+        elif action == "switch":
+            switch = switches.change(db, key, f.get("enabled") == "true", actor)
+            return f"{switch.label}: {'on' if f.get('enabled') == 'true' else 'off'}."
+        elif action == "switch_all":
+            switches.change_all(db, f.get("enabled") == "true", actor)
+            return ("Every automation switch is on." if f.get("enabled") == "true"
+                    else "Every automation switch is off. Studio waits for a person at each step.")
+        elif action == "automation_run":
+            if not settings.ads_enabled:
+                raise ValueError("Enable ads reporting before running experiment steps.")
+            done = autopilot.advance(db, settings, client, today, force=True)
+            return f"Studio took {len(done)} experiment {'step' if len(done) == 1 else 'steps'}." if done else (
+                "Nothing was ready. Each experiment says what it is waiting for under Experiments.")
         elif action == "plan":
             row = allocation.plan_week(db, today)
             return row.data.get("issue", "Weekly proposals ready.")

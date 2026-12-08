@@ -26,6 +26,7 @@ from .audiences import label, listed
 from .data import Input, LineInput, audit, locked_policy, policy, register
 from .models import AdAccountSync, AdExperiment, AdLine, AdLineRequest, AdTarget
 from .providers import AdsAPI, MetaRequestRejected
+from .switches import on
 
 NAMES = {"meta": "Meta", "linkedin": "LinkedIn"}
 NETWORKS = tuple(NAMES)
@@ -616,6 +617,8 @@ def overview(db, settings, platform, today):
                                              AdTarget.account.in_({line.account for line in lines}))
                       .order_by(AdTarget.kind, AdTarget.name)).all()
     blocked = writable(db, settings, state, lines[0].platform, today) if lines else "No line is registered here."
+    if not on(db, "agent_test_lines", state):
+        blocked = "Administrators have turned off creating test lines."
     return {
         "lines": [
             {"line": line.id, "platform": line.platform, "pool": line.pool, "active": line.active,
@@ -763,6 +766,9 @@ def create_line(db, settings, client, spec, actor, today):
         row.targeting = stored(verified, row, targeting, names, summary) | {"read_at": now().isoformat(timespec="seconds")}
         request = db.get(AdLineRequest, request_id, populate_existing=True)
         request.state, request.line_id = "created", row.id
+        if row.targeting.get("differs"):
+            # Kept with the request: the daily read replaces the line's own note.
+            request.plan = request.plan | {"differs": True}
         audit(db, actor, "line_created", row.id, {"platform": row.platform, "name": name, "targets": summary["summary"][:300]})
         db.commit()
         return request
@@ -784,6 +790,7 @@ def stored(api, line, sent, names, planned):
     except (ValueError, TypeError, KeyError):
         return planned  # The line exists and is paused. Its targeting is read again with the daily job.
     if not kept:
+        seen["differs"] = True
         seen["notes"].append("The targeting the platform saved differs from what Studio sent. Check it in the "
                              "ad account before turning this line on.")
     return seen
@@ -826,11 +833,7 @@ def turn_on(db, settings, client, key, actor, today):
         db.refresh(line)
         if writable(db, settings, state, line.platform, today) or not can_turn_on(db, line):
             raise ValueError("Approval changed.")
-        if line.network == "meta":
-            api.request("POST", api.path, form={"status": "ACTIVE"})
-        else:
-            api.request("POST", api.path, headers={"X-RestLi-Method": "PARTIAL_UPDATE"},
-                        body={"patch": {"$set": {"status": "ACTIVE"}}})
+        api.resume(line)
         if api.budget(line, require_active=True) != line.daily_cents:
             raise ValueError("Provider did not confirm the line is on.")
         line.active = True

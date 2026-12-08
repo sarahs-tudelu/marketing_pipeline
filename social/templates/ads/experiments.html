@@ -21,6 +21,7 @@
       {% if e.status=='running' %}{{ button('conclude','Evaluate stop rule',e.id,'compact-button') }}{% endif %}
       {% if e.status=='winner' and not targeted %}{{ button('playbook','Propose playbook change',e.id,'compact-button primary') }}{% endif %}
       </div>
+      {% set auto = e.arms.get('automation', {}) %}{% if auto.get('waiting') %}<small><b>Automation is waiting.</b> {{ auto.waiting }}{% if auto.get('retry_after') %} Studio tries again in six hours, or when you choose <a href="/admin/ads?tab=automation">Run experiment steps now</a>.{% endif %}</small>{% endif %}
       {% if e.status=='winner' and targeted %}{% set won = e.variant[ads.tested(e)] %}<small>{{ audience_label(won) if ads.tested(e) == 'audience' else won }} won this test. <a href="/admin/ads?tab=lines#ads-register">Give it a core advertising line</a> so the weekly budget can follow it.</small>{% endif %}
       {% if e.status=='drafted' %}<form method="post" action="/forms/ads/bind">{{ token() }}<input type="hidden" name="id" value="{{ e.id }}"><div class="ads-grid">{% for arm in ['control','variant'] %}{% set tags = e[arm] %}{% set who = (tags if targeted else e.control).get('audience', 'general') %}
         <label>{{ arm|title }} test line{% if e.arms[arm] %} · <a href="/posts/{{ e.arms[arm] }}">review draft</a>{% endif %}

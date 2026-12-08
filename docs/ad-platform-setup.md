@@ -69,7 +69,7 @@ Use the same developer app, `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `https://socia
 ## Register and verify a line
 
 1. Put the listed values in the web and worker environments. The Droplet supports Google Secret Manager references for credentials. OAuth needs the existing `APP_BASE_URL` and `TOKEN_ENCRYPTION_KEY`. Apply the repository's Alembic migration during your normal release. For a first read-only sync, set `ADS_ENABLED=true`, keep `ADS_WRITES_ENABLED=false` and use **Recommend only**. [Configuration reference](configuration.md)
-2. In **Ads Optimizer → Connections & CRM**, authorize the relevant apps, then open **Advertising lines → Register an advertising line**. Register each provider object once. Leave **All Studio campaigns** ticked, or untick it and choose the campaigns whose ads the line runs; change them later under **Change campaigns** on the line. Enter the current daily budget in dollars and use the IDs below. Choose the **audience** the line's targeting reaches and, when it targets a place, enter the **location**. Studio never changes a registered line's targeting: it uses these labels to write each ad for its audience, to compare results by audience and location, and to match experiment arms to lines. Change them later under **Change audience or location**. For Meta and LinkedIn lines, **Targeting on Meta** or **Targeting on LinkedIn** under the label shows what the platform itself reports, so you can check the label against it. With ad writes on and the Managed rollout, the weekly review can also create paused test lines on these two platforms for experiments; each one waits under **Advertising lines** for you to check its targeting and select **Turn on**. A new LinkedIn campaign copies the settings of the campaign it is modelled on, so model test lines on a campaign made in the current Campaign Manager. Start with an active line in the core pool.
+2. In **Ads Optimizer → Connections & CRM**, authorize the relevant apps, then open **Advertising lines → Register an advertising line**. Register each provider object once. Leave **All Studio campaigns** ticked, or untick it and choose the campaigns whose ads the line runs; change them later under **Change campaigns** on the line. Enter the current daily budget in dollars and use the IDs below. Choose the **audience** the line's targeting reaches and, when it targets a place, enter the **location**. Studio never changes a registered line's targeting: it uses these labels to write each ad for its audience, to compare results by audience and location, and to match experiment arms to lines. Change them later under **Change audience or location**. For Meta and LinkedIn lines, **Targeting on Meta** or **Targeting on LinkedIn** under the label shows what the platform itself reports, so you can check the label against it. With ad writes on and the Managed rollout, the weekly review can also create paused test lines on these two platforms for experiments; each one waits under **Advertising lines** for you to check its targeting and select **Turn on**, unless administrators let Studio turn it on under **Automation**. A new LinkedIn campaign copies the settings of the campaign it is modelled on, so model test lines on a campaign made in the current Campaign Manager. Start with an active line in the core pool.
 
    | Studio platform | Ad account ID | Reporting object ID and budget object ID |
    | --- | --- | --- |
@@ -84,4 +84,79 @@ Use the same developer app, `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `https://socia
 3. Choose **Refresh provider metrics**. Microsoft prepares downloadable reports. Studio shows **Provider report pending** and the worker checks every five minutes. Wait for **Synced through** to reach yesterday, then compare a completed day's spend, impressions and clicks with the provider console. Reddit uses UTC days. Reddit counts click- and view-attributed leads. The optimizer calculates qualified leads from the separate CRM import. Google, YouTube and Reddit also report each ad in the account, which appears under **Promotions → Content by platform**; Microsoft and ChatGPT report whole campaigns. Studio reads every ad in an ad account with a registered line, including ads made in the console. It also lists the account's current ads with their text and, on Meta, X and Pinterest, their image. Pinterest images need the token's `pins:read` and `boards:read` scopes; without them the list still appears, without images. When you place a Studio ad in a console by hand, use the final URL from its packet, which carries the Studio ad ID, or include that ID in the ad's name so Studio can match the ad's results to its post. [OpenAI reporting](https://developers.openai.com/ads/reporting) · [Microsoft reporting](https://learn.microsoft.com/en-us/advertising/reporting-service/submitgeneratereport) · [Reddit reporting](https://ads-api.reddit.com/docs/v3/api/get-a-report)
 4. For ad formats that accept an external destination, copy the UTM campaign ID shown on the line. While signed into Studio, open `/api/ads/lines/LINE_ID/tracking?url=ENCODED_HTTPS_DESTINATION` with that ID and a URL-encoded landing page. Use the returned tagged URL in the native ad.
 
-To disconnect a line, choose **Delete line** beside it in **Ads Optimizer → Advertising lines** and confirm. Studio stops collecting metrics and promoting posts on that line. Its recorded spend stays in the spending report. To stop ads that are already running, pause them in the advertiser account.
+To disconnect a line, choose **Delete line** beside it in **Ads Optimizer → Advertising lines** and confirm. Studio stops collecting metrics and promoting posts on that line. Its recorded spend stays in the spending report. Deleting a line doesn't stop its ads: turn the line off first.
+
+## Turn a line off or on from Studio
+
+Each registered line shows **On** or **Off** under its pool, with **Turn off** or **Turn on** beside it.
+
+- **Turn off** pauses the line on its platform: the ad set, campaign, ad group or line item it is registered with. Its ads stop spending. Its ads, budget and targeting are kept. It works on every platform Studio can set a budget on, which leaves out YouTube Video campaigns.
+- **Turn on** resumes the line at the same daily budget, and the ads it holds spend again. It works on Facebook, Instagram, LinkedIn, X, TikTok and Pinterest. On the other platforms, turn the line on in its console, then choose **Turn on** in Studio: Studio reads the line and records it as on. It does the same for any line someone already turned on in its platform.
+- Both need `ADS_WRITES_ENABLED=true` and ad changes not stopped. They don't need the Managed rollout: a person chose the change. Studio records the request before sending it and reads the line back afterwards. If the platform doesn't confirm, the line keeps its previous state in Studio and the page tells you to check the ad account.
+- Studio refuses to turn a line on when its budget in the ad account differs from Studio's, when the platform is paused in Studio, or when the line's experiment or event has ended, because the daily limit check would turn it off again.
+
+A paused test line that Studio created keeps its own **Turn on**, which also checks that the line holds no ads.
+
+## What experiments need on each platform
+
+An experiment changes one thing: who sees the ad (audience), where (location), or what it says (wording, emphasis, format or media). Wording needs nothing on the platform beyond what placing ads needs. Audience and location are a line's targeting, so each arm runs on its own test line.
+
+### In Studio
+
+- `ADS_ENABLED=true` and `ADS_WRITES_ENABLED=true` in the web and worker environments, the **Managed** rollout, and 14 days since the rollout started.
+- `ADS_AGENT_ENABLED=true` and `AI_MODE=live`, so the weekly review plans experiments and each ad gets its live paid-use checks.
+- A monthly budget with a testing reserve under **Monthly budget**. A test line's daily budget is at most the monthly budget × the reserve ÷ 28, so two arms can run 14 days. With $4,000 a month and the default 12% reserve, that is $17.14 a day for each arm.
+- An audience and, where it applies, a location label on every registered line.
+
+### Facebook and Instagram
+
+Studio reads the ad account's saved and custom audiences, searches Meta's places, interests, behaviors and job titles, creates paused ad sets, places each arm's ad and starts it.
+
+- `META_ADS_TOKEN` holds a system-user token with `ads_management`. In Meta Business settings, assign that system user the ad account with permission to manage campaigns, and the Facebook Page (and its linked Instagram account) with permission to create ads.
+- Register one ad set to copy. It needs its own daily budget, so its campaign must not use a campaign-level budget. A new test ad set copies its campaign, bidding, placements and conversion event, and replaces only who it reaches or where.
+- If that campaign declares a special ad category, Meta limits location, age and detailed targeting, and refuses an ad set that goes beyond those limits. Use a campaign without one for audience and location tests.
+- A saved or custom audience must belong to, or be shared with, that ad account. Studio uses a custom audience only when Meta reports it ready.
+- Meta refuses an ad set below its minimum daily budget. Studio shows Meta's reason on the request.
+
+### LinkedIn
+
+Studio reads the ad account's saved audiences, searches LinkedIn's locations, industries, job functions, seniorities, titles, company sizes and skills, creates paused campaigns, places each arm's ad and starts it.
+
+- The Advertising app has the **Advertising API** product, and `LINKEDIN_ADS_CLIENT_ID` and `LINKEDIN_ADS_CLIENT_SECRET` are set. The member who chooses **Authorize LinkedIn Advertising** grants `r_ads`, `r_ads_reporting` and `rw_ads`, and needs a Campaign Manager role on the ad account that can create campaigns: account manager or campaign manager.
+- Each arm's ad is a sponsored post with its own wording. Choose **Authorize sponsored posts** to add `w_organization_social`. LinkedIn also requires that member to hold a Page role that allows sponsored content.
+- Matched audiences (company and contact lists, website visitors) need `rw_dmp_segments`, which LinkedIn grants only to apps in its Audiences program. Studio's sign-in doesn't ask for it. Put a token that carries it in `ADS_LINKEDIN_TOKEN` to read and use them. Saved audiences and LinkedIn's own targeting options work without it.
+- Register one campaign to copy. It needs a daily budget in USD, and it must have been made in the current Campaign Manager so the copy carries every field LinkedIn now requires.
+- LinkedIn's minimum daily budget is $10 a campaign, so the testing reserve must allow at least that for each arm. A campaign whose audience is under 300 members doesn't deliver.
+
+### X, TikTok and Pinterest
+
+Studio doesn't create lines or set targeting on these platforms. For each arm, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget. Register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line and places it paused; start the two ads in the platform's console. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
+
+## Let Studio take steps without a person
+
+Open **Ads Optimizer → Automation**. Each switch allows one kind of action. Off, Studio prepares the step and waits for a person. On, Studio takes it and the activity log names **automation** as who acted. A switch only removes the wait: every check, budget limit and stop still applies. **Stop ad changes** under **Monthly budget** halts every step that touches an ad platform, and **Stop all publishing** halts the reviews as well.
+
+| Switch | What Studio does when it is on | Starts |
+| --- | --- | --- |
+| Plan experiments | The weekly review proposes experiments and has both arms' ads written and checked | On |
+| Create test lines | The weekly review creates paused test lines on Meta and LinkedIn | On |
+| Commission media from trends | The weekly review orders new paid-only media from a trend and directs a campaign's next batch | On |
+| Propose style guidance | The weekly review proposes a winning style as guidance | On |
+| Approve ads that pass every check | An ad waiting for a person's review is approved once every automated check passes | Off |
+| Approve social posts that pass every check | A social post waiting for a person's review is approved and scheduled once every automated check passes | Off |
+| Ask for a new caption when checks hold one | A caption the checks hold is written again to answer them, up to twice for one post | Off |
+| Write a proposed experiment's ads | Each arm's ad is drafted and checked as soon as an experiment is proposed | Off |
+| Turn on test lines Studio created | A paused test line planned for an experiment is turned on while it holds no ads | Off |
+| Start experiments on their planned lines | The experiment starts once both arms' ads are approved and both planned lines are on | Off |
+| Place experiment ads on their lines | Each arm's ad gets its paid-use review and is created paused on its line | Off |
+| Start experiment ads | Both arms' ads are started together, on Meta and LinkedIn. From then the lines spend | Off |
+| Adopt winning style guidance | A winning style becomes guidance for later ads to that audience | Off |
+
+The first four are what the weekly review already did, so they start on. Everything a person did until now starts off.
+
+- The two approval switches cover what is checked after the switch is turned on, so turning one on doesn't release a backlog. A post or ad a person stopped stays stopped.
+- Studio takes the experiment steps every five minutes. A step an ad platform or a check refuses is shown on the experiment under **Experiments** and tried again after six hours. **Run experiment steps now** tries at once.
+- Studio leaves a test line off when the platform saved different targeting than Studio sent. Check it and turn it on yourself.
+- Budgets have no switch. In the Managed rollout Studio already applies weekly changes up to the approval threshold under **Monthly budget**. Raise the threshold to approve fewer changes by hand.
+- A winning audience or location is a targeting result. Give it a core line yourself so the weekly budget can follow it.
+- Convention flights, automatic promotion and the **Automatic posts** switch under **Connections** keep their own controls.

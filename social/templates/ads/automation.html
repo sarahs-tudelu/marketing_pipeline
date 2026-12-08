@@ -1,0 +1,25 @@
+<section id="ads-automation" aria-labelledby="ads-automation-title">
+  <div class="section-head"><div><h2 id="ads-automation-title">What Studio does without a person</h2>
+    <details class="inline-help" open><summary>How the switches work</summary>
+      <p>Each switch allows one kind of action. When it is off, Studio prepares the step and waits for a person. When it is on, Studio takes the step itself, and the activity log names <b>automation</b> as who acted.</p>
+      <p>A switch only removes the wait. Every check, budget limit and stop that applies to your own action applies to Studio's. Changing ads on a platform still needs ad writes on, the Managed rollout and no stop. <b>Stop ad changes</b> under <a href="/admin/ads?tab=monthly">Monthly budget</a> halts every step that touches an ad platform. <b>Stop all publishing</b> halts the reviews as well.</p>
+      <p>Budgets have no switch. In the Managed rollout Studio already applies weekly budget changes up to the approval threshold under <a href="/admin/ads?tab=monthly">Monthly budget</a>. Raise the threshold to approve fewer changes by hand.</p>
+      <p>With every switch on, an experiment runs from the weekly review's proposal to its result with no one in between: the review plans it and creates its test lines, Studio writes and approves the arms' ads, turns the lines on, starts the experiment, places and starts the ads, turns the lines off at the 14-day or spend limit and adopts a winning style.</p></details></div>
+    <div><form method="post" action="/forms/ads/switch_all" data-confirm="Turn every switch on? Studio will approve, start and spend on experiments without waiting for a person.">{{ token() }}<input type="hidden" name="enabled" value="true"><button class="compact-button">Turn every switch on</button></form>
+      <form method="post" action="/forms/ads/switch_all">{{ token() }}<input type="hidden" name="enabled" value="false"><button class="compact-button">Turn every switch off</button></form></div></div>
+  {% if ads.policy.killed %}<p class="error">Ad changes are stopped. The switches keep their settings, and nothing below acts on an ad platform until ad changes resume.</p>{% endif %}
+  {% for group, rows in ads.switches %}
+  <h3>{{ group }}</h3>
+  {% if group == 'Weekly review agent' %}<p class="muted">What the weekly review may do on its own. Turning one off removes that tool from the review; it still reads results and writes its report.</p>
+  {% elif group == 'Reviews' %}<p class="muted">The review a person gives a finished post or ad, and the request for a new caption when checks hold one. Routine campaign posts are covered by <a href="/admin/connections#automation-controls">Automatic posts</a>.</p>
+  {% else %}<p class="muted">The steps between a planned experiment and its result. Each needs the one before it, by a person or by Studio.</p>{% endif %}
+  <div class="ads-table"><table><thead><tr><th>Action</th><th>What it allows</th><th>Now</th><th>Change</th></tr></thead><tbody>
+  {% for switch, enabled in rows %}<tr><td><strong>{{ switch.label }}</strong></td><td>{{ switch.allows }}</td>
+    <td><span class="status {{ 'approved' if enabled else 'held' }}">{{ 'On' if enabled else 'Off' }}</span></td>
+    <td><form method="post" action="/forms/ads/switch">{{ token() }}<input type="hidden" name="id" value="{{ switch.key }}"><input type="hidden" name="enabled" value="{{ 'false' if enabled else 'true' }}"><button role="switch" aria-checked="{{ 'true' if enabled else 'false' }}" aria-label="{{ switch.label }}" class="compact-button{{ '' if enabled else ' primary' }}">{{ 'Turn off' if enabled else 'Turn on' }}</button></form></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% endfor %}
+  <h3>Run the experiment steps now</h3>
+  <p class="muted">Studio takes the switched-on experiment steps every five minutes. A step an ad platform or a check refused is tried again after six hours. Use this after correcting the cause.</p>
+  {{ button('automation_run', 'Run experiment steps now') }}
+</section>
