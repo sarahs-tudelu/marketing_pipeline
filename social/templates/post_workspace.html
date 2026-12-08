@@ -51,7 +51,7 @@
       {% endfor %}{% endfor %}
       {% if console_ad.promotion_status %}
         <p>Automatic promotion · {{ console_ad.promotion_status|capitalize }}{% if console_ad.promotion_detail %} · {{ console_ad.promotion_detail }}{% endif %}</p>
-        <a href="/admin/ads?tab=promotions#ads-pending">View automatic promotions</a>
+        <a href="/admin/ads?tab=pending">View pending promotions</a>
       {% elif console_ad.ready %}
         {% if console_ad.final_url %}<label>Landing page<input readonly value="{{ console_ad.final_url }}"></label>{% endif %}
         {% for a in posting_assets %}<a class="button" download="{{ a.original_name }}" href="/posts/{{ post.id }}/media/{{ a.id }}">Download {{ a.original_name }}</a>{% endfor %}

@@ -304,14 +304,15 @@ def page_context(
 
     allowed = (lambda a: crm_access.editor_asset(a, actor)) if editor else None
     if view == "ads":
-        from .ads.web import TABS
         from .ads.web import dashboard as ads_dashboard
+        from .ads.web import tab_of
 
-        tab = request.query_params.get("tab", "reporting" if request.query_params.get("crm_stages") else "overview")
+        tab = tab_of(request.query_params.get("tab", "connections" if request.query_params.get("crm_stages") else ""))
         context["ads"] = ads_dashboard(
-            db, settings, tab if tab in TABS else "overview", days=request.query_params.get("days"),
+            db, settings, tab, days=request.query_params.get("days"),
             line=request.query_params.get("line"), filters=request.query_params,
         )
+        context["ads_queue"] = context["ads"]["queue"]
         if tab == "activity":
             context["alerts"] = recent_alerts(db, paid=True)
         if request.query_params.get("crm_stages") == "1":
@@ -457,4 +458,8 @@ def page_context(
     elif view == "usage":
         days = request.query_params.get("days", "30")
         context["usage"] = usage_dashboard(db, settings, int(days) if days.isdigit() else 30)
+    if view in {"conventions", "usage"}:
+        from .ads.promotion_content import promotion_queue
+
+        context["ads_queue"] = promotion_queue(db)  # The side menu counts pending promotions.
     return context

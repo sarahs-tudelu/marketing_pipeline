@@ -4,8 +4,8 @@ These connections bring existing USD advertising campaigns into **Ads Optimizer 
 
 ## Automatically launch ads from Studio posts
 
-1. Apply the release migration during deployment. Set `POST_PROMOTIONS_ENABLED=true` and `AI_MODE=live` on the authenticated web and worker services. Register an active core advertising line under **Advertising lines** and fund the monthly core budget under **Budgets**.
-2. Under **Ads Optimizer → Ad creative → Launch ads from Studio posts**, expand the destination. Select its line and enter the placement details below. The line’s Studio campaign selection determines which posts can qualify.
+1. Apply the release migration during deployment. Set `POST_PROMOTIONS_ENABLED=true` and `AI_MODE=live` on the authenticated web and worker services. Register an active core advertising line under **Advertising lines** and fund the monthly core budget under **Monthly budget**.
+2. Under **Ads Optimizer → Automatic promotion → Launch ads from Studio posts**, expand the destination. Select its line and enter the placement details below. The line’s Studio campaign selection determines which posts can qualify.
 
    | Destination | Placement details |
    | --- | --- |
@@ -16,17 +16,17 @@ These connections bring existing USD advertising campaigns into **Ads Optimizer 
    | YouTube Ads | Register a Demand Gen campaign under **YouTube Ads**. Enter an enabled ad group restricted to YouTube channels and the ID of a square logo image asset in the same Google Ads account. Studio uploads each eligible video as unlisted to the Google-managed channel and waits for it to process. [Google video uploads](https://developers.google.com/google-ads/api/docs/assets/upload-videos) · [YouTube channel controls](https://developers.google.com/google-ads/api/docs/demand-gen/channel-controls) |
 
 3. Choose all Studio source platforms or a specific one, then select new posts, measured candidates, or the eligible published library. Add any copy direction and choose **Enable or update automatic launch**. The worker writes destination-specific copy, runs live content and rights checks, and verifies the advertiser’s current budget and ad group before creating an active ad.
-4. Follow **Promotions → Pending promotions** for the paid draft, status and advertiser ad ID. A launched ad can still be in the advertiser’s editorial review. **Stop future promotions** disables the rule. Manage ads already launched in the advertiser console.
+4. Follow **Pending promotions** for the paid draft, status and advertiser ad ID. A launched ad can still be in the advertiser’s editorial review. **Stop future promotions** disables the rule. Manage ads already launched in the advertiser console.
 
 Studio groups source posts from a shared campaign idea, including their platform-specific captions and media sizes. It also matches copies with the same ordered source media in the same Studio campaign and product. Each advertiser destination uses one representative source. Google Search and YouTube can each run their own ad. Facebook and Instagram rules using the same Meta advertiser share one placement for that content. An explicitly selected caption comparison can run its two versions from the representative source.
 
-The worker checks existing Studio placements and imported ads linked to a Studio post before submitting. It also compares the final creative and landing page. For search ads, matching headlines and descriptions count as the same ad even when the reference media or headline order differs. Previous submissions awaiting advertiser confirmation reserve their placement while Studio reconciles them. When several unsent jobs exist for one placement, **Promotions → Pending promotions** shows which one represents the group and retains the other jobs’ history.
+The worker checks existing Studio placements and imported ads linked to a Studio post before submitting. It also compares the final creative and landing page. For search ads, matching headlines and descriptions count as the same ad even when the reference media or headline order differs. Previous submissions awaiting advertiser confirmation reserve their placement while Studio reconciles them. When several unsent jobs exist for one placement, **Pending promotions** shows which one represents the group and retains the other jobs’ history.
 
 ## Prepare an ad from a Studio post
 
 To prepare content for these platforms, open a post in **Social Studio → All posts**, select its **Ad destination**, and choose **Create ad from post**. For a post with multiple assets, you can select one attachment. Review the new draft’s copy and media, then choose **Approve ad creative**. The approved draft provides the individual text fields, downloadable media and a link to the advertiser’s console. You can prepare it before registering an advertising line.
 
-Google Ads and Microsoft Advertising drafts use the responsive search format. YouTube Ads uses a source video. ChatGPT Ads uses one image or four to six images and fits them to a square. Reddit Ads uses one image or video. The source post retains its own media, caption and publication history. To attribute a placed ad to a registered core line, propose the approved draft for that line under **Ads Optimizer → Ad creative**, complete paid review and use the delivery packet’s tracked final URL.
+Google Ads and Microsoft Advertising drafts use the responsive search format. YouTube Ads uses a source video. ChatGPT Ads uses one image or four to six images and fits them to a square. Reddit Ads uses one image or video. The source post retains its own media, caption and publication history. To attribute a placed ad to a registered core line, propose the approved draft for that line under **Ads Optimizer → Ad drafts**, complete paid review and use the delivery packet’s tracked final URL.
 
 ## Developer console setup
 
@@ -63,7 +63,7 @@ Sign in to **OpenAI Ads Manager**, select the advertiser, and complete advertise
 ## Register and verify a line
 
 1. Put the listed values in the web and worker environments. The Droplet supports Google Secret Manager references for credentials. OAuth needs the existing `APP_BASE_URL` and `TOKEN_ENCRYPTION_KEY`. Apply the repository's Alembic migration during your normal release. For a first read-only sync, set `ADS_ENABLED=true`, keep `ADS_WRITES_ENABLED=false` and use **Recommend only**. [Configuration reference](configuration.md)
-2. In **Ads Optimizer → Advertising lines**, open the connections section, authorize the relevant apps, then open **Register an advertising line**. Register each provider object once. Leave **All Studio campaigns** ticked, or untick it and choose the campaigns whose ads the line runs; change them later under **Change campaigns** on the line. Enter the current daily budget in dollars and use the IDs below. Start with an active line in the core pool.
+2. In **Ads Optimizer → Connections & CRM**, authorize the relevant apps, then open **Advertising lines → Register an advertising line**. Register each provider object once. Leave **All Studio campaigns** ticked, or untick it and choose the campaigns whose ads the line runs; change them later under **Change campaigns** on the line. Enter the current daily budget in dollars and use the IDs below. Start with an active line in the core pool.
 
    | Studio platform | Ad account ID | Reporting object ID and budget object ID |
    | --- | --- | --- |

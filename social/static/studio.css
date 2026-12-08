@@ -513,11 +513,8 @@ header .back-link::before{content:"";position:absolute;inset:-5px -4px}
 .workspace-switch{grid-template-columns:1fr 1fr;padding:6px;margin:8px 10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md)}
 .workspace-switch a{justify-content:center;text-align:center;padding:7px 2px;font-size:13px}
 .workspace-switch a[aria-current=true]{color:var(--accent-text);background:var(--card);box-shadow:0 1px 3px #0002}
-.optimizer-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 20px;padding:2px 0 10px;border-bottom:1px solid var(--border)}
-.optimizer-tabs a{padding:8px 13px}
 .inline-help{margin:6px 0 14px}
-.ads-guide>summary{font-size:1.1rem;font-weight:600}
-@media(max-width:760px){.workspace-switch{display:inline-flex;width:auto}.workspace-switch a{padding:7px 12px}.optimizer-tabs{display:flex;flex-wrap:wrap;overflow:visible}.optimizer-tabs a{padding:6px 10px}}
+@media(max-width:760px){.workspace-switch{display:inline-flex;width:auto}.workspace-switch a{padding:7px 12px}}
 
 /* Charts (templates/charts.html, static/charts.js). Colour follows the entity on every page: each
    network or platform keeps its slot. Slots checked with the data-viz palette validator on #fff

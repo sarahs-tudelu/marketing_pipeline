@@ -48,10 +48,11 @@ def test_delete_from_reporting_stops_studio_work_and_preserves_history(db, setti
         assert client.post("/forms/ads/delete_line", data=fields).status_code == 403
         fields["csrf"] = client.get("/api/session").json()["csrf"]
         page = client.post("/forms/ads/delete_line", data=fields)
-        assert page.status_code == 200 and page.url.params["tab"] == "reporting"
+        # A form from before Advertising lines had its own tab returns there.
+        assert page.status_code == 200 and page.url.params["tab"] == "lines"
         assert "Advertising line deleted from Studio." in page.text and line.id not in page.text
         assert other.id in page.text
-        assert line.id not in client.get("/admin/ads?tab=creative").text
+        assert all(line.id not in client.get(f"/admin/ads?tab={tab}").text for tab in ("creative", "automatic", "pending"))
         csv = client.get("/api/ads/reports/spending.csv", params={"start": str(day), "end": str(day)})
         assert line.id in csv.text and "12.34" in csv.text
         client.post("/forms/ads/delete_line", data=fields)

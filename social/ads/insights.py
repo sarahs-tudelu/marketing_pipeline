@@ -563,7 +563,7 @@ def setup(db, settings, state, lines, today):
             "title": "Set the monthly budget",
             "done": state.monthly_cents > 0,
             "detail": "Enter the monthly core and testing budget, the event budget and the approval threshold.",
-            "link": "/admin/ads?tab=budgets#ads-controls",
+            "link": "/admin/ads?tab=monthly#ads-edit-budget",
             "action": "Open budget controls",
         },
         {
@@ -572,7 +572,7 @@ def setup(db, settings, state, lines, today):
             "detail": f"{len(core)} core line{'s' if len(core) != 1 else ''} registered. Add each existing ad set, campaign or line item with its current daily budget."
             if core
             else "Add each existing ad set, campaign or line item with its current daily budget.",
-            "link": "/admin/ads?tab=reporting#ads-lines",
+            "link": "/admin/ads?tab=lines#ads-register",
             "action": "Register a line",
         },
         {
@@ -583,8 +583,8 @@ def setup(db, settings, state, lines, today):
             else "Each registered network has its advertising credential."
             if networks
             else "Register a line first; each network then needs its advertising credential (see the Ads optimizer setup guide).",
-            "link": "/admin/ads?tab=reporting#ads-lines",
-            "action": "Review lines",
+            "link": "/admin/ads?tab=connections#ads-connections",
+            "action": "Review connections",
         },
         {
             "title": "Turn on daily reporting",
@@ -594,7 +594,7 @@ def setup(db, settings, state, lines, today):
             else f"{len(behind)} line{'s are' if len(behind) != 1 else ' is'} not synced through {yesterday}. Choose Refresh provider metrics."
             if behind
             else f"Every line is synced through {yesterday}.",
-            "link": "/admin/ads?tab=reporting#ads-lines",
+            "link": "/admin/ads?tab=lines#ads-lines",
             "action": "Refresh metrics",
         },
         {
@@ -605,7 +605,7 @@ def setup(db, settings, state, lines, today):
             else f"CRM coverage is through {state.crm_through}; it needs to reach {yesterday}. Import again, or set ADS_CRM_FEED_URL for automatic daily imports."
             if state.crm_through
             else "Choose the CRM stages Sales counts as qualified. Set ADS_CRM_FEED_URL for automatic daily imports.",
-            "link": "/admin/ads?tab=reporting#crm-leads",
+            "link": "/admin/ads?tab=connections#crm-leads",
             "action": "Import leads",
         },
         {
@@ -613,7 +613,7 @@ def setup(db, settings, state, lines, today):
             "done": bool(state.target_cpa_cents),
             "optional": True,
             "detail": "Under Budget controls, enter what Sales will pay for a qualified lead. Without it, lines are only compared with each other.",
-            "link": "/admin/ads?tab=budgets#ads-controls",
+            "link": "/admin/ads?tab=monthly#ads-edit-budget",
             "action": "Set a target",
         },
         {
@@ -621,7 +621,7 @@ def setup(db, settings, state, lines, today):
             "done": settings.ads_agent_enabled and settings.ai_mode == "live",
             "optional": True,
             "detail": "Set ADS_AGENT_ENABLED=true with AI_MODE=live. Without it, the planner summarizes the week and selects nothing automatically.",
-            "link": "/admin/ads?tab=overview#ads-review",
+            "link": "/admin/ads?tab=budgets#ads-review",
             "action": "Weekly review",
         },
         {
@@ -635,7 +635,7 @@ def setup(db, settings, state, lines, today):
                 if not state.started
                 else "Set ADS_WRITES_ENABLED=true, then choose Decreases allowed, and later Managed, under Budget controls."
             ),
-            "link": "/admin/ads?tab=budgets#ads-controls",
+            "link": "/admin/ads?tab=monthly#ads-edit-budget",
             "action": "Rollout settings",
         },
     ]

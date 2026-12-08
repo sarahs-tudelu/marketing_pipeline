@@ -11,6 +11,12 @@
 {% macro line_picker() %}<label>Advertising line<select name="line_id" required>{% for l in ads.lines %}<option value="{{ l.id }}">{{ line_label(l) }} · {{ l.pool }} pool</option>{% endfor %}</select></label>{% endmacro %}
 {% macro campaign_choices(selected=[]) %}<fieldset class="campaign-choices"><legend>Studio campaigns this line runs</legend><label class="checkbox"><input type="checkbox" name="all_campaigns" value="1" {{ 'checked' if not selected }}>All Studio campaigns, including new ones</label>{% for c in ads.campaigns %}<label class="checkbox"><input type="checkbox" name="campaign_ids" value="{{ c.id }}" {{ 'checked' if c.id in selected }}>{{ c.name }}</label>{% endfor %}<small class="muted">Untick All to choose specific campaigns.</small></fieldset>{% endmacro %}
 {% macro jsonform(action,title,example,help,confirmation=false) %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<label>{{ title }} (JSON)<textarea rows="5" name="data" required placeholder="{{ example }}"></textarea></label><p class="muted">{{ help }}</p>{% if confirmation %}<label class="checkbox"><input type="checkbox" name="confirm" value="yes">I verified the event dates and venue</label>{% endif %}<button>{{ title }}</button></form>{% endmacro %}
+{% set setup_states = {'done': ('Done', 'ok'), 'todo': ('To do', 'wait'), 'optional': ('Optional', ''), 'later': ('After 14 days of recommendations', '')} %}
+{% macro setup_steps() %}<ol class="setup-list">{% for s in ads.setup.steps %}{% set st = setup_states[s.state] %}
+  <li class="{{ s.state }}"><span class="step-number" aria-hidden="true">{{ '✓' if s.done else loop.index }}</span><b>{{ s.title }}</b><span class="ads-state {{ st[1] }}">{{ st[0] }}</span><p>{{ s.detail }}</p>{% if not s.done %}<a href="{{ s.link }}">{{ s.action }} →</a>{% endif %}</li>{% endfor %}
+</ol>{% endmacro %}
+{% macro plural(n, word) %}{{ n|compact }} {{ word }}{{ 's' if n != 1 }}{% endmacro %}
+{% macro thumb(preview, size=56) %}{% if preview %}{% if preview.video %}<video class="content-thumb" src="{{ preview.url }}" preload="metadata" muted playsinline aria-hidden="true" tabindex="-1"></video>{% else %}<img class="content-thumb" src="{{ preview.url }}" alt="" loading="lazy" referrerpolicy="no-referrer" width="{{ size }}" height="{{ size }}">{% endif %}{% else %}<span class="content-thumb" aria-hidden="true"></span>{% endif %}{% endmacro %}
 {% set networks = ads.network_labels %}
 {% set decision_states = {'pending':('Proposed','awaiting_review'),'hold':('No change',''),'approved':('Approved','approved'),'applied':('Applied','approved'),'declined':('Declined',''),'sending':('Sending to provider','scheduled'),'uncertain':('Check provider budget','held')} %}
 {% set health_states = {'ok':('Healthy','approved'),'degraded':('Degraded','held'),'frozen':('On hold','failed')} %}
@@ -23,10 +29,7 @@
 {% set lines_by_id = {} %}{% for l in ads.lines %}{% set _ = lines_by_id.update({l.id: l}) %}{% endfor %}
 {% set writes_on = settings.ads_writes_enabled and settings.ads_enabled %}
 
-<nav class="optimizer-tabs" aria-label="Optimizer tabs">
-  {% for key, title in ads.tabs.items() %}<a href="/admin/ads?tab={{ key }}" {{ 'aria-current=page' if ads.tab == key }}>{{ title }}</a>{% endfor %}
-</nav>
-{% if ads.tab == 'budgets' %}
+{% if ads.tab == 'monthly' %}
 
 <div class="metrics ads-metrics">
   <div><strong>{{ money(p.monthly_cents) }}</strong><span>Monthly media budget (core and testing)</span></div>

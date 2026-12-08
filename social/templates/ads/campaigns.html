@@ -3,6 +3,7 @@
 {% set d = cr.data %}
 {% set c = ads.campaign %}
 {% set period_name = cr.days ~ ' days' %}
+{% set ins = ads.insights %}
 {% macro campaign_link(line) %}/admin/ads?tab=campaigns&amp;line={{ line.id|urlencode }}&amp;days={{ cr.days }}#ads-campaign{% endmacro %}
 {% macro line_state(line) %}{{ line.pool|title }}{% if line.deleted_at %} · Deleted from Studio{% elif not line.active %} · Paused{% endif %}{% endmacro %}
 {% macro count(value) %}{{ value|chart_value('count') }}{% endmacro %}
@@ -15,8 +16,8 @@
 
 {% if cr.rows %}
 <div class="ads-facts" role="group" aria-label="Data available for this period">
-  <span>Platform reporting {% if d.behind %}<b>behind on {{ d.behind|length }} line{{ 's' if d.behind|length != 1 }}</b> · <a href="/admin/ads?tab=reporting#ads-lines">Refresh provider metrics</a>{% else %}<b>complete through {{ cr.end }}</b>{% endif %}</span>
-  <span>CRM leads {% if d.crm_through %}through <b>{{ d.crm_through }}</b>{% else %}<b>not imported yet</b>{% endif %}{% if not d.crm_complete %} · <a href="/admin/ads?tab=reporting#crm-leads">Import leads</a>{% endif %}</span>
+  <span>Platform reporting {% if d.behind %}<b>behind on {{ d.behind|length }} line{{ 's' if d.behind|length != 1 }}</b> · <a href="/admin/ads?tab=lines#ads-lines">Refresh provider metrics</a>{% else %}<b>complete through {{ cr.end }}</b>{% endif %}</span>
+  <span>CRM leads {% if d.crm_through %}through <b>{{ d.crm_through }}</b>{% else %}<b>not imported yet</b>{% endif %}{% if not d.crm_complete %} · <a href="/admin/ads?tab=connections#crm-leads">Import leads</a>{% endif %}</span>
   {% if d.maturing and d.crm_through %}<span>Leads touched since <b>{{ d.maturing_from }}</b> may still qualify</span>{% endif %}
 </div>
 {% endif %}
@@ -59,9 +60,17 @@
   <p class="muted">Platforms report spend and conversions for the whole line, not for each ad.</p>
   {% if ads.campaign_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Studio campaign</th><th>Paid status</th></tr></thead><tbody>
   {% for creative, post in ads.campaign_ads %}<tr><td><a href="/posts/{{ post.id }}?source=ad-creative">{{ 'Ad-only draft' if post.ad_only else 'Organic post' }}</a><small>{{ post.platform|platform }}{% if creative.remote_id %} · Ad ID {{ creative.remote_id }}{% endif %}</small></td><td>{{ post.campaign }}</td><td><span class="status {{ 'approved' if creative.status in ['reviewed','created_paused','active'] else 'held' if creative.status == 'held' else '' }}">{{ creative.status|replace('_',' ') }}</span></td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="muted">No Studio ads have been proposed for this line. <a href="/admin/ads?tab=creative">Open Ad creative</a></p>{% endif %}
+  </tbody></table></div>{% else %}<p class="muted">No Studio ads have been proposed for this line. <a href="/admin/ads?tab=creative">Open Ad drafts</a></p>{% endif %}
 </section>
 {% endif %}
+
+{% if not c %}<section id="ads-networks" aria-labelledby="ads-networks-title">
+  <div class="section-head"><h2 id="ads-networks-title">By network</h2></div>
+  <p class="ads-lead">Last {{ period_name }}, every advertising line on each network. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
+  {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th><th class="num">Website clicks</th></tr></thead><tbody>
+  {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td><td class="num">{% if n.website_clicks is none %}<span class="muted">Not reported</span>{% else %}{{ n.website_clicks|compact }}{% if n.cost_per_website_click is not none %}<small>{{ money(n.cost_per_website_click) }} each</small>{% endif %}{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
+</section>{% endif %}
 
 <section id="ads-campaigns" aria-labelledby="ads-campaigns-title">
   <div class="section-head"><div><h2 id="ads-campaigns-title">Results by ad campaign</h2>
@@ -79,5 +88,5 @@
   </tr>{% endfor %}</tbody>
   {% set t = cr.totals %}<tfoot><tr><td>All ad campaigns</td><td class="num">{{ money(t.spend) }}</td><td class="num">{{ t.impressions|compact }}<small>{{ money(t.cpm) }} per 1,000</small></td><td class="num">{{ t.clicks|compact }}<small>{{ pct(t.ctr, 2) }} CTR</small><small>{{ money(t.cpc) }} per click</small></td><td class="num">{{ count(t.conversions) }}<small>{{ (money(t.cost_per_conversion) ~ ' each') if t.conversions else 'None reported' }}</small></td>{{ lead_cells(t) }}</tr></tfoot>
   </table></div>
-  {% else %}<p class="chart-empty">Ad campaigns appear here once advertising lines are registered on the <a href="/admin/ads?tab=reporting#ads-lines">Advertising lines tab</a>.</p>{% endif %}
+  {% else %}<p class="chart-empty">Ad campaigns appear here once advertising lines are registered on the <a href="/admin/ads?tab=lines#ads-lines">Advertising lines tab</a>.</p>{% endif %}
 </section>

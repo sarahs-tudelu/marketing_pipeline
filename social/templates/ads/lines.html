@@ -1,0 +1,25 @@
+<section id="ads-lines" aria-labelledby="ads-lines-title">
+  <div class="section-head"><div><h2 id="ads-lines-title">Registered lines</h2>
+    <details class="inline-help"><summary>How reporting lines and pools work</summary><p>A line is one budget and reporting object on an ad platform, such as a Meta ad set, LinkedIn campaign or X line item. Register each one once. It runs ads from every Studio campaign, or only from the campaigns you tick, and you can change that at any time. Its <b>pool</b> sets how it is funded. <b>Core</b> lines share the monthly budget and are optimized weekly. <b>Test</b> lines are experiment arms paid from the testing reserve. <b>Event</b> lines are convention flights paid from the event budget.</p></details></div>
+    {{ button('sync','Refresh provider metrics') }}</div>
+  <div class="ads-table"><table><thead><tr><th>Platform / location</th><th>Studio campaigns</th><th>Pool</th><th>Daily budget</th><th>Reporting</th><th>Synced through</th><th>Manage</th></tr></thead><tbody>
+  {% for l in ads.lines %}<tr><td>{{ l.platform|platform }}{% if l.location %}<small>{{ l.location }}</small>{% endif %}</td><td>{{ line_campaigns(l) }}</td><td>{{ l.pool|title }}{% if not l.active %}<small>Paused</small>{% endif %}</td><td class="num">{{ money(l.daily_cents) }}</td><td>{{ l.report_id }}<small>UTM campaign {{ l.id }}</small></td><td>{% if l.pending_report %}<small>Provider report pending</small>{% endif %}{% if l.through %}{{ l.through }}{% if l.through < ads.yesterday %}<small class="error">Behind</small>{% endif %}{% else %}<span class="muted">Awaiting metrics</span>{% endif %}</td>
+    <td><details><summary>Change campaigns</summary><form method="post" action="/forms/ads/line_campaigns">{{ token() }}<input type="hidden" name="id" value="{{ l.id }}">{{ campaign_choices(l.campaign_ids) }}<p class="muted">Ads already on the line keep running.</p><button class="compact-button">Save campaigns</button></form></details>
+      <form method="post" action="/forms/ads/delete_line" data-confirm="Delete the {{ l.platform|platform }} line {{ l.report_id }} from Studio? This stops Studio reporting and automation for the line. Historical spend stays available. Ads already running can continue spending at the provider.">{{ token() }}<input type="hidden" name="id" value="{{ l.id }}"><button class="danger compact-button">Delete line</button></form></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">Register an existing ad set, campaign or line item from a USD ad account.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <details id="ads-register"><summary>Register an advertising line</summary><form method="post" action="/forms/ads/line">{{ token() }}
+    <p class="muted">Use an existing line in a USD ad account. Enter its current daily budget exactly as the platform shows it. For Facebook and Instagram, enter the ad set ID in both ID fields; it differs from the ad account ID. On X, use the line item for reporting and its dedicated campaign for budgeting. For Google, YouTube, Microsoft and ChatGPT enter the campaign ID in both ID fields. For Reddit use the ad group ID in both. YouTube Video campaign budgets are managed in Google Ads.</p>
+    <div class="ads-grid">
+    <label>Platform<select name="platform">{% for pl in ads.ad_platforms %}<option value="{{ pl }}">{{ pl|platform }}</option>{% endfor %}</select></label>
+    <label>Ad account ID<input name="account" autocomplete="off" required><small>For Google and YouTube, use the advertiser’s 10-digit customer ID, such as 123-456-7890.</small></label>
+    <label>Reporting object ID<input name="report_id" required></label>
+    <label>Budget object ID<input name="budget_id" required></label>
+    <label>Current daily budget, $<input type="number" min="0" step="0.01" name="usd_daily_cents" required></label>
+    <label>Pool<select name="pool"><option value="core">Core (weekly optimized)</option><option value="test">Test (experiment arm)</option><option value="event">Event (convention flight)</option></select></label>
+    <label>Event ID (event pool only)<input name="event_id"></label>
+    <label>Location (optional)<input name="location"></label>
+    </div>
+    {{ campaign_choices() }}
+    <input type="hidden" name="currency" value="USD"><button>Register line</button></form></details>
+</section>

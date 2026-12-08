@@ -42,17 +42,36 @@ from .models import (
     PromotionRule,
 )
 from .platforms import AD_OAUTH, AD_PLATFORMS, PAID_ONLY
-from .promotion_content import recent_groups
+from .promotion_content import promotion_queue, recent_groups
 from .providers import AdsAPI
 from .trends import recent_signals, record_signal
 
-# The optimizer's own tools come first: performance, budgets, the lines it manages and experiments.
-# Promotions is the dashboard of what's being promoted; "reporting" keeps its address for older links.
+# Each tab is one page of the Ads Optimizer, opened from the side menu.
 TABS = {
-    "overview": "Overview", "budgets": "Budgets", "reporting": "Advertising lines", "experiments": "Experiments",
-    "promotions": "Promotions", "creative": "Ad creative", "campaigns": "Ad campaigns", "events": "Events",
-    "activity": "Activity",
+    "overview": "Overview",
+    "budgets": "Weekly budgets", "monthly": "Monthly budget",
+    "campaigns": "Ad campaigns", "promotions": "Promotions", "downloads": "Downloads",
+    "pending": "Pending promotions", "automatic": "Automatic promotion", "creative": "Ad drafts",
+    "experiments": "Experiments", "events": "Events",
+    "lines": "Advertising lines", "connections": "Connections & CRM", "guide": "How it works", "activity": "Activity log",
 }
+# Pages of their own that sit in the Ads Optimizer's side menu.
+PAGES = {"conventions": ("/admin/conventions", "Convention ads"), "usage": ("/admin/usage", "Usage & costs")}
+MENU = (
+    ("", ("overview",)),
+    ("Budgets", ("budgets", "monthly")),
+    ("Results", ("campaigns", "promotions", "downloads")),
+    ("Promote", ("pending", "automatic", "creative", "experiments", "events", "conventions")),
+    ("Setup", ("lines", "connections", "guide", "activity", "usage")),
+)
+# Tabs that were renamed keep their old address.
+ALIASES = {"reporting": "lines"}
+
+
+def tab_of(name):
+    name = ALIASES.get(name, name)
+    return name if name in TABS else "overview"
+
 
 def required(db, model, key):
     row = db.get(model, key)
@@ -153,7 +172,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     today = now().date()
     state = policy(db)
     report = db.scalar(select(AdReport).order_by(AdReport.week.desc()).limit(1))
-    plan = allocation_plan(db, today) if tab in {"overview", "budgets"} else {}
+    plan = allocation_plan(db, today) if tab in {"budgets", "monthly", "guide"} else {}
     campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.name)).all()
     lines = db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None)).order_by(AdLine.platform, AdLine.location)).all()
     registered = select(AdLine.id).where(AdLine.deleted_at.is_(None))
@@ -189,10 +208,11 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
     return {
         "tabs": TABS,
         "tab": tab,
+        # The Overview's figures; Monthly budget reads its pacing and Ad campaigns its networks.
         "insights": insights.overview(db, state, today, insights.period(days), options["metric"] or "spend")
-        if tab == "overview"
+        if tab in {"overview", "monthly", "campaigns"}
         else None,
-        "setup": insights.setup(db, settings, state, lines, today) if tab == "overview" else None,
+        "setup": insights.setup(db, settings, state, lines, today) if tab in {"overview", "guide"} else None,
         "campaign_results": insights.campaigns(db, state, today, insights.period(days)) if tab == "campaigns" else None,
         "campaign": insights.campaign(db, state, selected, today, insights.period(days)) if selected else None,
         "ad_results": content,
@@ -203,14 +223,15 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "promotion_lines": [(source, line) for line in lines if line.platform in PLATFORMS and line.pool == "core"
                             and line.active and line.daily_cents > 0 for source in automatic.source_platforms(line)],
         "native_promotion_lines": {p: [line for line in lines if line.platform == p and line.pool == "core"
-                                       and line.active and line.daily_cents > 0] for p in PAID_ONLY} if tab == "creative" else {},
+                                       and line.active and line.daily_cents > 0] for p in PAID_ONLY} if tab == "automatic" else {},
         "social_platforms": PLATFORMS,
         "promotion_rules": [(rule, automatic.destination_issue(db, settings, state, db.get(AdLine, rule.line_id),
                                                                rule.daily_cents, rule.platform) if rule.enabled else "")
                             for rule in db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
                                                    .order_by(PromotionRule.platform))]
-                           if tab in {"creative", "promotions"} else [],
-        "promotions": recent_groups(db) if tab == "promotions" else [],
+                           if tab in {"automatic", "pending"} else [],
+        "promotions": recent_groups(db) if tab == "pending" else [],
+        "queue": promotion_queue(db),
         "today": today,
         "yesterday": today - timedelta(days=1),
         "spend_start": today - timedelta(days=insights.period(days)),
@@ -242,7 +263,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "candidates": candidates,
         "candidate_groups": candidate_groups,
         "flights": events.event_flights(db, today) if tab == "events" else [],
-        "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"overview", "experiments"} else [],
+        "experiments": db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100)).all() if tab in {"guide", "experiments"} else [],
         "playbook": db.scalars(select(AdPlaybook).order_by(AdPlaybook.id.desc()).limit(50)).all() if tab == "experiments" else [],
         "creatives": db.scalars(select(AdCreative).where(AdCreative.line_id.in_(registered)).limit(100)).all() if tab == "creative" else [],
         "audit": db.scalars(select(AdAudit).order_by(AdAudit.id.desc()).limit(60)).all() if tab == "activity" else [],
@@ -379,7 +400,7 @@ def install(app, settings, db_session, csrf):
             else:
                 error = "Check the submitted fields."
             request.session["notice"] = "Could not complete the Ads action. " + error[:400]
-        tab = values.get("tab")
+        tab = ALIASES.get(values.get("tab"), values.get("tab"))
         return RedirectResponse("/admin/ads?tab=" + tab if tab in TABS else "/admin/ads", status_code=303)
 
 

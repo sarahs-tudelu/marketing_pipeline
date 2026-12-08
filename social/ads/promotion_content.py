@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import aliased
 
 from ..db import now
@@ -213,6 +213,13 @@ def check_manual_placement(db, line, post, row):
 
 # A promotion still to launch, held for a correction, or whose line was deleted mid-delivery.
 PENDING = ("queued", "held", "unconfirmed")
+
+
+def promotion_queue(db):
+    """How many automatic promotions are still pending, and how many of those need a correction or a check."""
+    counts = dict(db.execute(select(PostPromotion.status, func.count()).where(PostPromotion.status.in_(PENDING))
+                             .group_by(PostPromotion.status)).all())
+    return {"pending": sum(counts.values()), "held": sum(n for status, n in counts.items() if status != "queued")}
 
 
 def recent_groups(db, finished=30):

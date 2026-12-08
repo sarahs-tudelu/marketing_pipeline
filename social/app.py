@@ -131,6 +131,8 @@ def create_app(settings=None):
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
     from .ads.platforms import AD_OAUTH, PAID_ONLY
     templates.env.globals["paid_only_platforms"] = PAID_ONLY
+    from .ads.web import MENU, PAGES, TABS
+    templates.env.globals.update(ads_menu=MENU, ads_pages=PAGES, ads_tabs=TABS)
 
     templates.env.filters["platform"] = lambda name: {**PAID_ONLY, "linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok"}.get(
         name, str(name).title()
@@ -1861,7 +1863,7 @@ def create_app(settings=None):
                 raise
             request.session["notice"] = str(exc)
         return RedirectResponse(
-            "/admin/ads?tab=reporting" if platform in AD_OAUTH else "/admin/connections", status_code=303,
+            "/admin/ads?tab=connections" if platform in AD_OAUTH else "/admin/connections", status_code=303,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 

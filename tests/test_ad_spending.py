@@ -58,7 +58,7 @@ def test_reporting_download_handles_custom_empty_and_invalid_dates(db, settings)
     today = now().date()
     yesterday = today - timedelta(days=1)
     with TestClient(create_app(settings)) as client:
-        page = client.get("/admin/ads?tab=reporting").text
+        page = client.get("/admin/ads?tab=downloads").text
         assert f'action="{EXPORT}"' in page and f'value="{today - timedelta(days=28)}"' in page
         report = client.get(EXPORT, params={"start": yesterday, "end": yesterday})
         assert report.status_code == 200 and "Spend (USD)" in report.text and rows(report) == []

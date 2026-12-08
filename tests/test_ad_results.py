@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import re
 from datetime import date, datetime, time, timedelta
 from unittest.mock import patch
 
@@ -565,12 +566,20 @@ def test_pending_promotions_list_held_ones_first(db, promoted):
     assert {p.platform for p in group["sources"].values()} == {"linkedin", "x"}
 
 
-def test_promotions_tab_shows_pending_promotions_and_content_by_platform(db, settings, promoted):
+def test_promotions_and_pending_promotions_tabs(db, settings, promoted):
     with TestClient(create_app(settings)) as client:
+        pending = client.get("/admin/ads?tab=pending").text
+        for part in ('id="ads-pending"', "Basement finish, before and after", "Needs a correction", "Waiting to launch",
+                     "Recheck after correction", 'class="content-thumb"'):
+            assert part in pending, part
+        assert 'id="ads-content"' not in pending
+        # The side menu counts what's pending and says how many need a correction.
+        assert re.search(r'tab=pending" aria-current=page>Pending promotions <span class="count">2<span class="visually-hidden">'
+                         r' pending, 1 needs attention', pending)
         page = client.get("/admin/ads?tab=promotions").text
-        for part in ('id="ads-pending"', 'id="ads-platforms"', 'id="ads-content"', 'id="ads-missing"',
-                     "Basement finish, before and after", "Needs a correction", "Waiting to launch",
-                     "Recheck after correction", "Built to spec, on schedule", "Studio post boosted in the ads manager",
+        assert 'href="/admin/ads?tab=pending">1 needs your attention</a>' in page and 'id="ads-pending"' not in page
+        for part in ('id="ads-platforms"', 'id="ads-content"', 'id="ads-missing"',
+                     "Built to spec, on schedule", "Studio post boosted in the ads manager",
                      "Made outside Studio", "Tour two finished homes this Saturday.", "not a registered line",
                      "In review", "No delivery in this period yet.", "Every figure for 3 ads", "Website clicks",
                      "Listing running ads failed: X ads returned HTTP 403.", "Download ad results CSV"):
@@ -584,11 +593,11 @@ def test_promotions_tab_shows_pending_promotions_and_content_by_platform(db, set
         assert "Clear filters" in meta
         assert client.get("/admin/ads?tab=promotions&platform=nope&status=x&source=y&metric=z").status_code == 200
         # The optimizer's own tabs keep to budgets, lines, experiments and the broad view.
-        lines = client.get("/admin/ads?tab=reporting").text
-        assert 'id="ads-lines"' in lines and 'formaction="/api/ads/reports/ads.csv"' in lines
-        assert 'id="ads-content"' not in lines and 'id="ads-pending"' not in lines
-        creative = client.get("/admin/ads?tab=creative").text
-        assert "Basement finish, before and after" not in creative and "tab=promotions#ads-pending" in creative
+        lines = client.get("/admin/ads?tab=lines").text
+        assert 'id="ads-lines"' in lines and 'id="ads-content"' not in lines and 'id="ads-pending"' not in lines
+        assert 'formaction="/api/ads/reports/ads.csv"' in client.get("/admin/ads?tab=downloads").text
+        creative = client.get("/admin/ads?tab=automatic").text
+        assert "Basement finish, before and after" not in creative and "tab=pending" in creative
         overview = client.get("/admin/ads?tab=overview&metric=website_clicks").text
         assert "Website clicks by platform" in overview and 'class="optimizer-tools"' in overview
         end = promoted - timedelta(days=1)

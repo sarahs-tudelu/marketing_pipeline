@@ -269,10 +269,10 @@ def launch(db, settings, post, monkeypatch):
         db.commit()
         with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
             client.auth = ("tester", "test-password")
-            assert "Launch ads from Studio posts" in client.get("/admin/ads?tab=creative").text
+            assert "Launch ads from Studio posts" in client.get("/admin/ads?tab=automatic").text
             form = {
                 "csrf": client.get("/api/session").json()["csrf"],
-                "tab": "creative",
+                "tab": "automatic",
                 "destination": f"{platform}/{line.id}/500",
                 "caption_mode": "optimize",
                 "selection": "all",
@@ -336,11 +336,7 @@ def test_cross_posts_make_one_google_ad_and_one_content_group(db, settings, post
     assert set(group["sources"]) == {post.id, other.id}
     with TestClient(create_app(settings), base_url="https://studio.example.test") as client:
         client.auth = ("tester", "test-password")
-        promotion_list = (
-            client.get("/admin/ads?tab=promotions")
-            .text.split('id="ads-pending"')[1]
-            .split('id="ads-content"')[0]
-        )
+        promotion_list = client.get("/admin/ads?tab=pending").text.split('id="ads-pending"')[1].split("<footer>")[0]
         assert promotion_list.count('class="promotion-group"') == 1 and "Launched" in promotion_list
         assert f'/posts/{post.id}"' in promotion_list and f'/posts/{other.id}"' in promotion_list
 

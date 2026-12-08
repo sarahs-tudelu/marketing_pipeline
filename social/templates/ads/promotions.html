@@ -13,9 +13,7 @@
 {% set state_labels = {'active': 'Running', 'review': 'In review', 'paused': 'Paused', 'rejected': 'Rejected', 'ended': 'Ended', 'off': 'Not running', 'other': 'Check the platform', '': 'Status not read'} %}
 {% set state_kinds = {'active': 'ok', 'review': 'wait', 'rejected': 'stop', 'other': 'wait'} %}
 {% set group_words = {'meta': 'Ad set', 'linkedin': 'Campaign', 'x': 'Line item', 'tiktok': 'Ad group', 'pinterest': 'Ad group', 'google': 'Campaign', 'reddit': 'Ad group', 'microsoft': 'Campaign', 'chatgpt': 'Campaign'} %}
-{% set job_states = {'queued': ('Waiting to launch', 'scheduled'), 'held': ('Needs a correction', 'held'), 'unconfirmed': ('Check the ad account', 'held'), 'launched': ('Launched', 'approved'), 'cancelled': ('Cancelled', '')} %}
 {% macro count(value) %}{{ value|chart_value('count') }}{% endmacro %}
-{% macro plural(n, word) %}{{ n|compact }} {{ word }}{{ 's' if n != 1 }}{% endmacro %}
 {% macro figure(value, format) %}{% if format == 'money' %}{{ money(value) }}{% elif format == 'percent' %}{{ pct(value, 2) }}{% else %}{{ count(value) }}{% endif %}{% endmacro %}
 {% macro breakdown(r) %}{% set parts = [] %}{% for key, word in [('reactions', 'reaction'), ('comments', 'comment'), ('shares', 'share'), ('saves', 'save'), ('video_views', 'video view')] %}{% if r[key] %}{% set _ = parts.append(r[key]|compact ~ ' ' ~ word ~ ('s' if r[key] != 1 else '')) %}{% endif %}{% endfor %}{{ parts|join(' · ') }}{% endmacro %}
 {% macro lead_cell(r) %}{% if r.untracked %}<td class="num muted">Not tracked</td>{% elif crm_ready %}<td class="num">{{ r.leads }}<small>of {{ plural(r.crm_leads, 'CRM lead') }}</small>{% if r.leads %}<small>{{ money(r.cpl) }} each</small>{% endif %}</td>{% else %}<td class="muted">Awaiting CRM import</td>{% endif %}{% endmacro %}
@@ -34,7 +32,6 @@
 {% macro state_badge(r) %}<span class="ads-state {{ state_kinds.get(r.state, '') }}"{% if r.status %} title="{{ r.status|replace('_', ' ')|lower|capitalize }}"{% endif %}>{{ state_labels.get(r.state, r.state|capitalize) }}</span>{% endmacro %}
 {% macro ad_origin(r) %}{% if r.made == 'studio' %}Sent from Studio as {{ 'an ad version' if r.post.ad_only else 'a boosted post' }}{% elif r.made == 'boost' %}Studio post boosted in the ads manager{% else %}Made in the ads manager{% endif %}{% endmacro %}
 {% macro ad_place(r) %}{% set word = group_words.get(r.network, 'Group') %}{% if r.line %}{{ word }} {{ (r.ad.group_name if r.ad and r.ad.group_name else r.line.report_id) }}{% if r.line.deleted_at %} · deleted from Studio{% endif %}{% elif r.ad and r.ad.group_id %}{{ word }} {{ r.ad.group_name or r.ad.group_id }} · not a registered line{% endif %}{% endmacro %}
-{% macro thumb(preview, size=56) %}{% if preview %}{% if preview.video %}<video class="content-thumb" src="{{ preview.url }}" preload="metadata" muted playsinline aria-hidden="true" tabindex="-1"></video>{% else %}<img class="content-thumb" src="{{ preview.url }}" alt="" loading="lazy" referrerpolicy="no-referrer" width="{{ size }}" height="{{ size }}">{% endif %}{% else %}<span class="content-thumb" aria-hidden="true"></span>{% endif %}{% endmacro %}
 
 <div class="dash-toolbar">
   {{ charts.period_filter('/admin/ads?tab=promotions' ~ query ~ view, ar.periods, ar.days) }}
@@ -43,11 +40,11 @@
 </div>
 
 {% set t = ar.totals %}
-{% set waiting = ads.promotions|map(attribute='pending')|map('length')|sum %}
-{% set held = ads.promotions|sum(attribute='held') %}
+{% set waiting = ads.queue.pending %}
+{% set held = ads.queue.held %}
 <div class="stat-tiles" role="group" aria-label="Promotions at a glance">
   <div class="stat-tile"><span class="tile-label">Ads running now</span><strong>{{ t.running }}</strong><span class="tile-note">{{ plural(t.ads, 'ad') }} in this report</span></div>
-  <div class="stat-tile"><span class="tile-label">Pending promotions</span><strong>{{ waiting }}</strong><span class="tile-note">{% if held %}<a href="#ads-pending">{{ held }} need{{ 's' if held == 1 }} your attention</a>{% else %}Waiting to launch{% endif %}</span></div>
+  <div class="stat-tile"><span class="tile-label">Pending promotions</span><strong>{{ waiting }}</strong><span class="tile-note">{% if held %}<a href="/admin/ads?tab=pending">{{ held }} need{{ 's' if held == 1 }} your attention</a>{% elif waiting %}<a href="/admin/ads?tab=pending">Waiting to launch</a>{% else %}None waiting{% endif %}</span></div>
   <div class="stat-tile"><span class="tile-label">Content promoted</span><strong>{{ t.content }}</strong><span class="tile-note">on {{ plural(ar.platforms|length, 'ad platform') }}</span></div>
   <div class="stat-tile"><span class="tile-label">Spend</span><strong>{{ money(t.spend) }}</strong><span class="tile-note">USD, on the ads below</span></div>
   <div class="stat-tile"><span class="tile-label">Qualified leads</span><strong>{% if crm_ready %}{{ t.leads }}{% else %}—{% endif %}</strong><span class="tile-note">{% if not crm_ready %}Awaiting CRM import{% elif t.leads %}{{ money(t.cpl) }} each · from Studio ads{% else %}From Studio ads{% endif %}</span></div>
@@ -55,51 +52,9 @@
 
 <div class="ads-facts" role="group" aria-label="Data available for this period">
   <span>Ad results {% if h.failed %}<b class="error">failed for {{ plural(h.failed|length, 'ad account') }}</b>{% elif h.behind %}<b>behind for {{ plural(h.behind|length, 'ad account') }}</b>{% else %}<b>complete through {{ ar.end }}</b>{% endif %} · <a href="#ads-missing">Why an ad might be missing</a></span>
-  <span>CRM leads {% if p.crm_through %}through <b>{{ p.crm_through }}</b>{% else %}<b>not imported yet</b> · <a href="/admin/ads?tab=reporting#crm-leads">Import leads</a>{% endif %}</span>
-  <span><a href="/admin/ads?tab=creative#ads-creative">Automatic promotion rules</a></span>
+  <span>CRM leads {% if p.crm_through %}through <b>{{ p.crm_through }}</b>{% else %}<b>not imported yet</b> · <a href="/admin/ads?tab=connections#crm-leads">Import leads</a>{% endif %}</span>
+  <span><a href="/admin/ads?tab=automatic">Automatic promotion rules</a></span>
 </div>
-
-<section id="ads-pending" aria-labelledby="ads-pending-title">
-  <div class="section-head"><div><h2 id="ads-pending-title">Pending promotions</h2>
-    <details class="inline-help"><summary>How automatic promotions launch</summary><p>Each rule on <a href="/admin/ads?tab=creative#ads-creative">Ad creative</a> queues eligible Studio posts for its advertising line. A promotion waits here until the worker writes its paid caption, checks it and sends the ad. One that fails a check is held until you correct it. Each piece of content runs once per advertiser destination; a caption comparison runs two versions from the same source. Once launched, its results appear under <a href="#ads-content">Content by platform</a>.</p></details></div></div>
-  {% set pending_groups = ads.promotions|selectattr('pending')|list %}
-  {% if pending_groups %}
-  <div class="ads-table"><table class="usage-table promoted-table pending-table">
-    <thead><tr><th scope="col">Content</th><th scope="col">Ad destination</th><th scope="col">Ad caption</th><th scope="col">Status</th></tr></thead>
-    {% for group in pending_groups %}
-    <tbody class="content-group">
-    {% for job, remote_id, creative_status in group.pending %}<tr>
-      {% if loop.first %}<th scope="rowgroup" rowspan="{{ group.pending|length }}"><div class="content-cell">{{ thumb(group.preview) }}<div class="content-meta"><a href="/posts/{{ group.post.id }}">{{ group.title }}</a>
-        <small>{{ group.post.campaign }} · from {% for post in group.sources.values() %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></div></div></th>{% endif %}
-      <td>{{ line_name(lines_by_id.get(job.line_id)) }}</td>
-      <td>{% if job.post_id %}<a href="/posts/{{ job.post_id }}?source=ad-creative">{{ job.variant|capitalize }}</a>{% else %}{{ job.variant|capitalize }}{% endif %}</td>
-      <td>{% set js = job_states.get(job.status, (job.status|capitalize, '')) %}<span class="status {{ js[1] }}">{{ js[0] }}</span>{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
-        {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}
-        {% if job.platform == 'linkedin' and not remote_id and (job.status in ('held','cancelled') or (job.status == 'queued' and creative_status == 'uncertain')) %}
-        {% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and rule.line_id != job.line_id and not issue %}
-        {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
-        <form method="post" action="/forms/ads/move_linkedin_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}">
-          {% if creative_status in ('sending','uncertain') %}<label><input type="checkbox" name="checked_absent" value="yes" required> I checked the original ad set{% if lines_by_id.get(job.line_id) %} {{ lines_by_id[job.line_id].budget_id }}{% endif %} for creative {{ job.creative_id }} and confirmed the ad is absent.</label>{% endif %}
-          <button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[rule.line_id].budget_id }}</button>
-        </form>{% endif %}{% endfor %}{% endif %}</td>
-    </tr>{% endfor %}
-    </tbody>
-    {% endfor %}
-  </table></div>
-  {% else %}<p class="chart-empty">No promotions are waiting. {% if ads.promotion_rules|selectattr('0.enabled')|list %}New eligible posts are queued as they're published.{% else %}Turn on a rule under <a href="/admin/ads?tab=creative#ads-creative">Ad creative</a> to promote Studio posts automatically.{% endif %}</p>{% endif %}
-  {% set finished_groups = ads.promotions|selectattr('finished')|list %}
-  {% if finished_groups %}<details class="recent-promotions"><summary>Recently launched or cancelled <small>{{ plural(finished_groups|map(attribute='finished')|map('length')|sum, 'promotion') }}</small></summary>
-    <ul class="health-list">{% for group in finished_groups %}<li class="promotion-group">
-      <span class="content-cell">{{ thumb(group.preview, 40) }}<span class="content-meta"><a href="/posts/{{ group.post.id }}">{{ group.title }}</a><small>{{ group.post.campaign }} · from {% for post in group.sources.values() %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></span></span>
-      <ul class="ads-list">{% for job, remote_id, creative_status in group.finished %}<li>
-        {% set js = job_states.get(job.status, (job.status|capitalize, '')) %}<span class="status {{ js[1] }}">{{ js[0] }}</span> {{ line_name(lines_by_id.get(job.line_id)) }} · {{ job.variant|capitalize }} caption · {{ job.created_at.strftime('%Y-%m-%d') }}{% if remote_id %} · Ad ID {{ remote_id }}{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
-        {% if job.platform == 'linkedin' and not remote_id and job.status == 'cancelled' %}{% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and rule.line_id != job.line_id and not issue %}
-        {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
-        <form method="post" action="/forms/ads/move_linkedin_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}"><button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[rule.line_id].budget_id }}</button></form>
-        {% endif %}{% endfor %}{% endif %}
-      </li>{% endfor %}</ul>
-    </li>{% endfor %}</ul></details>{% endif %}
-</section>
 
 {% if ar.platforms %}
 <section id="ads-platforms" aria-labelledby="ads-platforms-title">
@@ -169,7 +124,7 @@
   </table></div>
   {% if ar.content_count > ar.content|length %}<p><a href="{{ here }}{{ query }}{{ view }}&amp;all=1#ads-content">Show all {{ ar.content_count }} pieces of content</a> · the {{ ar.content|length }} with the most spend are shown.</p>{% endif %}
   {% elif query %}<p class="chart-empty">No ads match these filters in this period. <a href="{{ here }}{{ view }}#ads-content">Clear filters</a></p>
-  {% else %}<p class="chart-empty">No ads ran or delivered in this period. Ads appear here once a connected ad account reports them; promote Studio posts from <a href="/admin/ads?tab=creative">Ad creative</a>.</p>{% endif %}
+  {% else %}<p class="chart-empty">No ads ran or delivered in this period. Ads appear here once a connected ad account reports them; promote Studio posts automatically under <a href="/admin/ads?tab=automatic">Automatic promotion</a>.</p>{% endif %}
 </section>
 
 <section id="ads-missing" aria-labelledby="ads-missing-title">
@@ -180,7 +135,7 @@
       <span>{% if r.sync and r.sync.through %}Results through {{ r.sync.through }}{% if r.behind %} <b>· behind</b>{% endif %}{% else %}<b>Not read yet</b>{% endif %}{% if r.sync and r.sync.listed_at %} · running ads listed {{ r.sync.listed_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</span>
       {% if r.sync and r.sync.error %}<span class="error">Reading results failed: {{ r.sync.error }} Ads in this account may be missing or out of date.</span>{% endif %}
       {% if r.sync and r.sync.list_error %}<span class="error">Listing running ads failed: {{ r.sync.list_error }} Running ads with no delivery in this period may be missing.</span>{% endif %}
-    </li>{% endfor %}</ul>{% else %}<p>No ad account is connected yet. <a href="/admin/ads?tab=reporting#ads-lines">Register a line</a> to start reading its account.</p>{% endif %}
+    </li>{% endfor %}</ul>{% else %}<p>No ad account is connected yet. <a href="/admin/ads?tab=lines#ads-lines">Register a line</a> to start reading its account.</p>{% endif %}
     {% if h.whole %}<p>{% for pl in h.whole %}{{ pl|platform }}{{ ', ' if not loop.last }}{% endfor %} report{{ 's' if h.whole|length == 1 }} whole campaigns, not single ads{% if h.whole_spend %}: {{ money(h.whole_spend) }} in this period{% endif %}. Their Studio ads are listed without per-ad figures, and their leads still count. See <a href="/admin/ads?tab=campaigns&amp;days={{ ar.days }}">Ad campaigns</a>.</p>{% endif %}
     {% if h.line_spend %}<p>Per-ad results explain {{ money(h.ad_spend) }} of the {{ money(h.line_spend) }} recorded on registered lines in this period{% if h.outside_spend %}, and a further {{ money(h.outside_spend) }} went to ads outside the registered lines; those ads are included above{% endif %}.</p>{% endif %}
     {{ button('sync','Refresh provider metrics') }}

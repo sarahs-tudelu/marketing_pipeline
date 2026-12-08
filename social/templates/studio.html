@@ -8,10 +8,11 @@
   <a href="/admin/ads" {{ 'aria-current=true' if paid_workspace }}>Ads Optimizer</a>
 </nav>
 <nav aria-label="Main">
-{% if paid_workspace %}
-  <a href="/admin/ads" {{ 'aria-current=page' if view == 'ads' }}>Optimizer dashboard</a>
-  <a href="/admin/conventions" {{ 'aria-current=page' if view == 'conventions' }}>Convention ads</a>
-  <a href="/admin/usage" {{ 'aria-current=page' if nav_view == 'usage' else '' }}>Usage &amp; costs</a>
+{% if paid_workspace %}{% set current_tab = ads.tab if view == 'ads' else view %}
+{% for group, keys in ads_menu %}{% if group %}
+  <span class="nav-group">{{ group }}</span>{% endif %}{% for key in keys %}
+  <a href="{{ ads_pages[key][0] if key in ads_pages else '/admin/ads?tab=' ~ key }}" {{ 'aria-current=page' if key == current_tab }}>{{ ads_pages[key][1] if key in ads_pages else ads_tabs[key] }}{% if key == 'pending' and ads_queue and ads_queue.pending %} <span class="count">{{ ads_queue.pending }}<span class="visually-hidden"> pending{{ ', ' ~ ads_queue.held ~ (' needs' if ads_queue.held == 1 else ' need') ~ ' attention' if ads_queue.held }}</span></span>{% endif %}</a>{% endfor %}
+{% endfor %}
 {% else %}
   <a href="/" {{ 'aria-current=page' if nav_view == 'dashboard' else '' }}>Overview</a>
   <span class="nav-group">Create</span>

@@ -1,0 +1,52 @@
+{% import "charts.html" as charts %}
+{% set ins = ads.insights %}
+{% set pc = ins.pacing %}
+
+<section id="ads-pacing" aria-labelledby="ads-pacing-title">
+  <div class="section-head"><div><h2 id="ads-pacing-title">Pacing this month</h2>
+    <details class="inline-help"><summary>How pacing is measured</summary><p>Core and testing spend this month against the monthly budget. The even plan spreads the budget evenly over the month. The projection continues the last 7 days' average daily spend to the end of the month. Convention flights are paid from the separate event budget.</p></details></div>
+    <a class="button" href="#ads-edit-budget">Edit budget</a></div>
+  {% if p.monthly_cents %}
+  {% set used = [pc.used or 0, 1]|min %}{% set planned = ([pc.planned_to_date / pc.budget, 1]|min) if pc.budget else 0 %}
+  <div class="pacing-grid">
+    <div>
+      <div class="meter-row"><strong>{{ money(pc.spent) }}</strong><span>of {{ money(pc.budget) }} · {{ pct(pc.used) }} used</span>
+        <svg class="meter" height="10" role="img" aria-label="{{ pct(pc.used) }} of the monthly budget used; {{ pct(planned) }} planned to date"><rect class="meter-track" width="100%" height="10" rx="5"/>{% if used > 0 %}<rect class="meter-fill{{ ' over' if (pc.used or 0) > 1 }}" width="{{ ([used * 100, 1.5]|max)|round(2) }}%" height="10" rx="5"/>{% endif %}<line class="meter-plan" x1="{{ (planned * 100)|round(2) }}%" x2="{{ (planned * 100)|round(2) }}%" y1="-3" y2="13"/></svg>
+      </div>
+      <dl class="pacing-facts">
+        <div><dt>Planned to date</dt><dd>{{ money(pc.planned_to_date) }}</dd></div>
+        <div><dt>Pace against plan</dt><dd>{{ pct(pc.vs_plan) }}{% if pc.vs_plan is not none and (pc.vs_plan - 1)|abs > 0.15 %} <span class="status held">outside ±15%</span>{% endif %}</dd></div>
+        <div><dt>Projected month end</dt><dd>{{ money(pc.projected) }}{% if pc.projected_share is not none %} · {{ pct(pc.projected_share) }}{% endif %}</dd></div>
+        <div><dt>Average daily spend, last 7 days</dt><dd>{{ money(pc.run_rate) }}</dd></div>
+        <div><dt>Left this month</dt><dd>{{ money(pc.remaining) }} · {{ pc.days_left }} day{{ 's' if pc.days_left != 1 }}</dd></div>
+        <div><dt>Testing reserve</dt><dd>{{ money(p.monthly_cents * p.reserve_percent // 100) }} · {{ p.reserve_percent }}%</dd></div>
+        <div><dt>Event budget used</dt><dd>{{ money(pc.event_spent) }} of {{ money(pc.event_budget) }}</dd></div>
+        <div><dt>Rollout</dt><dd>{{ modes[p.mode] }}{{ ' · changes stopped' if p.killed else (' · provider writes on' if writes_on else ' · provider writes off') }}</dd></div>
+      </dl>
+    </div>
+    {{ charts.chart('chart-pacing', 'Spend this month', pc.chart, subtitle='Cumulative core and testing spend through yesterday.', empty='No spend reported this month yet.', tall=true) }}
+  </div>
+  {% else %}<p class="chart-empty">Set a monthly budget to see pacing and projections. <a href="#ads-edit-budget">Open budget controls</a></p>{% endif %}
+</section>
+
+<section id="ads-controls" aria-labelledby="ads-controls-title">
+  <div class="section-head"><div><h2 id="ads-controls-title">Budget controls</h2>
+    <details class="inline-help"><summary>How budget controls work</summary><p>Limits every proposal and write must respect. <b>Stop ad changes</b> freezes new optimizer writes immediately. Campaigns already running keep their platform settings.</p></details></div>
+    <form method="post" action="/forms/ads/stop">{{ token() }}<input type="hidden" name="stopped" value="{{ 'false' if p.killed else 'true' }}"><button class="{{ 'primary' if p.killed else 'danger' }}">{{ 'Resume ad changes' if p.killed else 'Stop ad changes' }}</button></form></div>
+  <details><summary>Current limits and rollout rules</summary><dl class="ads-terms">
+    <div><dt>Rollout</dt><dd><b>{{ modes[p.mode] }}</b>. Recommend only records proposed budgets. Decreases allowed lets the worker apply selected decreases. Managed also allows increases. Pauses always need a person.</dd></div>
+    <div><dt>Approval threshold</dt><dd>Increases that add more than <b>{{ money(p.approval_cents) }}</b> over 7 days need your approval.</dd></div>
+    <div><dt>Change limits</dt><dd>±20% per line per week, at least <b>{{ money(p.daily_floor) }}</b> a day, and no network above <b>{{ p.platform_percent }}%</b> of the core pool.</dd></div>
+    <div><dt>Maturity lag</dt><dd>Leads need <b>{{ p.lag_days }} days</b> to qualify, so the latest {{ p.lag_days }} days are left out of the comparison.</dd></div>
+    <div><dt>Target cost per lead</dt><dd>{% if p.target_cpa_cents %}<b>{{ money(p.target_cpa_cents) }}</b> per qualified lead. A line whose last increase cost more than {{ money(p.target_cpa_cents * 12 // 10) }} per extra lead keeps its budget that week.{% else %}None. Lines are compared only with each other.{% endif %}</dd></div>
+  </dl></details>
+  <details id="ads-edit-budget"><summary>Edit budget and rollout</summary><form method="post" action="/forms/ads/policy">{{ token() }}
+    <div class="ads-grid">
+    {% for k,n,h in [('monthly_cents','Monthly core and testing budget, $','Hard ceiling per calendar month.'),('event_cents','Monthly event budget, $','Separate pool for convention flights.'),('daily_floor','Minimum daily line budget, $','No active line is proposed below this.'),('approval_cents','Approval threshold, $ over 7 days','Larger increases need a person.')] %}<label>{{ n }}<input type="number" min="0" step="0.01" name="usd_{{ k }}" value="{{ dollars(p[k]) }}" required><small>{{ h }}</small></label>{% endfor %}
+    <label>Testing reserve, %<input type="number" min="10" max="15" name="reserve_percent" value="{{ p.reserve_percent }}" required><small>10 to 15% of the monthly budget.</small></label>
+    <label>Maximum network share, %<input type="number" min="1" max="100" name="platform_percent" value="{{ p.platform_percent }}" required><small>Facebook and Instagram count as one network.</small></label>
+    <label>CRM maturity lag, days<input type="number" min="1" max="28" name="lag_days" value="{{ p.lag_days }}" required><small>Days a lead needs to reach a qualified stage.</small></label>
+    <label>Target cost per qualified lead, $<input type="number" min="0" step="0.01" name="usd_target_cpa_cents" value="{{ dollars(p.target_cpa_cents) if p.target_cpa_cents }}" placeholder="No target"><small>What Sales will pay for one. Leave empty to compare lines only with each other.</small></label>
+    <label>Rollout<select name="mode">{% for m in ['recommend','decreases','managed'] %}<option value="{{ m }}" {{ 'selected' if p.mode==m }}>{{ modes[m] }}</option>{% endfor %}</select><small>Needs 14 days of recommendations before advancing.</small></label>
+    </div><button>Save controls</button></form></details>
+</section>

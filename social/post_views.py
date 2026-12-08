@@ -13,7 +13,7 @@ LIST_PAGES = {
     "queues": ("/admin/queues", "Needs attention"),
     "media-queue": ("/admin/media-queue", "In progress"),
     "published-posts": ("/admin/published-posts", "Published posts"),
-    "ad-creative": ("/admin/ads?tab=creative", "Ad creative"),
+    "ad-creative": ("/admin/ads?tab=creative", "Ad drafts"),
     "analytics": ("/admin/analytics", "Post performance"),
 }
 

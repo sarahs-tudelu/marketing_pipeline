@@ -561,12 +561,12 @@ def test_linked_assets_and_real_tiktok_ids(db, post):
 
 def test_admin_ads_csrf_and_sample_ui(db, settings, portfolio):
     with TestClient(create_app(settings)) as c:
-        res = c.get("/admin/ads")
+        res = c.get("/admin/ads?tab=monthly")
         assert res.status_code == 200 and "$4,000.00" in res.text
         assert "Sample construction expo" in c.get("/admin/ads?tab=events").text
         assert c.post("/forms/ads/stop", data={"stopped": "true"}).status_code == 403
         csrf = re.search(r'name="csrf" value="([^"]+)"', res.text)[1]
-        assert "Resume ad changes" in c.post("/forms/ads/stop", data={"csrf": csrf, "stopped": "true", "tab": "budgets"}).text
+        assert "Resume ad changes" in c.post("/forms/ads/stop", data={"csrf": csrf, "stopped": "true", "tab": "monthly"}).text
 
 
 def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfolio):
@@ -583,24 +583,25 @@ def test_ads_page_explains_the_workflow_and_takes_dollars(db, settings, portfoli
         assert "Weekly budget allocation" not in page
         budgets = c.get("/admin/ads?tab=budgets").text
         assert "Weekly budget allocation" in budgets and "chance of being cheapest" in budgets
+        guide = c.get("/admin/ads?tab=guide").text
         for text in ("How the optimizer works",
-                     "How the numbers are calculated", "Tracking freeze", "Experiment result"):
-            assert text in page
-        assert "</strong> ? " not in page  # The old separators were mis-encoded.
-        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+                     "How the numbers are calculated", "Tracking freeze", "Experiment result", "Setup checklist"):
+            assert text in guide and text not in page
+        assert "</strong> ? " not in guide  # The old separators were mis-encoded.
+        csrf = re.search(r'name="csrf" value="([^"]+)"', budgets)[1]
         controls = {"csrf": csrf, "usd_monthly_cents": "4100.50", "usd_event_cents": "600", "usd_daily_floor": "1",
                     "usd_approval_cents": "50", "reserve_percent": "12", "platform_percent": "60", "lag_days": "7",
                     "usd_target_cpa_cents": "400", "mode": "recommend"}
         c.post("/forms/ads/policy", data=controls)
         assert policy(db, refresh=True).target_cpa_cents == 40000
-        budgets = c.get("/admin/ads?tab=budgets").text
+        budgets = c.get("/admin/ads?tab=monthly").text
         assert 'name="usd_target_cpa_cents" value="400.00"' in budgets
         assert "<b>$400.00</b> per qualified lead" in budgets and "more than $480.00 per extra lead" in budgets
         overview = c.get("/admin/ads").text
         assert "Target $400.00" in overview
         c.post("/forms/ads/policy", data=controls | {"usd_target_cpa_cents": ""})
         assert policy(db, refresh=True).target_cpa_cents == 0
-        assert "None. Lines are compared only with each other." in c.get("/admin/ads?tab=budgets").text
+        assert "None. Lines are compared only with each other." in c.get("/admin/ads?tab=monthly").text
         c.post("/forms/ads/policy", data=controls)
         c.post("/forms/ads/compare", data={"csrf": csrf, "id": decision.id, "usd_daily_cents": "36.5"})
         c.post("/forms/ads/experiment", data={"csrf": csrf, "source_id": source, "tag": "hook", "value": "problem",
@@ -795,9 +796,10 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform):
 def test_empty_ads_page_explains_what_is_missing(db, settings):
     with TestClient(create_app(settings)) as c:
         page = c.get("/admin/ads")
+        guide = c.get("/admin/ads?tab=guide")
         budgets = c.get("/admin/ads?tab=budgets")
-    assert page.status_code == 200
-    assert "No advertising lines registered yet" in page.text and "No review this week yet" in page.text
+    assert page.status_code == 200 and "Get the optimizer ready" in page.text
+    assert "No advertising lines registered yet" in guide.text and "No review this week yet" in guide.text
     assert "Proposals appear once the budget is set" in budgets.text
 
 
@@ -850,6 +852,7 @@ def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, p
         assert next_copy.status == "draft" and next_copy.style_tags["source_post_id"] == post.id
 
 def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
+    from social.ads.web import TABS
     from social.monitoring import alert
 
     alert(db, "ad_flight_limit", "Event budget reached", "test-paid")
@@ -861,13 +864,23 @@ def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
         assert "Event budget reached" not in studio and "Check the post queue" in studio
         activity = client.get("/admin/ads?tab=activity").text
         assert "Event budget reached" in activity and "Check the post queue" not in activity
-        sections = {"overview": "ads-review", "campaigns": "ads-campaigns", "budgets": "ads-controls", "reporting": "ads-lines",
-                    "creative": "ads-creative", "events": "ads-conventions", "experiments": "ads-experiments",
-                    "activity": "ads-activity"}
+        # Each side menu entry opens one tab, and each tab holds its own sections.
+        sections = {"overview": "ads-performance", "budgets": "ads-review", "monthly": "ads-controls",
+                    "campaigns": "ads-campaigns", "promotions": "ads-content", "downloads": "ads-downloads",
+                    "pending": "ads-pending", "automatic": "ads-automatic", "creative": "ads-creative",
+                    "experiments": "ads-experiments", "events": "ads-conventions", "lines": "ads-lines",
+                    "connections": "crm-leads", "guide": "ads-workflow", "activity": "ads-activity"}
+        assert set(sections) == set(TABS)
         for tab, section in sections.items():
             page = client.get("/admin/ads", params={"tab": tab})
             assert page.status_code == 200 and f'id="{section}"' in page.text
             assert all(f'id="{other}"' not in page.text for other in sections.values() if other != section)
-            assert '/forms/control' not in page.text and '<summary>' in page.text
+            assert f'<a href="/admin/ads?tab={tab}" aria-current=page>{TABS[tab]}' in page.text.replace("&amp;", "&")
+            assert f"<h1>{TABS[tab]}</h1>" in page.text.replace("&amp;", "&")
+            assert '/forms/control' not in page.text and 'class="optimizer-tabs"' not in page.text
             assert '/admin/analytics' not in page.text  # Post performance lives in Social Studio.
-        assert 'id="ads-review"' in client.get("/admin/ads?tab=unknown").text
+        assert 'id="ads-performance"' in client.get("/admin/ads?tab=unknown").text
+        assert 'id="ads-lines"' in client.get("/admin/ads?tab=reporting").text  # Its old address still opens.
+        for path in ("/admin/conventions", "/admin/usage"):
+            page = client.get(path).text
+            assert f'<a href="{path}" aria-current=page>' in page and 'href="/admin/ads?tab=pending"' in page

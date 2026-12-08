@@ -1,0 +1,49 @@
+<section id="ads-automatic" aria-labelledby="ads-automatic-title">
+  <h2 id="ads-automatic-title">Automatic post promotion</h2>
+  <p>Choose a destination once per platform. Studio promotes eligible posts from the Studio campaigns that line runs, using its audience and shared daily budget.</p>
+  {% if not settings.post_promotions_enabled %}<p class="muted">Set POST_PROMOTIONS_ENABLED=true on the web and worker to enable rules across platforms.{% if settings.meta_promotions_enabled %} Facebook and Instagram rules are already available through the Meta promotion setting.{% endif %}</p>{% endif %}
+  {% set selections = {'published':'New posts and current candidates', 'all':'All eligible posts, including older posts', 'candidates':'Measured candidates only'} %}
+  {% set captions = {'optimize':'Write a paid caption', 'original':'Use the published caption', 'compare':'Run both captions as separate ads'} %}
+  {% if ads.promotion_rules %}<div class="ads-table"><table><thead><tr><th>Destination</th><th>Posts and captions</th><th>Rule</th></tr></thead><tbody>
+  {% for rule, issue in ads.promotion_rules %}<tr><td>{{ line_name(lines_by_id.get(rule.line_id)) }}<small>{{ money(rule.daily_cents) }}/day shared</small></td>
+    <td>{% if rule.platform in paid_only_platforms %}{{ (rule.source_platform|platform) ~ ' posts' if rule.source_platform else 'All Studio platforms' }}<small>Ad group {{ rule.destination_options.group_id }}</small>{% else %}{{ rule.platform|platform }} posts{% endif %}<small>{{ selections[rule.selection] }}</small><small>{{ captions[rule.caption_mode] }}</small>{% if rule.copy_brief %}<small>{{ rule.copy_brief }}</small>{% endif %}</td>
+    <td>{% if rule.enabled %}{{ issue or 'Enabled' }}{{ button('disable_promotion_rule','Stop future promotions',rule.platform,'compact-button') }}{% else %}Off{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if ads.promotion_lines %}
+  <form method="post" action="/forms/ads/promotion_rule">{{ token() }}<div class="ads-grid">
+    <label>Source platform and paid destination<select name="destination" required>{% for source, line in ads.promotion_lines %}
+      <option value="{{ source }}/{{ line.id }}/{{ line.daily_cents }}">{{ source|platform }} posts → {{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>
+    {% endfor %}</select></label>
+    <label>Posts to promote<select name="selection">{% for value,label in selections.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+    <label>Ad caption<select name="caption_mode">{% for value,label in captions.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+  </div><label>Direction for paid captions (optional)<textarea name="copy_brief" rows="2" maxlength="800" placeholder="Try a question about the space and invite people to explore the design."></textarea></label>
+  <p class="muted">Current candidates have measured engagement at 3–7 days old. Paid caption rewrites use a single image or video. Each version goes through paid review and shares the destination budget.</p>
+  <button class="primary">Enable or update automatic promotion</button></form>
+  {% endif %}
+</section>
+
+<section id="ads-launch" aria-labelledby="ads-launch-title">
+  <h2 id="ads-launch-title">Launch ads from Studio posts</h2>
+  <p>Choose an ads-only destination to launch eligible posts automatically. Each ad uses the selected ad group’s audience and shares the campaign’s existing budget.</p>
+  {% for platform, lines in ads.native_promotion_lines.items() if lines %}
+    {% set rule = (ads.promotion_rules|map('first')|selectattr('platform','equalto',platform)|list)|first %}
+    <details><summary>{{ platform|platform }}</summary>
+    <form method="post" action="/forms/ads/promotion_rule">{{ token() }}<input type="hidden" name="caption_mode" value="optimize">
+      <label>Advertising line and shared daily budget<select name="destination" required>{% for line in lines %}
+        <option value="{{ platform }}/{{ line.id }}/{{ line.daily_cents }}" {% if rule and rule.line_id == line.id %}selected{% endif %}>{{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>
+      {% endfor %}</select></label>
+      {% if platform == 'reddit' %}<label>Reddit advertiser profile ID<input name="profile_id" value="{{ rule.destination_options.profile_id if rule else '' }}" placeholder="t2_…" required></label>
+      {% else %}<label>Existing ad group ID<input name="group_id" value="{{ rule.destination_options.group_id if rule else '' }}" required></label>{% endif %}
+      {% if platform == 'youtube' %}<p>Use a Demand Gen ad group restricted to YouTube channels. Studio uploads the reviewed video as unlisted.</p>
+        <label>Square logo asset ID in Google Ads<input name="logo_id" value="{{ rule.destination_options.logo_id if rule else '' }}" required></label>
+      {% endif %}
+      <label>Source platform<select name="source_platform"><option value="">All Studio platforms</option>
+        {% for source in ads.social_platforms %}<option value="{{ source }}" {% if rule and rule.source_platform == source %}selected{% endif %}>{{ source|platform }}</option>{% endfor %}
+      </select></label>
+      <label>Posts to promote<select name="selection">{% for value, label in selections.items() %}<option value="{{ value }}" {% if rule and rule.selection == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Ad copy direction (optional)<textarea name="copy_brief" rows="2" maxlength="800">{{ rule.copy_brief if rule else '' }}</textarea></label>
+      <button class="primary">Enable or update automatic launch on {{ platform|platform }}</button>
+    </form></details>
+  {% endfor %}
+  <p><a href="/admin/ads?tab=lines#ads-register">Register a core advertising line</a> · <a href="/admin/ads?tab=pending">See pending promotions</a></p>
+</section>

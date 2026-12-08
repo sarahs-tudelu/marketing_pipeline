@@ -129,17 +129,20 @@ def test_ads_overview_page_draws_charts(db, settings, portfolio):
         page = client.get("/admin/ads").text
         week = client.get("/admin/ads", params={"tab": "overview", "days": "7"}).text
         budgets = client.get("/admin/ads", params={"tab": "budgets"}).text
+        monthly = client.get("/admin/ads", params={"tab": "monthly"}).text
         script = client.get("/static/charts.js")
     assert 'id="ads-setup"' in page and "Get the optimizer ready" in page
-    assert page.count("data-chart") == 2 and "Spend by platform" in page and "$4,000.00" in page
-    assert "Show as table" in page and "Spend this month" in page and "Website clicks" in page
-    charts = specs(page)
+    # The Overview keeps one chart; the month's pacing has its own tab.
+    assert page.count("data-chart") == 1 and "Spend by platform" in page and "Spend this month" not in page
+    assert "Show as table" in page and "Website clicks" in page
+    assert monthly.count("data-chart") == 1 and "Spend this month" in monthly and "$4,000.00" in monthly
+    charts = specs(page) + specs(monthly)
     assert {c["kind"] for c in charts} == {"lines"} and all(len(c["labels"]) for c in charts)
     assert re.search(r'href="/admin/ads\?tab=overview&amp;metric=spend&amp;days=7" aria-current="true"', week)
     assert "data-chart" not in budgets
     assert script.status_code == 200 and "data-chart" in script.text
     assert re.search(r'src="/static/charts\.js\?v=\w+"', page)
-    assert ' style="' not in page  # The security policy forbids inline styles.
+    assert ' style="' not in page + monthly  # The security policy forbids inline styles.
 
 
 def test_campaign_results_list_each_line_with_its_conversions(db, portfolio):

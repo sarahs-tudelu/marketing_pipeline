@@ -1,7 +1,7 @@
 {% if view == 'post' and editor %}
 <a class="back-link" href="/admin/create#my-posts"><span aria-hidden="true">←</span> My posts</a>
 {% elif paid_workspace %}
-<a class="back-link" href="/admin/ads?tab={{ 'events' if view == 'conventions' else 'reporting' }}"><span aria-hidden="true">&larr;</span> Back to Ads Optimizer</a>
+<a class="back-link" href="{{ '/admin/ads?tab=events' if view == 'conventions' else '/admin/ads' }}"><span aria-hidden="true">&larr;</span> Back to Ads Optimizer</a>
 {% elif view == 'compose' %}
 <a class="back-link" href="/admin/assets"><span aria-hidden="true">&larr;</span> Back to asset library</a>
 {% elif view == 'post' %}
