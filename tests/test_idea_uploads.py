@@ -233,7 +233,7 @@ def test_files_are_kept_when_the_plan_needs_a_change(db, settings, facts, offlin
         assert len(db.scalars(select(Asset)).all()) == 2
 
 
-def test_upload_on_the_idea_page_in_browser(db, settings, facts, tmp_path):  # noqa: F811
+def test_upload_on_the_idea_page_in_browser(db, settings, facts, tmp_path, browser_binary):  # noqa: F811
     import asyncio
     import os
     from pathlib import Path
@@ -247,7 +247,7 @@ def test_upload_on_the_idea_page_in_browser(db, settings, facts, tmp_path):  # n
     async def exercise(client):
         async with playwright.async_playwright() as driver:
             browser = await driver.chromium.launch(
-                executable_path=os.environ["BROWSER_BINARY"], headless=True
+                executable_path=browser_binary, headless=True
             )
             page = await browser.new_page(viewport={"width": 1440, "height": 1000})
             page.set_default_timeout(8000)

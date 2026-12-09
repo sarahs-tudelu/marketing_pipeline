@@ -1,4 +1,5 @@
 import io
+import os
 
 import pytest
 from cryptography.fernet import Fernet
@@ -11,6 +12,14 @@ from social.facts import load_facts
 from social.models import Account
 from social.pipeline import bootstrap, draft, generate
 from social.storage import ingest
+
+
+@pytest.fixture
+def browser_binary():
+    binary = os.getenv("BROWSER_BINARY")
+    if not binary:
+        pytest.skip("BROWSER_BINARY is not configured")
+    return binary
 
 
 @pytest.fixture(autouse=True)

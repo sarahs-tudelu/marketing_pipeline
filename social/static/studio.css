@@ -241,7 +241,7 @@ pre{overflow:auto;padding:16px;font-family:var(--mono);font-size:12.5px;white-sp
   .idea-side .choice{padding:5px 12px;font-size:14px;background:var(--card)}
   .idea-side .checkbox{margin:3px 0;font-size:14px}
   .idea-side small{margin-top:8px}
-  .idea-side>p{margin:0;font-size:13px}
+  .idea-side>p{margin:12px 0 0;font-size:13px}
   .idea-side details{margin:0 0 12px;padding:10px 0;border-top:1px solid var(--divider)}
   .idea-side details label{margin:12px 0}
   .idea-side details fieldset{margin:18px 0 4px}

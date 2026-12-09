@@ -811,6 +811,8 @@ def test_empty_ads_page_explains_what_is_missing(db, settings):
 
 def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, post, portfolio):
     from social.ads.trafficking import flight
+    from social.gate import run_gate
+    from social.human_review import approve
     from social.pipeline import generate
 
     post.status, post.remote_id = "published", "live-original"
@@ -836,8 +838,12 @@ def test_post_to_ad_is_repeatable_and_preserves_published_source(db, settings, p
         assert "#" not in copied.caption and "http" not in copied.caption
         assert {"angle", "hook", "tone", "length", "cta"} <= copied.style_tags.keys()
         assert post.status == "published" and not post.ad_only and not copied.approved_digest
-        copied.status = "awaiting_review"
-        db.commit()
+        run_gate(db, settings, copied)
+        assert copied.status == "awaiting_review"
+        review_page = client.get("/admin/ads?tab=creative")
+        assert f'href="/posts/{copied.id}?source=media-queue">Review in Social Studio</a>' in review_page.text
+        approve(db, settings, copied, "admin", copied.approved_digest)
+        assert copied.status == "approved"
         line = db.scalar(select(AdLine).where(AdLine.platform == copied.platform, AdLine.pool == "core"))
         res = client.post("/forms/ads/promote", data={"csrf": csrf, "post_id": copied.id, "line_id": line.id, "tab": "creative"})
         assert res.status_code == 200 and "Review for paid use" in res.text

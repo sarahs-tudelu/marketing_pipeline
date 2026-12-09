@@ -38,9 +38,9 @@
       <label class="checkbox"><input type="checkbox" name="website" {{ 'checked' if idea_form.get('website', 'on') == 'on' else '' }}>Use website text for creative direction</label>
       <small>Your prompt controls the scenes, backgrounds and supported product finishes. Library, Google Drive and website images guide product construction using the Builder rules. Video clips share a visual direction; each uses a newly generated scene image before animation. To guide new scenes with product photos, choose them from the asset library above and pick <i>Use it as a starting point for new AI media</i>.</small>
     </details>
-    <p class="muted">{% if logos %}End cards use <b>{{ logos[0].original_name }}</b>.{% else %}No logo is in the library yet. To end videos with the Tudelu logo, {% if editor %}ask an admin to upload it{% else %}<a href="/admin/upload">upload it</a>{% endif %} and tick <i>This is the Tudelu logo</i>.{% endif %}</p>
     <div class="actions"><button class="primary">Plan this idea</button></div>
     <div data-form-status></div>
+    <p class="muted">{% if logos %}End cards use <b>{{ logos[0].original_name }}</b>.{% else %}No logo is in the library yet. To end videos with the Tudelu logo, {% if editor %}ask an admin to upload it{% else %}<a href="/admin/upload">upload it</a>{% endif %} and tick <i>This is the Tudelu logo</i>.{% endif %}</p>
     </div>
   </form>
 </section>

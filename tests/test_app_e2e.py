@@ -7,20 +7,22 @@ from social.models import Asset, FactSheet, Post, RequestRecord, Transition
 from social.seed import demo
 
 
-def test_end_to_end_five_platforms_offline(db, settings, monkeypatch):
+def test_end_to_end_demo_platforms_offline(db, settings, monkeypatch):
     def no_network(*args, **kwargs):
         raise AssertionError("Dry-run demo must never use the network")
 
     monkeypatch.setattr(httpx.Client, "request", no_network)
     result = demo(db, settings)
-    assert {r["platform"] for r in result} == {"linkedin", "instagram", "facebook", "x", "tiktok"}
+    expected_platforms = {"linkedin", "instagram", "facebook", "x", "tiktok", "youtube"}
+    assert {r["platform"] for r in result} == expected_platforms
+    assert len(result) == len(expected_platforms)
     assert all(
         r["status"] == ("awaiting_manual" if r["platform"] == "tiktok" else "published") for r in result
     )
     assert all(r["request_count"] and r["dry_run"] for r in result)
-    assert len({r["scheduled_at"] for r in result}) == 5
+    assert len({r["scheduled_at"] for r in result}) == len(expected_platforms)
     posts = db.scalars(select(Post)).all()
-    assert len({p.caption for p in posts}) == 5
+    assert len({p.caption for p in posts}) == len(expected_platforms)
     for p in posts:
         statuses = [
             t.to_status

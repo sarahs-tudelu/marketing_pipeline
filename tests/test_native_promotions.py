@@ -517,6 +517,26 @@ def test_google_and_youtube_get_one_placement_each_for_shared_content(db, settin
     assert sorted(db.scalars(select(PostPromotion.platform))) == ["google", "youtube"]
 
 
+def test_youtube_channel_post_needs_a_separate_youtube_ad(db, settings, post, launch):
+    post.platform, post.remote_id = "youtube", "dQw4w9WgXcQ"
+    advertiser = launch("youtube")
+    with pytest.raises(ValueError, match="destination-specific ad copy"):
+        automatic.configure(
+            db, settings, advertiser.line, 500, "published", "original", "", "tester",
+            source_platform="youtube", group_id="12", logo_id="15",
+        )
+    db.rollback()
+    [job] = tick(db, settings)
+    assert job.status == "queued" and advertiser.uploads == 1
+    job.next_attempt = now()
+    db.commit()
+    [job] = tick(db, settings)
+    assert job.status == "launched", job.detail
+    assert job.source_id == post.id and job.platform == "youtube"
+    assert job.post_id != post.id and db.get(Post, job.post_id).ad_only
+    assert len(tick(db, settings)) == len(advertiser.writes) == 1
+
+
 @pytest.mark.parametrize("historical", [True, False])
 def test_identical_search_fields_are_reserved_even_for_other_content(db, settings, post, launch, historical):
     from social.ads.promotion_content import DuplicatePlacement, reserve_creative

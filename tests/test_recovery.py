@@ -287,7 +287,7 @@ def test_failed_runway_task_can_be_generated_again(db, settings, assets, monkeyp
     assert retry_option(job) is None
 
 
-def test_recovery_panels_in_browser(db, settings, facts, logo, monkeypatch, tmp_path):  # noqa: F811
+def test_recovery_panels_in_browser(db, settings, facts, logo, monkeypatch, tmp_path, browser_binary):  # noqa: F811
     import asyncio
     import os
     from pathlib import Path
@@ -304,7 +304,7 @@ def test_recovery_panels_in_browser(db, settings, facts, logo, monkeypatch, tmp_
     async def exercise(client, post, job):
         async with playwright.async_playwright() as driver:
             browser = await driver.chromium.launch(
-                executable_path=os.environ["BROWSER_BINARY"], headless=True
+                executable_path=browser_binary, headless=True
             )
             page = await browser.new_page(viewport={"width": 1440, "height": 1000})
             page.set_default_timeout(5000)

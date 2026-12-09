@@ -168,9 +168,8 @@ def test_seed_fallback_respects_pause_before_submission(db, settings, music_job)
     assert music_job.state == "running" and provider.submitted[0]["model"] == "seed_audio"
 
 
-def test_alternate_model_button_submits_selection_in_browser(db, settings, music_job):  # noqa: F811
+def test_alternate_model_button_submits_selection_in_browser(db, settings, music_job, browser_binary):  # noqa: F811
     import asyncio
-    import os
 
     from test_studio_ui import serve_studio_request
 
@@ -180,7 +179,7 @@ def test_alternate_model_button_submits_selection_in_browser(db, settings, music
 
     async def exercise(client):
         async with playwright.async_playwright() as driver:
-            browser = await driver.chromium.launch(executable_path=os.environ["BROWSER_BINARY"], headless=True)
+            browser = await driver.chromium.launch(executable_path=browser_binary, headless=True)
             page = await browser.new_page(viewport={"width": 390, "height": 844})
             page.set_default_timeout(5000)
             page.on("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))

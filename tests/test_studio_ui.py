@@ -758,7 +758,7 @@ def test_idea_page_fits_a_desktop_browser_and_accepts_dropped_files(db, settings
             main = await form.locator(".idea-main").bounding_box()
             side = await form.locator(".idea-side").bounding_box()
             assert side["x"] >= main["x"] + main["width"] and side["y"] < main["y"] + 100
-            await playwright.expect(button).to_be_in_viewport()
+            await playwright.expect(button).to_be_in_viewport(ratio=1)
             # Files dropped on the files box are added; a drop that misses it doesn't open the file.
             assert await page.evaluate(DROP_FILE, ["#idea-media small", "terrace.jpg"]) == ["terrace.jpg"]
             assert await page.evaluate(DROP_FILE, ['textarea[name="prompt"]', "other.jpg"]) == ["terrace.jpg"]

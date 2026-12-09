@@ -11,6 +11,7 @@ from social import gate, pipeline
 from social.ads import automatic, creative, experiments, linkedin, trafficking
 from social.ads.data import LineInput, policy, register, set_line_campaigns, set_line_targeting
 from social.ads.models import AdCreative, PostPromotion, PromotionRule
+from social.ads.platforms import PAID_ONLY
 from social.ads.providers import AdsAPI
 from social.app import create_app
 from social.config import PLATFORMS
@@ -115,7 +116,7 @@ def worker(db, settings, monkeypatch, api):
     return db.scalars(select(PostPromotion).order_by(PostPromotion.variant)).all()
 
 
-@pytest.mark.parametrize("platform", PLATFORMS)
+@pytest.mark.parametrize("platform", [p for p in PLATFORMS if p not in PAID_ONLY])
 def test_new_live_post_launches_on_its_own_platform_once(db, settings, post, setup, monkeypatch, platform):
     line, _ = setup(platform)
     api = Advertiser(platform)

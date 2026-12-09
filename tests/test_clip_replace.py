@@ -206,7 +206,7 @@ def test_clip_regeneration_needs_a_held_multi_clip_post(db, settings, facts, log
     assert len(db.scalars(select(MediaJob)).all()) == 1
 
 
-def test_fix_one_clip_in_browser(db, settings, facts, logo, tmp_path):  # noqa: F811
+def test_fix_one_clip_in_browser(db, settings, facts, logo, tmp_path, browser_binary):  # noqa: F811
     from test_studio_ui import serve_studio_request
 
     playwright = pytest.importorskip("playwright.async_api")
@@ -216,7 +216,7 @@ def test_fix_one_clip_in_browser(db, settings, facts, logo, tmp_path):  # noqa: 
     async def exercise(client, post):
         async with playwright.async_playwright() as driver:
             browser = await driver.chromium.launch(
-                executable_path=os.environ["BROWSER_BINARY"], headless=True
+                executable_path=browser_binary, headless=True
             )
             page = await browser.new_page(viewport={"width": 1440, "height": 1000})
             page.set_default_timeout(5000)
@@ -260,7 +260,7 @@ def test_fix_one_clip_in_browser(db, settings, facts, logo, tmp_path):  # noqa: 
     assert len(db.scalars(select(MediaJob)).all()) == 2
 
 
-def test_fix_button_opens_the_part_in_browser(db, settings, facts, logo, tmp_path):  # noqa: F811
+def test_fix_button_opens_the_part_in_browser(db, settings, facts, logo, tmp_path, browser_binary):  # noqa: F811
     from test_studio_ui import serve_studio_request
 
     playwright = pytest.importorskip("playwright.async_api")
@@ -278,7 +278,7 @@ def test_fix_button_opens_the_part_in_browser(db, settings, facts, logo, tmp_pat
     async def exercise(client, post):
         async with playwright.async_playwright() as driver:
             browser = await driver.chromium.launch(
-                executable_path=os.environ["BROWSER_BINARY"], headless=True
+                executable_path=browser_binary, headless=True
             )
             page = await browser.new_page(viewport={"width": 1440, "height": 900})
             page.set_default_timeout(5000)
