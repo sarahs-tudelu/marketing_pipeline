@@ -117,6 +117,29 @@ def prepare_media(db, settings, platform, assets):
     return assets
 
 
+def revised_assets(db, settings, post, old_id, result):
+    from ..storage import load_assets
+
+    if old_id not in post.asset_ids:
+        raise ValueError("The ad's media selection changed while the revision was being made.")
+    assets = load_assets(db, post.asset_ids)
+    assets[post.asset_ids.index(old_id)] = result
+    return prepare_media(db, settings, post.platform, assets)
+
+
+def carry_revised_copy(db, previous, post, assets, actor):
+    """The changed media needs a fresh review of the existing ad copy and its own approval."""
+    from ..lifecycle import transition
+    from ..provenance import requires_ai_review
+
+    # A promotion of the published media is tied to its original draft and approval.
+    post.style_tags = {k: v for k, v in (previous.style_tags or {}).items() if k != "automatic_promotion"}
+    if previous.parts and previous.caption:
+        post.parts, post.caption, post.fact_ids = previous.parts, previous.caption, previous.fact_ids
+        post.ai_disclosure = any(requires_ai_review(asset) for asset in assets)
+        transition(db, post, "generated", "Kept the paid caption for review with the revised media.", actor)
+
+
 def format_errors(post, facts, assets):
     values = fields(post, facts)
     errors = []

@@ -159,6 +159,27 @@ def test_a_real_post_is_edited_again_from_the_changes_described_on_its_page(db, 
     assert "Changes you asked for" in page and "What the editor changed" in page
 
 
+def test_real_edit_keeps_the_other_google_ad_assets(db, settings, facts, logo):  # noqa: F811
+    from social.ads.creative import from_studio_post
+    from social.media_changes import request_changes
+
+    _, photo, _ = library(db, settings)
+    with TestClient(create_app(settings)) as client:
+        source, original = review(db, settings, client, facts)
+    original.asset_ids = [photo.id, source.output_asset_id]
+    db.commit()
+    ad = from_studio_post(db, original, "tester", "google", settings=settings)
+    transition(db, ad, "held", "Review the real footage")
+    db.commit()
+    revised = request_changes(db, settings, ad, "Make the video 12 seconds long", "tester")
+    assert revised.brief["duration"] == 12 and revised.brief["render_platform"] == source.platform
+    run(db, settings, revised)
+    post = db.get(Post, revised.post_id)
+    assert post.platform == "google" and post.ad_only and post.human_review_required
+    assert post.asset_ids == [photo.id, revised.output_asset_id] and post.asset_ids != original.asset_ids
+    assert post.status == "draft" and not revised.task_history
+
+
 def test_the_editor_gets_the_change_and_the_edit_it_changes(db, settings, facts, logo, monkeypatch):  # noqa: F811
     walls, closed, sunset = library(db, settings)
     with TestClient(create_app(settings)) as client:

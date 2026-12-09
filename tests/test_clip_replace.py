@@ -188,6 +188,94 @@ def test_held_video_regenerates_only_the_flagged_clip(db, settings, facts, logo,
         assert 'id="fix-clip"' not in client.get(f"/posts/{post.id}").text
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["new-request", "resume-saved-failure"])
+def test_reddit_ad_soundtrack_repair_uses_instagram_source(db, settings, facts, logo, legacy):  # noqa: F811
+    from unittest.mock import Mock
+
+    from pydantic import SecretStr
+    from test_paid_platforms import line_for
+
+    from social.ads.creative import from_studio_post
+    from social.ads.models import PostPromotion, PromotionRule
+    from social.clip_replace import source_job
+    from social.db import now
+    from social.models import Account
+    from social.runway import Runway
+
+    with TestClient(create_app(settings)) as client:
+        token, source, original = held_video(db, settings, client, facts, logo)
+        original.status, original.published_at = "published", now()
+        db.commit()
+        ad = from_studio_post(db, original, "tester", "reddit", settings=settings)
+        ad.caption = "An evening under the pergola."
+        ad.parts = [{"kind": "copy", "text": ad.caption}]
+        transition(db, ad, "held", "Review the soundtrack")
+        line = line_for(db, "reddit", "t2_123", "123")
+        db.add(PromotionRule(platform="reddit", line_id=line.id, daily_cents=1000, selection="published",
+                             caption_mode="optimize", copy_brief="", enabled=True, revision=1, since=now()))
+        db.flush()
+        promotion = PostPromotion(platform="reddit", source_id=original.id, source_digest="source", variant="optimized",
+                                  line_id=line.id, post_id=ad.id, revision=1, status="held")
+        db.add(promotion)
+        db.flush()
+        ad.style_tags = ad.style_tags | {"automatic_promotion": promotion.id}
+        db.commit()
+        queued = client.post(f"/forms/posts/{ad.id}/change-media",
+                             data={"csrf": token, "change_request": "Change just the music to a quiet instrumental."})
+        assert queued.status_code == 200
+        redo = db.scalars(select(MediaJob).where(MediaJob.platform == "reddit")).one()
+        assert redo.stage == "audio" and redo.brief["platforms"] == ["instagram"]
+        if legacy:
+            redo.brief = {k: v for k, v in redo.brief.items() if k != "render_platform"} | {
+                "platforms": ["reddit"], "replaces": {k: v for k, v in redo.brief["replaces"].items() if k != "asset_id"}}
+            redo.state, redo.error = "failed", "Select distinct supported platforms"
+            db.commit()
+            assert client.post(f"/forms/media-jobs/{redo.id}/resume", data={"csrf": token}).status_code == 200
+
+    db.get(Account, "reddit").paused = True
+    db.commit()
+    process_jobs(db, settings)
+    db.refresh(redo)
+    assert redo.state == "queued" and not redo.task_history
+    db.get(Account, "reddit").paused = False
+    db.commit()
+    if legacy:
+        # Exercise the paid provider path against a test double. The resumed job submits only music.
+        provider = Mock(spec=Runway)
+        provider.submit.return_value = "replacement-music"
+        redo.brief = redo.brief | {"execution_mode": "live"}
+        db.commit()
+        live = settings.model_copy(update={"ai_mode": "live", "runway_api_key": SecretStr("test")})
+        process_jobs(db, live, provider)
+        db.refresh(redo)
+        assert redo.state == "running", redo.error
+        provider.submit.assert_called_once()
+        endpoint, payload = provider.submit.call_args.args
+        assert endpoint == "text_to_music" and payload["duration"] == source.brief["duration"]
+        provider.task.return_value = {"status": "SUCCEEDED", "output": ["test-audio"]}
+        old_music = next(db.get(Asset, key) for key in source.source_asset_ids
+                         if db.get(Asset, key).media["mime"].startswith("audio/"))
+        provider.download.return_value = storage(settings).read(old_music.storage_key)
+        redo.brief = redo.brief | {"execution_mode": "fixture"}
+        db.commit()
+        process_jobs(db, settings, provider)
+        provider.task.assert_called_once_with("replacement-music")
+    run(db, settings, redo)
+    db.refresh(original)
+    db.refresh(promotion)
+    revised = db.get(Post, redo.post_id)
+    assert redo.brief["platforms"] == ["instagram"] and redo.platform == revised.platform == "reddit"
+    assert [item["stage"] for item in redo.task_history] == ["audio"]
+    assert redo.brief["video_segments"] == source.brief["video_segments"]
+    assert original.status == "published" and original.asset_ids == [source.output_asset_id]
+    assert revised.asset_ids == [redo.output_asset_id] and revised.asset_ids != original.asset_ids
+    assert revised.ad_only and revised.human_review_required and not revised.human_approved_digest
+    assert revised.caption == ad.caption and revised.parts == ad.parts and revised.status == "generated"
+    assert revised.style_tags["source_post_id"] == original.id and "automatic_promotion" not in revised.style_tags
+    assert promotion.status == "held" and promotion.post_id == ad.id and not promotion.creative_id
+    assert source_job(db, revised).id == redo.id
+
+
 def test_clip_regeneration_needs_a_held_multi_clip_post(db, settings, facts, logo):  # noqa: F811
     with TestClient(create_app(settings)) as client:
         token, job, post = held_video(db, settings, client, facts, logo)

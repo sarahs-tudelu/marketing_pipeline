@@ -5,6 +5,7 @@ from collections import Counter
 from sqlalchemy import case, or_, select
 from sqlalchemy.orm import aliased
 
+from .ads.platforms import PAID_ONLY
 from .config import PLATFORMS, REAL_MEDIA_ONLY, VIDEO_ONLY, platform_name
 from .db import now
 from .models import Account, Asset, MediaJob, Post
@@ -21,6 +22,48 @@ class SharedMediaUnavailable(ValueError):
 def independent_brief(job):
     return {k: v for k, v in job.brief.items()
             if k not in {"render_peers", "shared_render_from", "shared_render_platform"}}
+
+
+def media_platform(job):
+    """The platform profile used to make the media. A console ad can reuse another platform's video."""
+    return job.brief.get("render_platform", job.platform)
+
+
+def revision_platforms(post, source):
+    if post.ad_only and post.platform in PAID_ONLY:
+        return [media_platform(source)]
+    return list(source.brief.get("media_destinations", [post.platform]))
+
+
+def set_ad_revision_profile(db, job, post, source):
+    from .clip_replace import source_job
+
+    platform = media_platform(source)
+    if len(post.asset_ids) == 1:
+        asset_id = post.asset_ids[0]
+    else:
+        asset_id = next((key for key in post.asset_ids if source_job(db, post, asset_ids=[key]) == source), None)
+    if not asset_id:
+        raise ValueError("The ad no longer uses the source media for this revision.")
+    job.brief = job.brief | {
+        "render_platform": platform, "platforms": [platform], "ad_only": source.brief.get("ad_only", False),
+        "replaces": job.brief["replaces"] | {"asset_id": asset_id},
+    }
+
+
+def restore_ad_revision_profile(db, job):
+    """Recover the original rendering instructions for console revisions saved before the profile was recorded."""
+    replaced = job.brief.get("replaces")
+    if not replaced or job.platform not in PAID_ONLY or "render_platform" in job.brief:
+        return
+    post = db.get(Post, replaced["post_id"])
+    if post and post.ad_only and post.platform == job.platform:
+        from .clip_replace import source_job
+
+        source = source_job(db, post)
+        if not source or source.id != replaced.get("media_job_id"):
+            raise ValueError("The source media for this ad revision has changed. Review its draft before continuing.")
+        set_ad_revision_profile(db, job, post, source)
 
 
 def render_platform(platforms, profiles, *, video, shapes=None):
@@ -78,7 +121,7 @@ def occurrence_jobs(db, member):
     return MediaJob.id.in_(select(family.union(newer).c.id))
 
 
-def share_revision(db, post, created, actor):
+def share_revision(db, post, created, actor, source):
     """Hold the current unpublished versions of this occurrence, and bind them to one revision."""
     from .clip_replace import replacement
     from .human_review import (
@@ -90,9 +133,12 @@ def share_revision(db, post, created, actor):
     from .lifecycle import lock_post, transition
 
     require_unpublished(db, post)
-    member = db.scalar(select(MediaJob).where(MediaJob.post_id == post.id).order_by(MediaJob.created_at.desc()).limit(1))
     created.brief = {k: v for k, v in independent_brief(created).items()
-                     if k not in {"media_destinations", "media_owner_id", "rendition_of_job_id"}}
+                     if k not in {"media_destinations", "media_owner_id", "rendition_of_job_id", "render_platform"}}
+    if post.ad_only and post.platform in PAID_ONLY:
+        set_ad_revision_profile(db, created, post, source)
+        return
+    member = db.scalar(select(MediaJob).where(MediaJob.post_id == post.id).order_by(MediaJob.created_at.desc()).limit(1))
     if not member:
         return
 

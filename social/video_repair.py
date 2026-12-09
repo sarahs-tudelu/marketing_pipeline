@@ -4,6 +4,7 @@ from .models import Asset, MediaJob
 from .real_edit import video_frames
 from .real_sources import real_asset
 from .reference_grounding import asset_record, read_reference
+from .shared_media import media_platform
 from .video_segments import current_segment
 
 REPAIR_LABELS = {
@@ -323,7 +324,7 @@ def repair_payload(db, settings, job, runway):
     brief["generation_prompt"] = update_canopy_prompt(brief["generation_prompt"], system, scale_cue=scale_cue, rods=rods)
     if repair["route"] == "motion":
         endpoint, payload = payload_for(
-            settings, brief, job.platform, [runway.reference(SimpleNamespace(**scene))]
+            settings, brief, media_platform(job), [runway.reference(SimpleNamespace(**scene))]
         )
         return endpoint, payload, "visual"
     if frame := repair.get("keyframe"):
@@ -347,7 +348,7 @@ def repair_payload(db, settings, job, runway):
         endpoint, payload = payload_for(
             settings.model_copy(update={"runway_edit_model": "aleph2"}),
             brief | {"operation": "video_edit"},
-            job.platform,
+            media_platform(job),
             [runway.reference(original)],
         )
         payload["keyframes"] = [
@@ -366,7 +367,7 @@ def repair_payload(db, settings, job, runway):
         settings,
         brief | {"operation": "image", "generation_prompt": update_canopy_prompt(prompt, system, scale_cue=scale_cue, rods=rods),
                  "video_scene": True},
-        job.platform,
+        media_platform(job),
         [ref],
     )
     return endpoint, payload, "repair_keyframe"

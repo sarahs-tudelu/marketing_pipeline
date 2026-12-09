@@ -31,21 +31,22 @@ _CLOCK = re.compile(r"\b(\d{1,2}):([0-5]\d)\b")
 GENERATED = {"ai_generated", "ai_edited"}
 
 
-def source_job(db, post):
+def source_job(db, post, *, asset_ids=None):
     """The media job whose finished video or image this post uses, or None."""
     from .video_provenance import uses_video_declaration
 
-    if not post.asset_ids:
+    asset_ids = post.asset_ids if asset_ids is None else asset_ids
+    if not asset_ids:
         return None
     bound = db.scalar(select(MediaJob).where(MediaJob.post_id == post.id).order_by(MediaJob.created_at.desc()).limit(1))
     owner_id = (bound.brief.get("media_owner_id") or bound.brief.get("shared_render_from") or bound.id) if bound else None
-    if bound and bound.output_asset_id in post.asset_ids:
+    if bound and bound.output_asset_id in asset_ids:
         return db.get(MediaJob, owner_id)
     jobs = select(MediaJob).where(
         MediaJob.brief["shared_render_from"].as_string().is_(None),
         MediaJob.brief["media_owner_id"].as_string().is_(None),
     ).order_by(MediaJob.created_at.desc(), MediaJob.id.desc()).limit(1)
-    direct = db.scalar(jobs.where(MediaJob.output_asset_id.in_(post.asset_ids)))
+    direct = db.scalar(jobs.where(MediaJob.output_asset_id.in_(asset_ids)))
     if direct or not uses_video_declaration(post):
         return direct
 
@@ -57,7 +58,7 @@ def source_job(db, post):
         .select_from(Asset)
         .join(original, original.id == Asset.tags[("rendition", "original_asset_id")].as_string())
         .where(
-            Asset.id.in_(post.asset_ids),
+            Asset.id.in_(asset_ids),
             Asset.tags[("rendition", "purpose")].as_string() == "embedded_video_disclosure",
             Asset.tags[("source_asset_ids", 0)].as_string() == original.id,
             Asset.media[("embedded_provenance", "derived_from")].as_string() == "urn:sha256:" + original.checksum,
@@ -490,7 +491,7 @@ def replace_parts(db, post, requests, actor, *, auto_attempt=0, auto_limit=0, re
         source_asset_ids=sources,
     )
     db.add(created)
-    share_revision(db, post, created, actor)
+    share_revision(db, post, created, actor, job)
     post.human_review_required, post.human_approved_digest = True, ""
     post.approved_digest = ""
     if post.status == "awaiting_review":

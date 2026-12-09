@@ -40,6 +40,8 @@ from .shared_media import (
     has_live_destination,
     independent_brief,
     media_enabled,
+    media_platform,
+    restore_ad_revision_profile,
     runnable_jobs,
 )
 from .storage import ingest, source_files, storage
@@ -372,7 +374,8 @@ def _finish(db, settings, job):
 
         result = real_copy(db, settings, job)
     else:
-        profile = profiles(settings)[job.platform]
+        platform = media_platform(job)
+        profile = profiles(settings)[platform]
         end_card = brief.get("end_card") if brief["operation"] != "image" else None
         logo = db.get(Asset, end_card["asset_id"]) if end_card else None
         if end_card and not logo:
@@ -399,7 +402,7 @@ def _finish(db, settings, job):
                         raise ValueError(NO_LOGO)
                     end_card = {"asset_id": logo.id, "seconds": END_CARD_SECONDS}
                 # The shape the idea asks for, or the platform's; footage of another shape is fitted into it.
-                size = video_size(profile, brief_shape(brief, job.platform))
+                size = video_size(profile, brief_shape(brief, platform))
                 if brief.get("video_segments"):
                     clips = [sequence_clip(db, segment, files, size) for segment in brief["video_segments"]]
                 else:
@@ -500,7 +503,7 @@ def _finish(db, settings, job):
         )
         from .gate import media_errors
 
-        errors = media_errors([result], profile, job.platform)
+        errors = media_errors([result], profile, platform)
         if errors:
             raise ValueError("Generated rendition failed platform checks: " + ", ".join(errors))
     job.output_asset_id = result.id
@@ -511,7 +514,7 @@ def _finish(db, settings, job):
     if job.brief.get("media_destinations"):
         _finish_batch(db, settings, job, result)
     else:
-        _complete_job(db, job, result)
+        _complete_job(db, job, result, settings=settings)
 
 
 def _finish_batch(db, settings, owner, result):
@@ -567,16 +570,16 @@ def _finish_batch(db, settings, owner, result):
     db.commit()
 
 
-def _complete_job(db, job, result):
+def _complete_job(db, job, result, *, settings=None):
     from .human_review import lock_delivery
 
     if job.brief["create_posts"]:
         lock_delivery(db)
-    _bind_post(db, job, result)
+    _bind_post(db, job, result, settings=settings)
     db.commit()
 
 
-def _bind_post(db, job, result):
+def _bind_post(db, job, result, *, settings=None):
     brief = job.brief
     job.output_asset_id = result.id
     if brief["create_posts"] and not job.post_id:
@@ -593,11 +596,19 @@ def _bind_post(db, job, result):
                 held and held.status == "held" and replaced.get("auto_attempt") and brief.get("workflow") == "automatic"
             )
         ad_only = bool(brief.get("ad_only") or (held and held.ad_only))
+        assets = [result]
+        if brief.get("render_platform"):
+            from .ads.console import revised_assets
+
+            if not held or not held.ad_only or held.platform != job.platform:
+                raise ValueError("The ad draft for this media revision is unavailable.")
+            assets = revised_assets(db, settings, held, replaced["asset_id"], result)
+            job.output_asset_id = assets[held.asset_ids.index(replaced["asset_id"])].id
         post = draft(
             db,
             job.platform,
             brief["campaign"],
-            [result.id],
+            [asset.id for asset in assets],
             brief["facts_id"],
             brief["product"],
             brief["kind"],
@@ -605,7 +616,11 @@ def _bind_post(db, job, result):
             human_review_required=ad_only or not automatic,
             ad_only=ad_only,
         )
-        if held and held.ad_only:
+        if brief.get("render_platform"):
+            from .ads.console import carry_revised_copy
+
+            carry_revised_copy(db, held, post, assets, replaced["requested_by"])
+        elif held and held.ad_only:
             post.style_tags = dict(held.style_tags or {})
         post.prompted_by = brief.get("prompted_by")
         post.prompted_by_label = brief.get("prompted_by_label")
@@ -749,6 +764,7 @@ def process_jobs(db, settings, provider=None):
                     )
                     db.commit()
                     continue
+                restore_ad_revision_profile(db, job)
                 if job.state == "rendering":
                     _finish(db, settings, job)
                     continue
@@ -871,7 +887,7 @@ def process_jobs(db, settings, provider=None):
                     else:
                         references = [runway.reference(db.get(Asset, i)) for i in ids]
                     endpoint, payload = payload_for(
-                        settings, generation_brief, job.platform, references, audio=job.stage == "audio", style=style_uri
+                        settings, generation_brief, media_platform(job), references, audio=job.stage == "audio", style=style_uri
                     )
                 db.refresh(control)
                 if control.killed or not media_enabled(db, job):

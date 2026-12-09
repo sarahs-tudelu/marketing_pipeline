@@ -39,7 +39,7 @@ from .real_sources import candidate_batches, job_batches, no_real_media, real_as
 from .renditions import MAX_SPEED, audio_samples, logo_card, media_input, video_sequence
 from .renditions import blurred_fit as fit
 from .rights import combined_rights
-from .shared_media import has_live_destination, render_platform
+from .shared_media import has_live_destination, media_platform, render_platform
 from .storage import ingest, load_assets, source_files, storage
 from .video_rules import NO_LOGO, SILENCE_RMS, default_logo, seed_for
 from .video_shape import brief_shape, requested_shape, requested_shapes, shape_note, video_size
@@ -411,7 +411,8 @@ def plan_edit(db, settings, job):
     from .provenance import real_drive_media_error
 
     brief = job.brief
-    profile = profiles(settings)[job.platform]
+    platform = media_platform(job)
+    profile = profiles(settings)[platform]
     video = brief["real_format"] == "video"
     assets = load_assets(db, brief["reference_ids"])
     sounds = load_assets(db, brief["audio_reference_ids"]) if video else []
@@ -419,7 +420,7 @@ def plan_edit(db, settings, job):
     if any(a is None for a in sounds) or (fixed and (not assets or any(a is None for a in assets))):
         raise ValueError("Media chosen for this real project post is missing from the asset library")
     footage = brief["duration"] - END_CARD_SECONDS if video else 0
-    size = video_size(profile, brief_shape(brief, job.platform)) if video else (profile.image_width, profile.image_height)
+    size = video_size(profile, brief_shape(brief, platform)) if video else (profile.image_width, profile.image_height)
     prepared = brief.get("prepared_edit") or {}
     revision = brief.get("revision") or {}
     # A revision keeps the clips as the admin reviewed them unless the request itself gives clip lengths.
@@ -452,7 +453,7 @@ def plan_edit(db, settings, job):
         )
     selected = list(dict.fromkeys(i.asset_id for i in plan.items))
     originals = list(dict.fromkeys(selected + [cue.asset_id for cue in plan.audio]))
-    if REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [job.platform])) and (error := real_drive_media_error(db, load_assets(db, originals))):
+    if REAL_MEDIA_ONLY.intersection(brief.get("media_destinations", [platform])) and (error := real_drive_media_error(db, load_assets(db, originals))):
         raise ValueError(error)
     job.brief = job.brief | {
         "reference_ids": brief["reference_ids"] if set(selected) <= set(brief["reference_ids"]) else selected,
@@ -1046,7 +1047,8 @@ def real_copy(db, settings, job):
     brief = job.brief
     saved = brief["real_edit"]
     plan = RealEditPlan.model_validate({k: v for k, v in saved.items() if k in RealEditPlan.model_fields})
-    profile = profiles(settings)[job.platform]
+    platform = media_platform(job)
+    profile = profiles(settings)[platform]
     video = brief["real_format"] == "video"
     originals = [db.get(Asset, i) for i in dict.fromkeys(i.asset_id for i in plan.items)]
     sounds = [db.get(Asset, i) for i in dict.fromkeys(c.asset_id for c in plan.audio)]
@@ -1072,7 +1074,7 @@ def real_copy(db, settings, job):
             )
             data, sound_tags = video_post(
                 settings, plan, media, {a.id: files[a.id] for a in sounds},
-                *video_size(profile, brief_shape(brief, job.platform)), _read(settings, logo), card, ambient,
+                *video_size(profile, brief_shape(brief, platform)), _read(settings, logo), card, ambient,
                 seed_for(job.batch_key.rsplit(":", 1)[0]),
             )
             music = music_asset(db, sound_tags)
@@ -1125,7 +1127,7 @@ def real_copy(db, settings, job):
             **sound_tags,
         },
     )
-    errors = media_errors([result], profile, job.platform)
+    errors = media_errors([result], profile, platform)
     if errors:
         raise ValueError(f"The edited post doesn't fit {platform_name(job.platform)}: " + ", ".join(errors))
     return result

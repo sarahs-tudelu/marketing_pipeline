@@ -42,6 +42,7 @@ from .rendering_guidelines import (
     STRUCTURE_SELECTION,
 )
 from .rendering_guidelines import policy as rendering_policy
+from .shared_media import media_platform
 from .usage import labelled
 from .video_shape import brief_shape, video_size
 
@@ -227,7 +228,8 @@ def gather_sources(db, settings, job):
     fixture = brief["execution_mode"] == "fixture"
     summary_settings = settings.model_copy(update={"ai_mode": brief["execution_mode"]})
     budget = [NEW_SUMMARY_LIMIT]
-    profile = profiles(settings)[job.platform]
+    platform = media_platform(job)
+    profile = profiles(settings)[platform]
 
     facts = Facts.model_validate(db.get(FactSheet, brief["facts_id"]).document)
     scope = {brief["product"], "company"}
@@ -338,7 +340,7 @@ def gather_sources(db, settings, job):
     if brief["operation"] == "image":
         orientation = "portrait" if profile.image_height > profile.image_width else "square"
     else:
-        width, height = video_size(profile, brief_shape(brief, job.platform))
+        width, height = video_size(profile, brief_shape(brief, platform))
         orientation = "portrait" if height > width else "landscape"
     context = {
         "admin_idea": brief["prompt"],
