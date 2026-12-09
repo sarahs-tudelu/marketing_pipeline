@@ -7,7 +7,7 @@
   <p class="ads-lead">Each day the worker runs steps 1 and 2; once a week it runs steps 3 and 4. Step 5 depends on the rollout setting. Step 6 runs alongside on separate budgets. Each card shows where things stand now.</p>
   <ol class="ads-flow">
     <li><span class="step-number">1</span><b><a href="/admin/ads?tab=lines#ads-lines">Collect results</a></b>
-      <p>Daily at 07:15 UTC, pulls spend, impressions, clicks and platform conversions for every advertising line, restating the last 7 days. Imports qualified leads from the CRM and matches them to lines by their UTM tags.</p>
+      <p>Daily at 07:15 UTC, pulls spend, impressions, clicks, website clicks and platform conversions for every advertising line, restating the last 7 days. Imports qualified leads from the CRM and matches them to lines by their UTM tags.</p>
       {% set reporting_ok = ads.lines and synced|length == ads.lines|length and synced|min >= ads.yesterday and p.crm_through and p.crm_through >= ads.yesterday %}
       <span class="ads-state {{ 'ok' if reporting_ok else 'wait' }}">{% if not ads.lines %}No advertising lines registered yet{% else %}Ad platforms through {{ synced|min if synced else 'not synced yet' }} · CRM through {{ p.crm_through or 'not imported yet' }}{% endif %}</span></li>
     <li><span class="step-number">2</span><b><a href="/admin/ads?tab=budgets#ads-review">Check data health</a></b>
@@ -29,13 +29,35 @@
   </ol>
 </section>
 
+<section id="ads-clicks" aria-labelledby="ads-clicks-title">
+  <h2 id="ads-clicks-title">Clicks and website clicks</h2>
+  <p class="ads-lead">Tudelu's campaigns on every platform are set up for website clicks, so website clicks are how Studio measures how well an ad is doing. Clicks of every kind are shown for context.</p>
+  <dl class="ads-terms">
+    <div><dt>Clicks</dt><dd>Every click the platform counts on an ad: a like, a comment, a share, opening the profile or Page, expanding the image or video, <i>See more</i>, and opening the website. Click-through rate and cost per click use these.</dd></div>
+    <div><dt>Website clicks</dt><dd>Only the clicks that sent someone to the website. They're never more than clicks. Each platform counts the click itself, the moment someone taps the ad, so no tag on the website is needed and they can run higher than the visits the website's analytics records.</dd></div>
+    <div><dt>Website click rate</dt><dd>Website clicks ÷ impressions: how often someone who saw the ad went to the website.</dd></div>
+    <div><dt>Cost per website click</dt><dd>Spend ÷ website clicks. Only spend on the platforms and days that report website clicks counts, so a platform that doesn't report them never makes another's clicks look dearer.</dd></div>
+    <div><dt>Platform conversions</dt><dd>The lead events a platform's own tracking reports, such as a Meta Pixel lead or a LinkedIn website conversion. They're shown beside website clicks and qualified leads but measure something else.</dd></div>
+    <div><dt>What each platform counts as a website click</dt><dd><ul>
+      <li><b>Facebook and Instagram (Meta)</b>: outbound clicks, which take people off Meta to the website. Meta's link clicks also count lead forms, Messenger and other destinations that stay on Meta, so Studio doesn't use them.</li>
+      <li><b>LinkedIn</b>: landing page clicks.</li>
+      <li><b>X</b>: link clicks on the link or website card. X includes clicks on other people's reposts of the ad.</li>
+      <li><b>Pinterest</b>: outbound clicks, which leave Pinterest for the website.</li>
+      <li><b>TikTok</b>: clicks, which TikTok counts only when they open the landing page.</li>
+      <li><b>Google and YouTube</b>: clicks, less taps on a phone number, directions or a map, app store links, the YouTube channel and messaging.</li>
+      <li><b>Microsoft</b>: clicks. Microsoft's campaign report doesn't separate a tap on a phone number.</li>
+      <li><b>Reddit and ChatGPT</b>: not reported. Their reports don't say which clicks opened the website, so Studio shows <i>Not reported</i> and uses all clicks where a rate is needed.</li>
+    </ul></dd></div>
+  </dl>
+</section>
+
 <section id="ads-metrics" aria-labelledby="ads-metrics-title">
   <h2 id="ads-metrics-title">How the numbers are calculated</h2>
   <p class="ads-lead">Money is in US dollars. A qualified lead is a CRM lead in a stage Sales counts as qualified, attributed to a line by its paid UTM tags.</p>
   <h3>Results and the model</h3>
   <dl class="ads-terms">
     <div><dt>Mature window</dt><dd>The 28 days ending {{ p.lag_days + 1 }} days ago. The most recent {{ p.lag_days }} days are skipped because their leads may not have qualified yet. Every line needs a complete day of provider reporting for each date, and the CRM must be covered through yesterday.</dd></div>
-    <div><dt>Cost per qualified lead</dt><dd>Spend ÷ qualified leads in the mature window. Clicks and the platforms' own conversion counts are shown for context but never drive the budget.</dd></div>
+    <div><dt>Cost per qualified lead</dt><dd>Spend ÷ qualified leads in the mature window. Website clicks show how well each line's ads do, and clicks and the platforms' own conversion counts are shown for context, but none of them drives the budget.</dd></div>
     <div><dt>Chance of being cheapest</dt><dd>A Bayesian model of each line's qualified leads per $100. Each line starts at the account average, weighted as if it had already seen 5 leads, then updates with its own spend and leads. The model takes 10,000 draws, seeded by the week, so the result is reproducible. The chance is the share of draws in which the line has the highest lead rate.</dd></div>
     <div><dt>Median cost per lead and 80% range</dt><dd>The middle, 10th and 90th percentiles of $100 ÷ the drawn lead rate. A wide range means too few leads to be sure.</dd></div>
     <div><dt>Chance of beating the target</dt><dd>The share of draws with a cost per lead below the target set under <a href="/admin/ads?tab=monthly#ads-controls">Budget controls</a>. Shown only when a target is set; otherwise lines are compared with each other.</dd></div>
@@ -61,7 +83,7 @@
       <ul>
         <li>Platform conversions fell to zero.</li>
         <li>Cost rose more than 50%.</li>
-        <li>Click-through rate (clicks ÷ impressions) fell more than 30%, with at least 100 impressions in each week.</li>
+        <li>Website click rate (website clicks ÷ impressions) fell more than 30%, with at least 100 impressions in each week. On a platform that doesn't report website clicks, click-through rate (all clicks ÷ impressions) is compared instead.</li>
       </ul></dd></div>
     <div><dt>Pacing</dt><dd>Month-to-date core and test spend ÷ the budget planned to date (monthly budget × days elapsed ÷ days in the month). It is flagged outside ±15%. Lines that spent more than twice their daily budget yesterday are listed.</dd></div>
     <div><dt>Network shares</dt><dd>Each network's share of mature spend, qualified leads, and current and proposed daily budget. <i>CRM leads per platform conversion</i> is qualified CRM leads ÷ platform-reported conversions.</dd></div>
@@ -69,7 +91,7 @@
   <h3>Promotions, events and experiments</h3>
   <dl class="ads-terms">
     <div><dt>Engagement rate</dt><dd>Interactions (likes, comments, shares or the platform's equivalent) ÷ views or impressions for an organic post. Used to rank promotion candidates.</dd></div>
-    <div><dt>Experiment result</dt><dd>The chance the variant beats the control, from 4,000 paired draws. Once both arms together have 4 mature qualified leads, the comparison uses qualified leads per dollar. Before that it uses click-through rate, as an early indicator, once each arm has 100 impressions.
+    <div><dt>Experiment result</dt><dd>The chance the variant beats the control, from 4,000 paired draws. Once both arms together have 4 mature qualified leads, the comparison uses qualified leads per dollar. Before that it uses website click rate, as an early indicator, once each arm has 100 impressions; click-through rate when an arm's platform doesn't report website clicks.
       <ul>
         <li>90% or more means a winner; 10% or less retires the style.</li>
         <li>Either verdict needs balanced delivery: the smaller arm's spend must be at least 80% of the larger's.</li>

@@ -2,13 +2,45 @@
 
 import json
 import re
+from collections import defaultdict
 from datetime import timedelta
 from urllib.parse import urljoin
 
 import httpx
 
 from .authorization import advertiser_token
-from .providers import cents, metric
+from .providers import cents, metric, refused
+
+# Google and YouTube click types that don't open the website: calls, directions and maps, store and app
+# links, the YouTube channel and messaging. Every other click opens the ad's final URL or another page of
+# the site, so a click type Google adds later counts as a website click until it's listed here.
+NOT_WEBSITE_CLICKS = frozenset({
+    "CALLS", "CALL_TRACKING", "MOBILE_CALL_TRACKING", "LOCATION_FORMAT_CALL",
+    "GET_DIRECTIONS", "LOCATION_FORMAT_DIRECTIONS", "LOCATION_FORMAT_MAP", "LOCATION_EXPANSION",
+    "LOCATION_FORMAT_STORE_INFO", "STORE_LOCATOR",
+    "VIDEO_APP_STORE_CLICKS", "APP_DEEPLINK", "PRODUCT_AD_APP_DEEPLINK",
+    "VIDEO_CHANNEL_CLICK", "VIDEO_RELATED_VIDEOS_CLICK",
+    "CLICK_TO_MESSAGE_THIRD_PARTY_CLICK", "CLICK_TO_MESSAGE_LANDING_PAGE_CLICK",
+    "HOTEL_BOOK_ON_GOOGLE_ROOM_SELECTION", "SWIPEABLE_GALLERY_AD_SWIPES",
+})
+
+
+def offsite_clicks(rows, key):
+    """Clicks that didn't open the website, by `key(row)`, from Google rows segmented by click type.
+
+    Only clicks are read from that segmentation: Google counts an impression once for each click type it
+    offered, so impressions and cost come from the unsegmented report.
+    """
+    found = defaultdict(int)
+    for r in rows:
+        if (r.get("segments") or {}).get("clickType") in NOT_WEBSITE_CLICKS:
+            found[key(r)] += int((r.get("metrics") or {}).get("clicks", 0) or 0)
+    return found
+
+
+def website_share(clicks, offsite):
+    """A Google day's website clicks: every click less those that didn't open the site. None if unknown."""
+    return None if offsite is None else max(0, int(clicks or 0) - offsite)
 
 
 def match_id(observed, expected):
@@ -88,21 +120,28 @@ class GoogleAds(CampaignAPI):
 
     def report(self, start, end):
         self.campaign()
+        between = f"AND segments.date BETWEEN '{start}' AND '{end}'"
         rows = self.query(
-            "segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions",
-            f"AND segments.date BETWEEN '{start}' AND '{end}'",
+            "segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions", between
         )
+        try:
+            offsite = offsite_clicks(self.query("segments.date, segments.click_type, metrics.clicks", between),
+                                     lambda r: r["segments"]["date"])
+        except ValueError as exc:
+            if not refused(exc):
+                raise
+            offsite = None  # Without the click types, Studio can't say which clicks opened the website.
         result = []
         for row in rows:
-            metrics = row["metrics"]
+            metrics, day = row["metrics"], row["segments"]["date"]
             result.append(
                 metric(
-                    row["segments"]["date"],
+                    day,
                     cents(metrics.get("costMicros", 0), True),
                     metrics.get("impressions", 0),
                     metrics.get("clicks", 0),
                     metrics.get("conversions", 0),
-                    metrics.get("clicks", 0),  # A click on a Google or YouTube ad opens its final URL.
+                    website_share(metrics.get("clicks", 0), None if offsite is None else offsite.get(day, 0)),
                 )
             )
         return result

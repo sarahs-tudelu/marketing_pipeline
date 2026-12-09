@@ -191,7 +191,11 @@ def test_campaign_reporting_and_budget_units(db, settings, platform):
         if line.network == "google":
             if path.endswith("googleAds:search"):
                 assert f"campaign.id = {rid}" in body["query"]
-                if "BETWEEN" in body["query"]:
+                if "segments.click_type" in body["query"]:
+                    # A tap on the ad's phone number is a click that doesn't open the website.
+                    rows = [{"segments": {"date": str(DAY), "clickType": kind}, "metrics": {"clicks": count}}
+                            for kind, count in (("URL_CLICKS", "2"), ("CALLS", "1"))]
+                elif "BETWEEN" in body["query"]:
                     rows = [
                         {
                             "segments": {"date": str(DAY)},
@@ -297,8 +301,9 @@ def test_campaign_reporting_and_budget_units(db, settings, platform):
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
         api = AdsAPI(db, settings, line, client)
         rows = api.report(DAY, DAY)
-        # Every Google and YouTube ad click opens the landing page. Reddit and ChatGPT don't say which clicks did.
-        website = 3 if platform in {"google", "youtube"} else None
+        # Google and YouTube clicks other than calls and directions open the website. Reddit and ChatGPT
+        # don't say which clicks did.
+        website = 2 if platform in {"google", "youtube"} else None
         assert rows == [dict(day=str(DAY), spend=125, impressions=50, clicks=3, conversions=1.0, website_clicks=website)]
         assert api.budget(line) == 1000
         if platform == "youtube":

@@ -37,9 +37,10 @@ INTERACTIONS = {
     "reddit": (None, None, None, None, None, None),
 }
 ACCOUNTS = {"google": "1234567890", "reddit": "a2_a"}
-# Clicks that opened the website: Meta link clicks, LinkedIn landing page clicks, X link clicks, Pinterest outbound
-# clicks; every TikTok and Google click opens the landing page. Reddit doesn't say which clicks did.
-WEBSITE = {"facebook": 1, "linkedin": 1, "x": 1, "tiktok": 2, "pinterest": 1, "google": 2, "reddit": None}
+# Clicks that opened the website: Meta outbound clicks (its link clicks also count lead forms and Messenger),
+# LinkedIn landing page clicks, X link clicks, Pinterest outbound clicks, every TikTok click, and Google clicks
+# other than calls and directions. Reddit doesn't say which clicks did.
+WEBSITE = {"facebook": 1, "linkedin": 1, "x": 1, "tiktok": 2, "pinterest": 1, "google": 1, "reddit": None}
 
 
 def line_for(db, settings, platform, account="100", report_id="9"):
@@ -72,13 +73,15 @@ def platform(name, req):
     if name == "facebook":
         if path.endswith("/insights"):
             assert path.endswith("/act_100/insights") and params["level"] == "ad"
+            assert "outbound_clicks" in params["fields"].split(",")
             if params.get("after") != "page-2":
                 return {"data": [], "paging": {"next": "https://graph.example/next", "cursors": {"after": "page-2"}}}
-            actions = {"lead": 1, "link_click": 1, "post_engagement": 9, "post_reaction": 4, "comment": 2, "post": 1,
+            actions = {"lead": 1, "link_click": 2, "post_engagement": 9, "post_reaction": 4, "comment": 2, "post": 1,
                        "video_view": 30}
             return {"data": [{"date_start": str(DAY), "account_id": "100", "account_currency": "USD", "ad_id": "77",
                               "ad_name": "Studio ad", "adset_id": "9", "adset_name": "Prospecting", "spend": "12.34",
                               "impressions": "45", "clicks": "2",
+                              "outbound_clicks": [{"action_type": "outbound_click", "value": "1"}],
                               "actions": [{"action_type": k, "value": str(v)} for k, v in actions.items()]}]}
         if path.endswith("/act_100/ads"):
             assert json.loads(params["effective_status"]) == ad_reports.META_CURRENT
@@ -179,6 +182,11 @@ def platform(name, req):
         query = body["query"]
         if "FROM customer" in query:
             return {"results": [{"customer": {"id": "1234567890", "currencyCode": "USD"}}]}
+        if "segments.click_type" in query:
+            # One of the ad's two clicks was a tap on its phone number, which doesn't open the website.
+            return {"results": [
+                {"adGroupAd": {"ad": {"id": "77"}}, "segments": {"date": str(DAY), "clickType": kind},
+                 "metrics": {"clicks": "1"}} for kind in ("URL_CLICKS", "CALLS")]}
         if "segments.date" not in query:
             return {"results": [{
                 "adGroupAd": {"status": "ENABLED", "policySummary": {"approvalStatus": "APPROVED"}, "ad": {
@@ -286,6 +294,20 @@ def test_line_reporting_reads_on_when_website_clicks_are_refused(db, settings, n
     with mock(name, reply) as c:
         [stat] = AdsAPI(db, settings, line, c).report(DAY, DAY)
     assert stat["spend"] == 1234 and stat["clicks"] == 2 and stat["website_clicks"] is None
+
+
+def test_google_website_clicks_are_unknown_when_click_types_are_refused(db, settings):
+    line = line_for(db, settings, "google", ACCOUNTS["google"])
+
+    def reply(req):
+        if "segments.click_type" in json.loads(req.content or b"{}").get("query", ""):
+            return httpx.Response(400, json={})
+        return httpx.Response(200, json=platform("google", req))
+
+    with mock("google", reply) as c:
+        [row] = ad_reports.results(AdsAPI(db, settings, line, c), DAY, DAY)
+    # Without the click types, a tap on the ad's phone number can't be told from a visit to the website.
+    assert row["spend"] == 1234 and row["clicks"] == 2 and row["website_clicks"] is None
 
 
 def test_paused_line_items_and_ad_groups_stop_their_ads(db, settings, connect_x_ads):
@@ -546,7 +568,7 @@ def test_content_by_platform_compares_each_platform_on_its_own(db, promoted):
     values = [row["cells"]["linkedin"]["value"] for row in by_linkedin["rows"] if "linkedin" in row["cells"]]
     assert values == sorted(values, reverse=True) and by_linkedin["sort"] == "linkedin"
     assert by_linkedin["columns"][2]["best"] == by_linkedin["rows"][0]["group"]["key"]
-    # Leads count only for Studio ads; costs sort cheapest first; an unknown metric falls back to spend.
+    # Leads count only for Studio ads; costs sort cheapest first.
     leads = ad_results.content_matrix(result["content"], "leads")
     cells = [cell for row in leads["rows"] for cell in row["cells"].values()]
     assert all(cell["value"] is None for cell in cells if cell["untracked"])
@@ -555,7 +577,8 @@ def test_content_by_platform_compares_each_platform_on_its_own(db, promoted):
     costs = [row["cells"]["facebook"]["value"] for row in cheap["rows"] if "facebook" in row["cells"]
              and row["cells"]["facebook"]["delivered"]]
     assert costs == sorted(costs)
-    assert ad_results.content_matrix(result["content"], "nope", "nowhere")["metric"] == "spend"
+    # Website clicks measure how well an ad does, so the grid opens on them.
+    assert ad_results.content_matrix(result["content"], "nope", "nowhere")["metric"] == "website_clicks"
 
 
 def test_pending_promotions_list_held_ones_first(db, promoted):

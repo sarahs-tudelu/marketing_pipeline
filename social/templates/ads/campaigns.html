@@ -7,6 +7,9 @@
 {% macro campaign_link(line) %}/admin/ads?tab=campaigns&amp;line={{ line.id|urlencode }}&amp;days={{ cr.days }}#ads-campaign{% endmacro %}
 {% macro line_state(line) %}{{ line.pool|title }}{% if line.deleted_at %} · Deleted from Studio{% elif not line.active %} · Paused{% endif %}{% endmacro %}
 {% macro count(value) %}{{ value|chart_value('count') }}{% endmacro %}
+{# Website clicks measure how well ads do; clicks of every kind stay as context. #}
+{% macro website_cells(r) %}{% if r.website_clicks is none %}<td class="num muted">Not reported</td><td class="num muted">—</td>{% else %}<td class="num">{{ r.website_clicks|compact }}<small>{{ pct(r.website_click_rate, 2) }} of impressions</small><small>of {{ r.clicks|compact }} clicks in all</small></td><td class="num">{{ money(r.cost_per_website_click) if r.website_clicks else 'None yet' }}</td>{% endif %}{% endmacro %}
+{% macro website_cell(r) %}{% if r.website_clicks is none %}<td class="num muted">Not reported</td>{% else %}<td class="num">{{ r.website_clicks|compact }}<small>{{ (money(r.cost_per_website_click) ~ ' each') if r.website_clicks else 'None yet' }}</small><small>{{ pct(r.website_click_rate, 2) }} of impressions</small></td>{% endif %}{% endmacro %}
 {% macro lead_cells(r) %}{% if d.crm_through %}<td class="num">{{ r.leads }}<small>of {{ r.crm_leads }} CRM lead{{ 's' if r.crm_leads != 1 }}</small></td><td class="num">{{ money(r.cpl) }}</td>{% else %}<td colspan="2" class="muted">Awaiting CRM import</td>{% endif %}{% endmacro %}
 <div class="dash-toolbar">
   {{ charts.period_filter('/admin/ads?tab=campaigns' ~ ('&line=' ~ c.line.id if c else ''), cr.periods, cr.days) }}
@@ -30,8 +33,9 @@
   <div class="stat-tiles" aria-label="Results for the last {{ period_name }}">
     {% for k in c.kpis %}
       {% set value = money(k.value) if k.format == 'money' else pct(k.value, 2) if k.format == 'percent' else count(k.value) %}
-      {% set note = {'spend': cur.impressions|compact ~ ' impressions · ' ~ cur.clicks|compact ~ ' clicks',
-                     'conversions': (money(cur.cost_per_conversion) ~ ' each, as the platform counts them') if cur.conversions else 'Counted by the platform’s own tracking',
+      {% set note = {'spend': cur.impressions|compact ~ ' impressions · ' ~ cur.clicks|compact ~ ' clicks of every kind',
+                     'website_clicks': (pct(cur.website_click_rate, 2) ~ ' of impressions') if cur.website_click_rate is not none else ('Not reported by this platform' if cur.website_clicks is none else 'Clicks that opened the website'),
+                     'cost_per_website_click': 'Spend ÷ website clicks' if cur.website_clicks is not none else 'Not reported by this platform',
                      'leads': cur.crm_leads ~ ' CRM lead' ~ ('s' if cur.crm_leads != 1) ~ ' from this line, by touch date' if d.crm_through else 'Appears once CRM leads are imported',
                      'cpl': ('Target ' ~ money(p.target_cpa_cents)) if p.target_cpa_cents else 'Spend ÷ qualified leads'}[k.key] %}
       {{ charts.tile(k.label, value, k.change, k.better, period_name, k.spark, note) }}
@@ -39,14 +43,18 @@
   </div>
   <div class="chart-grid">
     {{ charts.chart('chart-campaign-spend', 'Daily spend', c.spend_chart, subtitle='As reported by ' ~ (l.platform|ad_platform) ~ '. The line marks the current daily budget.', empty='No spend reported for this line in this period.', tall=true, wide=true) }}
+    {{ charts.chart('chart-campaign-website', 'Daily website clicks', c.website_chart, subtitle='Clicks that opened the website, as ' ~ (l.platform|ad_platform) ~ ' counts them.', empty='No website clicks reported for this line in this period.') }}
     {{ charts.chart('chart-campaign-conversions', 'Conversions so far', c.conversions_chart, subtitle='Running totals from ' ~ cr.start ~ '. Platform conversions by report day; CRM and qualified leads by the date of the paid touch.', empty='No conversions or CRM leads for this line in this period yet.') }}
     <div>
       <h3>Delivery</h3>
       <dl class="pacing-facts">
         <div><dt>Impressions</dt><dd>{{ '{:,}'.format(cur.impressions) }}</dd></div>
-        <div><dt>Clicks</dt><dd>{{ '{:,}'.format(cur.clicks) }}</dd></div>
-        <div><dt>Click-through rate</dt><dd>{{ pct(cur.ctr, 2) }}</dd></div>
-        <div><dt>Cost per click</dt><dd>{{ money(cur.cpc) }}</dd></div>
+        <div><dt>Website clicks</dt><dd>{{ '{:,}'.format(cur.website_clicks) if cur.website_clicks is not none else 'Not reported' }}</dd></div>
+        <div><dt>Website click rate</dt><dd>{{ pct(cur.website_click_rate, 2) }}</dd></div>
+        <div><dt>Cost per website click</dt><dd>{{ money(cur.cost_per_website_click) }}</dd></div>
+        <div><dt>Clicks of every kind</dt><dd>{{ '{:,}'.format(cur.clicks) }}</dd></div>
+        <div><dt>Click-through rate (all clicks)</dt><dd>{{ pct(cur.ctr, 2) }}</dd></div>
+        <div><dt>Cost per click (all clicks)</dt><dd>{{ money(cur.cpc) }}</dd></div>
         <div><dt>Cost per 1,000 impressions</dt><dd>{{ money(cur.cpm) }}</dd></div>
         <div><dt>Cost per platform conversion</dt><dd>{{ money(cur.cost_per_conversion) }}</dd></div>
         <div><dt>CRM leads</dt><dd>{{ cur.crm_leads if d.crm_through else 'Awaiting CRM import' }}</dd></div>
@@ -66,9 +74,9 @@
 
 {% if not c %}<section id="ads-networks" aria-labelledby="ads-networks-title">
   <div class="section-head"><h2 id="ads-networks-title">By network</h2></div>
-  <p class="ads-lead">Last {{ period_name }}, every advertising line on each network. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
-  {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th><th class="num">CTR</th><th class="num">Website clicks</th></tr></thead><tbody>
-  {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td><td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td><td class="num">{{ pct(n.ctr, 2) }}</td><td class="num">{% if n.website_clicks is none %}<span class="muted">Not reported</span>{% else %}{{ n.website_clicks|compact }}{% if n.cost_per_website_click is not none %}<small>{{ money(n.cost_per_website_click) }} each</small>{% endif %}{% endif %}</td></tr>{% endfor %}
+  <p class="ads-lead">Last {{ period_name }}, every advertising line on each network. Website clicks show how well each network's ads bring people to the website. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
+  {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Website clicks</th><th class="num">Cost per website click</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th></tr></thead><tbody>
+  {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td>{{ website_cells(n) }}<td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
 </section>
 
@@ -76,27 +84,28 @@
   <div class="section-head"><div><h2 id="ads-targeting-title">By audience and location</h2>
     <details class="inline-help"><summary>Where these come from</summary><p>Each advertising line records the audience and location its targeting reaches, set on the <a href="/admin/ads?tab=lines#ads-lines">Advertising lines tab</a>. These tables add up the lines that share one. Lines on different platforms or with different budgets aren't a matched comparison: to find out whether an audience or a place is really better, run an <a href="/admin/ads?tab=experiments#ads-experiments">audience or location experiment</a>.</p></details></div></div>
   {% for field, heading in [('audience', 'Audience'), ('location', 'Location')] %}{% set groups = cr.targeting[field] %}
-  {% if groups|length > 1 %}<div class="ads-table"><table class="usage-table"><thead><tr><th>{{ heading }}</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Clicks</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead><tbody>
-  {% for g in groups %}<tr><td>{{ g.name }}<small>{{ plural(g.lines, 'line') }}</small></td><td class="num">{{ money(g.spend) }}</td><td><span class="num">{{ pct(g.spend_share) }}</span>{{ charts.share_bar(g.spend_share) }}</td><td class="num">{{ g.clicks|compact }}<small>{{ pct(g.ctr, 2) }} CTR</small></td>{{ lead_cells(g) }}</tr>{% endfor %}
+  {% if groups|length > 1 %}<div class="ads-table"><table class="usage-table"><thead><tr><th>{{ heading }}</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Website clicks</th><th class="num">Cost per website click</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead><tbody>
+  {% for g in groups %}<tr><td>{{ g.name }}<small>{{ plural(g.lines, 'line') }}</small></td><td class="num">{{ money(g.spend) }}</td><td><span class="num">{{ pct(g.spend_share) }}</span>{{ charts.share_bar(g.spend_share) }}</td>{{ website_cells(g) }}{{ lead_cells(g) }}</tr>{% endfor %}
   </tbody></table></div>
   {% else %}<p class="chart-empty">Every line {{ 'targets the same audience' if field == 'audience' else 'has the same location' }}{% if groups %} ({{ groups[0].name }}){% endif %}. Set each line's {{ field }} on the <a href="/admin/ads?tab=lines#ads-lines">Advertising lines tab</a> to compare {{ field }}s here.</p>{% endif %}{% endfor %}
 </section>{% endif %}
 
 <section id="ads-campaigns" aria-labelledby="ads-campaigns-title">
   <div class="section-head"><div><h2 id="ads-campaigns-title">Results by ad campaign</h2>
-    <details class="inline-help"><summary>What the columns mean</summary><p>Each row is one advertising line: the ad set, campaign or line item registered on the Advertising lines tab. Select a line to see it day by day. <b>Platform conversions</b> are what the ad platform's own tracking counts. <b>CRM leads</b> are Tudelu CRM leads whose paid touch carries the line's UTM tags, and <b>qualified leads</b> are those Sales counts as qualified. Leads are counted on the touch date, and leads touched in the last {{ p.lag_days }} days may still qualify. Platforms report spend for the whole line, so a line that runs several Studio campaigns can't be split between them.</p></details></div></div>
+    <details class="inline-help"><summary>What the columns mean</summary><p>Each row is one advertising line: the ad set, campaign or line item registered on the Advertising lines tab. Select a line to see it day by day. <b>Website clicks</b> are clicks that opened the website, and they're how Studio measures how well a line's ads do. <b>Clicks</b> count every kind of click on an ad, so they're shown for context. <b>Platform conversions</b> are the lead events the ad platform's own tracking counts. Tudelu's campaigns on every platform are set up for website clicks, so judge a line's ads by its website clicks. <b>CRM leads</b> are Tudelu CRM leads whose paid touch carries the line's UTM tags, and <b>qualified leads</b> are those Sales counts as qualified. Leads are counted on the touch date, and leads touched in the last {{ p.lag_days }} days may still qualify. Platforms report spend for the whole line, so a line that runs several Studio campaigns can't be split between them.</p></details></div></div>
   {% if cr.rows %}
-  <div class="ads-table"><table class="usage-table campaign-table"><thead><tr><th>Ad campaign</th><th class="num">Spend</th><th class="num">Impressions</th><th class="num">Clicks</th><th class="num">Platform conversions</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead>
+  <div class="ads-table"><table class="usage-table campaign-table"><thead><tr><th>Ad campaign</th><th class="num">Spend</th><th class="num">Impressions</th><th class="num">Website clicks</th><th class="num">Clicks</th><th class="num">Platform conversions</th><th class="num">Qualified leads</th><th class="num">Cost per qualified lead</th></tr></thead>
   <tbody>{% for r in cr.rows %}{% set l = r.line %}<tr{{ ' class="selected"'|safe if c and c.line.id == l.id }}>
     <td><a class="network-name" href="{{ campaign_link(l) }}"><span class="key k-{{ l.network }}" aria-hidden="true"></span>{{ l.platform|ad_platform }} · {{ l.report_id }}</a><small>{{ line_campaigns(l) }}{% if l.location %} · {{ l.location }}{% endif %} · {{ line_state(l) }}</small></td>
     {% if r.reported %}<td class="num">{{ money(r.spend) }}<small>{{ pct(r.spend_share) }} of spend</small>{{ charts.share_bar(r.spend_share, l.network) }}</td>
     <td class="num">{{ r.impressions|compact }}<small>{{ money(r.cpm) }} per 1,000</small></td>
+    {{ website_cell(r) }}
     <td class="num">{{ r.clicks|compact }}<small>{{ pct(r.ctr, 2) }} CTR</small><small>{{ money(r.cpc) }} per click</small></td>
     <td class="num">{{ count(r.conversions) }}<small>{{ (money(r.cost_per_conversion) ~ ' each') if r.conversions else 'None reported' }}</small></td>
-    {% else %}<td colspan="4" class="muted">{{ 'Awaiting the first provider report' if not l.through else 'No delivery reported in this period' }}</td>{% endif %}
+    {% else %}<td colspan="5" class="muted">{{ 'Awaiting the first provider report' if not l.through else 'No delivery reported in this period' }}</td>{% endif %}
     {{ lead_cells(r) }}
   </tr>{% endfor %}</tbody>
-  {% set t = cr.totals %}<tfoot><tr><td>All ad campaigns</td><td class="num">{{ money(t.spend) }}</td><td class="num">{{ t.impressions|compact }}<small>{{ money(t.cpm) }} per 1,000</small></td><td class="num">{{ t.clicks|compact }}<small>{{ pct(t.ctr, 2) }} CTR</small><small>{{ money(t.cpc) }} per click</small></td><td class="num">{{ count(t.conversions) }}<small>{{ (money(t.cost_per_conversion) ~ ' each') if t.conversions else 'None reported' }}</small></td>{{ lead_cells(t) }}</tr></tfoot>
+  {% set t = cr.totals %}<tfoot><tr><td>All ad campaigns</td><td class="num">{{ money(t.spend) }}</td><td class="num">{{ t.impressions|compact }}<small>{{ money(t.cpm) }} per 1,000</small></td>{{ website_cell(t) }}<td class="num">{{ t.clicks|compact }}<small>{{ pct(t.ctr, 2) }} CTR</small><small>{{ money(t.cpc) }} per click</small></td><td class="num">{{ count(t.conversions) }}<small>{{ (money(t.cost_per_conversion) ~ ' each') if t.conversions else 'None reported' }}</small></td>{{ lead_cells(t) }}</tr></tfoot>
   </table></div>
   {% else %}<p class="chart-empty">Ad campaigns appear here once advertising lines are registered on the <a href="/admin/ads?tab=lines#ads-lines">Advertising lines tab</a>.</p>{% endif %}
 </section>

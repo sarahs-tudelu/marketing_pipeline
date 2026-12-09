@@ -1,6 +1,6 @@
 <section id="ads-allocation" aria-labelledby="ads-allocation-title">
   <div class="section-head"><div><h2 id="ads-allocation-title">Weekly budget allocation</h2>
-    <details class="inline-help"><summary>How budgets are allocated</summary><p>One row for each <b>core</b> advertising line. The planner compares lines on mature cost per qualified lead and gives more of the daily pool to the lines most likely to be the cheapest source of leads. See <a href="/admin/ads?tab=guide#ads-metrics">how the numbers are calculated</a>.</p></details></div>
+    <details class="inline-help"><summary>How budgets are allocated</summary><p>One row for each <b>core</b> advertising line. The planner compares lines on mature cost per qualified lead and gives more of the daily pool to the lines most likely to be the cheapest source of leads. Website clicks show how well each line's ads bring people to the website; they're shown with the measured results but don't set the budget. See <a href="/admin/ads?tab=guide#ads-metrics">how the numbers are calculated</a>.</p></details></div>
     {{ button('plan','Calculate allocation') }}</div>
   {% if ads.report %}
   <div class="ads-facts">
@@ -21,7 +21,8 @@
   <tr>
     <td>{{ line_name(line) }}</td>
     <td class="ads-stack"><span>{{ money(r.spend) }} spend</span><span>{{ r.leads }} qualified lead{{ 's' if r.leads != 1 }}</span><span>{{ money(r.spend / r.leads) if r.leads else 'No leads yet' }}{{ ' per lead' if r.leads }}</span>
-      <small>{{ "{:,}".format(r.clicks or 0) }} clicks · {{ pct(r.clicks / r.impressions, 2) if r.impressions else '—' }} CTR · {{ (r.conversions or 0)|round(1) }} platform conversions</small></td>
+      {% set website = r.get('website_clicks') %}{% if website is not none %}<small>{{ "{:,}".format(website) }} website click{{ 's' if website != 1 }}{% if website and r.get('website_spend') %} · {{ money(r.website_spend / website) }} each{% endif %}{% if r.get('website_impressions') %} · {{ pct(website / r.website_impressions, 2) }} of impressions{% endif %}</small>{% elif 'website_clicks' in r %}<small>Website clicks not reported</small>{% endif %}
+      <small>{{ "{:,}".format(r.clicks or 0) }} clicks of every kind · {{ pct(r.clicks / r.impressions, 2) if r.impressions else '—' }} CTR · {{ (r.conversions or 0)|round(1) }} platform conversions</small></td>
     <td class="ads-stack"><span>{{ pct(r.win_share) }} chance of being cheapest</span>
       <span>{{ money(r.posterior_cpa_median_cents) }} median per lead</span>
       {% if r.cpa_80pct_interval_cents and r.cpa_80pct_interval_cents[0] is not none %}<small>80% range {{ money(r.cpa_80pct_interval_cents[0]) }} to {{ money(r.cpa_80pct_interval_cents[1]) }}</small>{% endif %}

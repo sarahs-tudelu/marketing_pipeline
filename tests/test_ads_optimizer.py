@@ -668,7 +668,9 @@ def test_provider_reporting_units_write_and_readback(db, settings, platform, con
                             "spend": "12.34",
                             "impressions": "45",
                             "clicks": "2",
-                            "actions": [{"action_type": "lead", "value": "1"}, {"action_type": "link_click", "value": "1"}],
+                            # Meta's link clicks also count lead forms; outbound clicks are the website's.
+                            "actions": [{"action_type": "lead", "value": "1"}, {"action_type": "link_click", "value": "2"}],
+                            "outbound_clicks": [{"action_type": "outbound_click", "value": "1"}],
                         }
                     ]
                 }
@@ -870,7 +872,7 @@ def test_optimizer_tabs_isolate_sections_and_studio_navigation(db, settings):
         assert "Event budget reached" in activity and "Check the post queue" not in activity
         # Each side menu entry opens one tab, and each tab holds its own sections.
         sections = {"overview": "ads-performance", "budgets": "ads-review", "monthly": "ads-controls",
-                    "campaigns": "ads-campaigns", "promotions": "ads-content", "downloads": "ads-downloads",
+                    "campaigns": "ads-campaigns", "promotions": "ads-content", "report": "ads-report", "downloads": "ads-downloads",
                     "pending": "ads-pending", "automatic": "ads-automatic", "creative": "ads-creative",
                     "experiments": "ads-experiments", "events": "ads-conventions", "lines": "ads-lines",
                     "automation": "ads-automation", "connections": "crm-leads", "guide": "ads-workflow",

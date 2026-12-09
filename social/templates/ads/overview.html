@@ -20,25 +20,27 @@
 <div class="dash-toolbar">
   {{ charts.period_filter('/admin/ads?tab=overview&metric=' ~ ins.metric, ins.periods, ins.days) }}
   <p>{{ ins.start }} to {{ ins.end }} · every advertising line · UTC days</p>
+  <a class="button" href="/admin/ads?tab=report&amp;days={{ ins.days }}">Ad report</a>
   <a class="button" href="/api/ads/reports/spending.csv?start={{ ins.start }}&amp;end={{ ins.end }}">Download spending CSV</a>
 </div>
 
 {% set period_name = ins.days ~ ' days' %}
+{% set cur = ins.current %}
 <div class="stat-tiles" aria-label="Results for the last {{ period_name }}">
   {% for k in ins.kpis %}
     {% set value = money(k.value) if k.format == 'money' else pct(k.value, 2) if k.format == 'percent' else ('{:,}'.format(k.value) if k.value is not none else '—') %}
-    {% set note = {'spend': ins.current.impressions|compact ~ ' impressions · ' ~ ins.current.clicks|compact ~ ' clicks',
+    {% set note = {'spend': cur.impressions|compact ~ ' impressions · ' ~ cur.clicks|compact ~ ' clicks of every kind',
+                   'website_clicks': ((pct(cur.website_click_rate, 2) ~ ' of impressions · ') if cur.website_click_rate is not none else '') ~ 'clicks that opened the website',
+                   'cost_per_website_click': 'Spend ÷ website clicks, on the platforms that report them',
                    'leads': 'CRM-qualified, counted on the paid touch date',
-                   'cpl': ('Target ' ~ money(p.target_cpa_cents)) if p.target_cpa_cents else 'Spend ÷ qualified leads; no target set',
-                   'ctr': 'Clicks ÷ impressions',
-                   'website_clicks': ((money(ins.current.cost_per_website_click) ~ ' each · ') if ins.current.cost_per_website_click is not none else '') ~ 'clicks that opened the website'}[k.key] %}
+                   'cpl': ('Target ' ~ money(p.target_cpa_cents)) if p.target_cpa_cents else 'Spend ÷ qualified leads; no target set'}[k.key] %}
     {{ charts.tile(k.label, value, k.change, k.better, period_name, k.spark, note) }}
   {% endfor %}
 </div>
 
 <section id="ads-performance" aria-labelledby="ads-performance-title">
   <div class="section-head"><div><h2 id="ads-performance-title">Performance by platform</h2>
-    <details class="inline-help"><summary>Reading this chart</summary><p>One line for each ad platform, from every advertising line on it: core, testing and event lines together. Choose the figure to compare above the chart. Point at the chart, or select it and use the arrow keys, to read each day; <b>Show as table</b> lists every value. Rates and costs are 7-day rolling: each day covers the 7 days ending on it. <b>Website clicks</b> are clicks that opened the website, as each platform records them; a gap means the platform didn't report them that day. Leads touched in the last {{ p.lag_days }} days may still reach a qualified stage in the CRM, so those days are shaded and read low until they mature. Results for each promoted post are on <a href="/admin/ads?tab=promotions#ads-content">Promotions</a>.</p></details></div></div>
+    <details class="inline-help"><summary>Reading this chart</summary><p>One line for each ad platform, from every advertising line on it: core, testing and event lines together. Choose the figure to compare above the chart. Point at the chart, or select it and use the arrow keys, to read each day; <b>Show as table</b> lists every value. Rates and costs are 7-day rolling: each day covers the 7 days ending on it. <b>Website clicks</b> are clicks that opened the website, as each platform records them, and they're how Studio measures how well ads do; a gap means the platform didn't report them that day. <b>Clicks</b> count every kind of click on an ad, such as a like, a comment, opening the profile or the website. See <a href="/admin/ads?tab=guide#ads-clicks">what each platform counts</a>. Leads touched in the last {{ p.lag_days }} days may still reach a qualified stage in the CRM, so those days are shaded and read low until they mature. Results for each promoted post are on <a href="/admin/ads?tab=promotions#ads-content">Promotions</a>.</p></details></div></div>
   <nav class="period metric-picker" aria-label="Figure shown in the chart">{% for key, label in ins.metrics %}<a href="/admin/ads?tab=overview&amp;days={{ ins.days }}&amp;metric={{ key }}#ads-performance" {% if key == ins.metric %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
   {% set rolling_note = ', 7-day rolling' if ins.metric_rolling else ', each day' %}
   {{ charts.chart('chart-platforms', ins.metric_label ~ ' by platform', ins.performance_chart, subtitle=ins.metric_label ~ rolling_note ~ ', from every advertising line on each platform.' ~ (' The line marks your target.' if ins.performance_chart.refs else ''), empty='Nothing to show for this figure in this period. Register advertising lines and turn on daily reporting.', tall=true, wide=true) }}

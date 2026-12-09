@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from ..db import now
 from ..models import Account, Control
 from .data import audit, locked_policy, reported_days, require_registered
+from .insights import delivery, delivery_columns
 from .models import AdAudit, AdDay, AdDecision, AdExperiment, AdLead, AdLine, AdReport
 
 POSTERIOR_DRAWS = 10_000
@@ -21,30 +22,29 @@ def monday(day):
 
 
 def totals(db, line, start, end):
-    spend, views, clicks, conversions, saves, shares = db.execute(
-        select(
-            func.sum(AdDay.spend),
-            func.sum(AdDay.impressions),
-            func.sum(AdDay.clicks),
-            func.sum(AdDay.conversions),
-            func.sum(AdDay.saves),
-            func.sum(AdDay.shares),
-        ).where(AdDay.line_id == line.id, AdDay.day.between(start, end))
+    """A line's results over the days given. Website clicks are None where the platform didn't report them;
+    `website_spend` and `website_impressions` cover only the days that did."""
+    *values, saves, shares = db.execute(
+        select(*delivery_columns(AdDay), func.sum(AdDay.saves), func.sum(AdDay.shares))
+        .where(AdDay.line_id == line.id, AdDay.day.between(start, end))
     ).one()
     leads = db.scalar(
         select(func.count())
         .select_from(AdLead)
         .where(AdLead.line_id == line.id, AdLead.qualified.is_(True), AdLead.day.between(start, end))
     )
-    return dict(
-        spend=spend or 0,
-        impressions=views or 0,
-        clicks=clicks or 0,
-        conversions=conversions or 0,
-        saves=saves or 0,
-        shares=shares or 0,
-        leads=leads,
-    )
+    return delivery(values) | dict(saves=saves or 0, shares=shares or 0, leads=leads)
+
+
+def website_click_rate(stats, least=100):
+    """Website clicks ÷ the impressions on days that reported them, once there are enough impressions."""
+    if stats.get("website_clicks") is None or stats.get("website_impressions", 0) < least:
+        return None
+    return stats["website_clicks"] / stats["website_impressions"]
+
+
+def click_through_rate(stats, least=100):
+    return stats["clicks"] / stats["impressions"] if stats["impressions"] >= least else None
 
 
 def reserved_tests(db, first, end):
@@ -121,12 +121,12 @@ def anomalies(db, line, day):
         flags.append("Platform conversions fell to zero. Check tracking.")
     if prev["spend"] and recent["spend"] > 1.5 * prev["spend"]:
         flags.append("Weekly cost rose by more than 50%.")
-    if (
-        recent["impressions"] >= 100
-        and prev["impressions"] >= 100
-        and (recent["clicks"] / recent["impressions"] < 0.7 * prev["clicks"] / prev["impressions"])
-    ):
-        flags.append("Click-through rate fell by over 30%. Review replacement creative.")
+    # Website clicks measure how well the ads do. A platform that doesn't report them falls back to all clicks.
+    label, now_rate, before = "Website click rate", website_click_rate(recent), website_click_rate(prev)
+    if now_rate is None or before is None:
+        label, now_rate, before = "Click-through rate", click_through_rate(recent), click_through_rate(prev)
+    if now_rate is not None and before is not None and now_rate < 0.7 * before:
+        flags.append(f"{label} fell by over 30%. Review replacement creative.")
     return flags
 
 

@@ -73,7 +73,7 @@ from .trends import recent_signals, record_signal
 TABS = {
     "overview": "Overview",
     "budgets": "Weekly budgets", "monthly": "Monthly budget",
-    "campaigns": "Ad campaigns", "promotions": "Promotions", "downloads": "Downloads",
+    "campaigns": "Ad campaigns", "promotions": "Promotions", "report": "Ad report", "downloads": "Downloads",
     "pending": "Pending promotions", "automatic": "Automatic promotion", "creative": "Ad drafts",
     "experiments": "Experiments", "events": "Events",
     "lines": "Advertising lines", "automation": "Automation", "connections": "Connections & CRM",
@@ -84,7 +84,7 @@ PAGES = {"conventions": ("/admin/conventions", "Convention ads"), "usage": ("/ad
 MENU = (
     ("", ("overview",)),
     ("Budgets", ("budgets", "monthly")),
-    ("Results", ("campaigns", "promotions", "downloads")),
+    ("Results", ("campaigns", "promotions", "report", "downloads")),
     ("Promote", ("pending", "automatic", "creative", "experiments", "events", "conventions")),
     ("Setup", ("lines", "automation", "connections", "guide", "activity", "usage")),
 )
@@ -232,6 +232,11 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         found = ad_results.report(db, state, today, insights.period(days), **report_filters(filters))
         content = found | {"matrix": ad_results.content_matrix(found["content"], options["metric"], options["sort"]),
                            "expand": options["expand"]}
+    summary_report = None
+    if tab == "report":
+        from . import summary
+
+        summary_report = summary.build(db, state, today, *summary.period_of(filters, today))
     if tab == "creative":
         drafts = db.scalars(
             select(Post).where(Post.ad_only.is_(True), Post.status != "deleted",
@@ -264,9 +269,11 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "tabs": TABS,
         "tab": tab,
         # The Overview's figures; Monthly budget reads its pacing and Ad campaigns its networks.
-        "insights": insights.overview(db, state, today, insights.period(days), options["metric"] or "spend")
+        "insights": insights.overview(db, state, today, insights.period(days), options["metric"] or insights.DEFAULT_METRIC)
         if tab in {"overview", "monthly", "campaigns"}
         else None,
+        # The Ad report: a general summary of the ad results for any dates, to read, print or save as a PDF.
+        "summary": summary_report,
         "setup": insights.setup(db, settings, state, lines, today) if tab in {"overview", "guide"} else None,
         "campaign_results": insights.campaigns(db, state, today, insights.period(days)) if tab == "campaigns" else None,
         "campaign": insights.campaign(db, state, selected, today, insights.period(days)) if selected else None,

@@ -14,18 +14,20 @@ from typing import Annotated
 from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import Field
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select
 
 from ..db import now, uid
 from ..facts import headline
 from ..models import Asset, MediaJob, Post, PostAvailability
 from .data import Input, Money, locked_policy, policy
-from .insights import NETWORK_LABELS, PERIODS, _ratio
+from .insights import NETWORK_LABELS, PERIODS, _ratio, website_rates
 from .models import AdAccountSync, AdCreative, AdDay, AdLead, AdLine, PlatformAd, PlatformAdDay
 
 Count = Annotated[int, Field(ge=0)] | None
 INTERACTIONS = ("reactions", "comments", "shares", "saves", "video_views")
 METRICS = ("spend", "impressions", "clicks", "conversions", "website_clicks", "engagements", *INTERACTIONS)
+# Spend and impressions on the days that reported website clicks, for the cost and rate of a website click.
+WEBSITE_BASIS = ("website_spend", "website_impressions")
 CURRENT = {"active", "review"}
 # The Studio platforms whose published posts a network's ads can promote.
 POST_PLATFORMS = {"meta": ("facebook", "instagram"), "linkedin": ("linkedin",), "x": ("x",), "tiktok": ("tiktok",),
@@ -325,13 +327,11 @@ def _interactions(values):
 
 
 def _rates(f):
-    return {
+    return website_rates(f) | {
         "ctr": _ratio(f["clicks"], f["impressions"]),
         "cpc": _ratio(f["spend"], f["clicks"]),
         "cpm": _ratio(f["spend"] * 1000, f["impressions"]),
         "cost_per_conversion": _ratio(f["spend"], f["conversions"]),
-        "cost_per_website_click": _ratio(f["spend"], f["website_clicks"]) if f["website_clicks"] is not None else None,
-        "website_click_rate": _ratio(f["website_clicks"], f["impressions"]) if f["website_clicks"] is not None else None,
         "cpl": _ratio(f["spend"], f["leads"]),
         "engagement_rate": _ratio(f["interactions"], f["impressions"]) if f["interactions"] is not None else None,
     }
@@ -339,8 +339,8 @@ def _rates(f):
 
 def _figures(rows):
     """One platform's ads added together. Never mix platforms: each counts engagement its own way."""
-    figures = {key: _sum(rows, key) for key in (*METRICS, "interactions")}
-    for key in ("spend", "impressions", "clicks", "conversions"):
+    figures = {key: _sum(rows, key) for key in (*METRICS, *WEBSITE_BASIS, "interactions")}
+    for key in ("spend", "impressions", "clicks", "conversions", *WEBSITE_BASIS):
         figures[key] = figures[key] or 0
     figures["crm_leads"] = sum(r["crm_leads"] for r in rows)
     figures["leads"] = sum(r["leads"] for r in rows)
@@ -364,17 +364,27 @@ def _studio_preview(db, *posts):
     return None
 
 
-def report(db, state, today, days, *, network="", status="", source="", show_all=False):
-    """Ads running now or that delivered in the period ending yesterday, grouped by the content they show."""
+def report(db, state, today, days, *, network="", status="", source="", show_all=False, span=None):
+    """Ads running now or that delivered in the period, grouped by the content they show.
+
+    The period is the `days` ending yesterday, or the (first, last) days of `span`.
+    """
     from .ad_reports import supported
 
-    end = today - timedelta(days=1)
-    start = end - timedelta(days=days - 1)
+    if span:
+        start, end = span
+        days = (end - start).days + 1
+    else:
+        end = today - timedelta(days=1)
+        start = end - timedelta(days=days - 1)
     connected = accounts(db)
+    reported = PlatformAdDay.website_clicks.is_not(None)
     sums = {
-        ad_id: dict(zip(METRICS, values, strict=True))
+        ad_id: dict(zip((*METRICS, *WEBSITE_BASIS), values, strict=True))
         for ad_id, *values in db.execute(
-            select(PlatformAdDay.ad_id, *(func.sum(getattr(PlatformAdDay, k)) for k in METRICS))
+            select(PlatformAdDay.ad_id, *(func.sum(getattr(PlatformAdDay, k)) for k in METRICS),
+                   func.sum(case((reported, PlatformAdDay.spend), else_=0)),
+                   func.sum(case((reported, PlatformAdDay.impressions), else_=0)))
             .where(PlatformAdDay.day.between(start, end))
             .group_by(PlatformAdDay.ad_id)
         )
@@ -410,7 +420,7 @@ def report(db, state, today, days, *, network="", status="", source="", show_all
     keys, sources = content_keys(db, list(posts.values()))
     originals = {p.id: p for p in db.scalars(select(Post).where(Post.id.in_(set(sources.values()))))}
 
-    empty = dict.fromkeys(METRICS)
+    empty = dict.fromkeys((*METRICS, *WEBSITE_BASIS))
     rows = [_row(ad, sums.get(ad.id, empty), creatives.get(ad.creative_id), posts.get(ad.post_id),
                  lines.get(ad.line_id), leads, supported) for ad in shown]
     rows += [_row(None, empty, c, posts.get(c.post_id), lines.get(c.line_id), leads, supported)
@@ -485,14 +495,16 @@ def report(db, state, today, days, *, network="", status="", source="", show_all
 
 
 # The figures each piece of content can be compared on, one platform at a time:
-# key -> (label, value format, which way is better).
+# key -> (label, value format, which way is better). Website clicks measure how well an ad does, so the
+# grid opens on them; clicks of every kind are context.
 CONTENT_METRICS = {
+    "website_clicks": ("Website clicks", "count", "up"),
+    "website_click_rate": ("Website click rate", "percent", "up"),
+    "cost_per_website_click": ("Cost per website click", "money", "down"),
     "spend": ("Spend", "money", None),
     "impressions": ("Impressions", "count", "up"),
-    "clicks": ("Clicks", "count", "up"),
-    "website_clicks": ("Website clicks", "count", "up"),
-    "ctr": ("Click-through rate", "percent", "up"),
-    "cost_per_website_click": ("Cost per website click", "money", "down"),
+    "clicks": ("Clicks (all kinds)", "count", "up"),
+    "ctr": ("Click-through rate (all clicks)", "percent", "up"),
     "interactions": ("Interactions", "count", "up"),
     "engagement_rate": ("Interaction rate", "percent", "up"),
     "conversions": ("Platform conversions", "count", "up"),
@@ -509,13 +521,13 @@ def column_of(r):
     return r["platform"] or r["network"]
 
 
-def content_matrix(content, metric="spend", sort=""):
+def content_matrix(content, metric="website_clicks", sort=""):
     """Each piece of content against each platform it ran on, for one metric.
 
     A cell adds up only that content's ads on that one platform, which count every figure the same way.
     Bars compare content within a platform's column, never across platforms.
     """
-    metric = metric if metric in CONTENT_METRICS else "spend"
+    metric = metric if metric in CONTENT_METRICS else "website_clicks"
     label, fmt, better = CONTENT_METRICS[metric]
     order = {key: i for i, key in enumerate(PLATFORM_ORDER)}
     keys = sorted({column_of(r) for g in content for r in g["ads"]}, key=lambda k: (order.get(k, 99), k))
@@ -579,7 +591,7 @@ def _best(rows, key, better):
 
 def _row(ad, values, creative, post, line, leads, supported):
     values = dict(values)
-    for k in ("spend", "impressions", "clicks", "conversions"):
+    for k in ("spend", "impressions", "clicks", "conversions", *WEBSITE_BASIS):
         values[k] = values[k] or 0
     tracked = creative is not None
     values |= {"interactions": _interactions(values),

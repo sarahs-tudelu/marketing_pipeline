@@ -1,0 +1,126 @@
+{% import "charts.html" as charts %}
+{# The Ad report: a general summary of the ad results for any dates, to read, print or save as a PDF.
+   Website clicks measure how well the ads did; clicks of every kind are context. #}
+{% set rp = ads.summary %}
+{% set ins = rp.insights %}
+{% set cur = ins.current %}
+{% set h = rp.health %}
+{% set nl = ads.network_labels %}
+{% set kp = {} %}{% for k in ins.kpis %}{% set _ = kp.update({k.key: k}) %}{% endfor %}
+{% set period_name = rp.days ~ ' days' %}
+{% set short = {'meta': 'Meta', 'google': 'Google Ads'} %}
+{% macro day(d) %}{{ d.strftime('%b') }} {{ d.day }}, {{ d.year }}{% endmacro %}
+{% macro whole(n) %}{{ '{:,}'.format(n) if n is not none else 'Not reported' }}{% endmacro %}
+{% macro ad_platform_name(r) %}{{ (r.platform|ad_platform) if r.platform else short.get(r.network, nl.get(r.network, r.network)) }}{% endmacro %}
+{% macro website_cells(r) %}{% if r.website_clicks is none %}<td class="num muted">Not reported</td><td class="num muted">—</td>{% else %}<td class="num">{{ whole(r.website_clicks) }}{% if r.website_click_rate is not none %}<small>{{ pct(r.website_click_rate, 2) }} of impressions</small>{% endif %}</td><td class="num">{{ money(r.cost_per_website_click) if r.website_clicks else 'None yet' }}</td>{% endif %}{% endmacro %}
+{% macro ad_rows(items) %}{% for a in items %}{% set r = a.row %}{% set g = a.content %}<tr>
+  <td><div class="content-cell">{{ thumb(g.preview, 40) }}<div class="content-meta">{% if g.studio %}<a href="/posts/{{ g.post.id }}">{{ g.title or 'Untitled post' }}</a>{% else %}<b>{{ g.title }}</b>{% endif %}
+    <small><span class="network-name"><span class="key k-{{ r.network }}" aria-hidden="true"></span>{{ ad_platform_name(r) }}</span> · {{ 'Running now' if r.state in ['active', 'review'] else 'Not running now' }}{% if not g.studio %} · made outside Studio{% endif %}</small></div></div></td>
+  <td class="num">{{ money(r.spend) }}</td><td class="num">{{ r.impressions|compact }}</td>{{ website_cells(r) }}
+</tr>{% endfor %}{% endmacro %}
+
+<div class="dash-toolbar report-toolbar">
+  <nav class="period" aria-label="Report period">{% for key, label in rp.periods.items() %}<a href="/admin/ads?tab=report&amp;days={{ key }}" {% if key == rp.choice %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  <form class="report-filters report-dates" method="get" action="/admin/ads" aria-label="Choose the report's dates">
+    <input type="hidden" name="tab" value="report">
+    <label>From<input type="date" name="start" value="{{ rp.start }}" max="{{ ads.yesterday }}" required></label>
+    <label>To<input type="date" name="end" value="{{ rp.end }}" max="{{ ads.yesterday }}" required></label>
+    <button>Show report</button>
+  </form>
+  <button type="button" class="primary" data-print>Print or save as PDF</button>
+</div>
+
+<section id="ads-report" class="report-summary" aria-labelledby="ads-report-title">
+  <h2 id="ads-report-title">Ad results, {{ day(rp.start) }} to {{ day(rp.end) }}</h2>
+  <p class="muted">{{ plural(rp.days, 'day') }}, in UTC · prepared {{ day(rp.generated) }} · US dollars</p>
+  <ul class="report-points">
+    <li>Tudelu spent <b>{{ money(cur.spend) }}</b> on ads{% if rp.platforms %} across {{ plural(rp.platforms|length, 'platform') }}{% endif %}.</li>
+    <li><b>{{ plural(rp.ads.delivered, 'ad') }}</b> ran{% if rp.ads.content %}, showing {{ plural(rp.ads.content, 'piece') }} of content{% endif %}. {{ rp.ads.running }} {{ 'is' if rp.ads.running == 1 else 'are' }} running now.</li>
+    <li>The ads were seen <b>{{ '{:,}'.format(cur.impressions) }}</b> times{% if cur.website_clicks is not none %} and opened the website <b>{{ '{:,}'.format(cur.website_clicks) }}</b> times, {{ pct(cur.website_click_rate, 2) }} of impressions{% if cur.cost_per_website_click is not none %}, at <b>{{ money(cur.cost_per_website_click) }}</b> per website click{% endif %}{% else %}. The platforms didn't report website clicks for these dates{% endif %}.</li>
+    {% if rp.top_platform %}<li><b>{{ rp.top_platform.label }}</b> brought the most website clicks: {{ '{:,}'.format(rp.top_platform.website_clicks) }}{% if rp.top_platform.website_share is not none %}, {{ pct(rp.top_platform.website_share) }} of all of them{% endif %}.</li>{% endif %}
+    {% if rp.top_ads %}{% set best = rp.top_ads[0] %}<li>The ad with the most website clicks was <b>{{ best.content.title }}</b> on {{ ad_platform_name(best.row) }}, with {{ '{:,}'.format(best.row.website_clicks) }}.</li>{% endif %}
+    <li>{% if rp.crm_through %}<b>{{ cur.leads }}</b> qualified lead{{ 's' if cur.leads != 1 }} came from the ads{% if cur.cpl is not none %}, at {{ money(cur.cpl) }} each{% endif %}.{% else %}Qualified leads appear here once CRM leads are imported.{% endif %}</li>
+  </ul>
+</section>
+
+<div class="stat-tiles" aria-label="Headline figures, {{ day(rp.start) }} to {{ day(rp.end) }}">
+  {% set k = kp.spend %}{{ charts.tile('Ad spend', money(k.value), k.change, k.better, period_name, k.spark, 'Every registered advertising line') }}
+  <div class="stat-tile"><span class="tile-label">Ads that ran</span><strong>{{ rp.ads.delivered|compact }}</strong><span class="tile-note">{{ rp.ads.running }} running now · {{ plural(rp.ads.content, 'piece') }} of content</span></div>
+  {% set k = kp.website_clicks %}{{ charts.tile('Website clicks', whole(k.value), k.change, k.better, period_name, k.spark, (pct(cur.website_click_rate, 2) ~ ' of impressions') if cur.website_click_rate is not none else 'Clicks that opened the website') }}
+  {% set k = kp.cost_per_website_click %}{{ charts.tile('Cost per website click', money(k.value), k.change, k.better, period_name, k.spark, 'Spend ÷ website clicks') }}
+  <div class="stat-tile"><span class="tile-label">Impressions</span><strong>{{ cur.impressions|compact }}</strong><span class="tile-note">{{ cur.clicks|compact }} clicks of every kind{% if cur.ctr is not none %} · {{ pct(cur.ctr, 2) }} of impressions{% endif %}</span></div>
+  {% set k = kp.leads %}{{ charts.tile('Qualified leads', (k.value|string) if rp.crm_through else '—', k.change, k.better, period_name, k.spark, ((money(cur.cpl) ~ ' each') if cur.cpl is not none else 'CRM-qualified, by paid touch date') if rp.crm_through else 'Awaiting CRM import') }}
+</div>
+
+<section id="ads-report-spend" aria-labelledby="ads-report-spend-title">
+  <div class="section-head"><h2 id="ads-report-spend-title">Where the money went</h2></div>
+  {% if rp.platforms %}
+  <div class="chart-grid">
+    <div class="report-bars"><h3>Spend by platform</h3>
+      <ul class="hbars rate-bars">{% for n in rp.platforms|sort(attribute='spend', reverse=true) %}
+        <li><span class="hbar-label"><span class="key k-{{ n.network }}" aria-hidden="true"></span> {{ n.label }} <small>{% if n.per_ad %}{{ plural(n.ads, 'ad') }}{% else %}campaign totals only{% endif %}</small></span><span class="hbar-value">{{ money(n.spend) }} · {{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend / rp.spend_top if rp.spend_top else 0, n.network) }}</li>{% endfor %}
+      </ul></div>
+    {{ charts.chart('chart-report-spend', 'Daily spend by platform', ins.charts.spend, subtitle='Each column is one day, split by platform.', empty='No spend in these dates.') }}
+  </div>
+  {% else %}<p class="chart-empty">No advertising line reported spend in these dates.</p>{% endif %}
+</section>
+
+<section id="ads-report-performance" aria-labelledby="ads-report-performance-title">
+  <div class="section-head"><h2 id="ads-report-performance-title">How the ads did</h2></div>
+  <p class="ads-lead">Website clicks are clicks that opened the website, and they're how Studio measures how well an ad does: Tudelu's campaigns on every platform are set up for them. Clicks count every kind of click on an ad, such as a like, a comment or opening the profile, so they're shown only for context.</p>
+  {% if rp.platforms %}
+  <div class="chart-grid">
+    <div class="report-bars"><h3>Website clicks by platform</h3>
+      <ul class="hbars rate-bars">{% for n in rp.by_website %}
+        <li><span class="hbar-label"><span class="key k-{{ n.network }}" aria-hidden="true"></span> {{ n.label }} <small>{{ money(n.cost_per_website_click) if n.website_clicks else 'none yet' }}{{ ' each' if n.website_clicks }}</small></span><span class="hbar-value">{{ '{:,}'.format(n.website_clicks) }}</span>{{ charts.share_bar(n.website_clicks / rp.website_top if rp.website_top else 0, n.network) }}</li>
+      {% else %}<li class="muted">No platform reported website clicks in these dates.</li>{% endfor %}
+      </ul>
+      {% if rp.unreported %}<p class="muted">Not reported: {{ rp.unreported|join(', ') }}.</p>{% endif %}</div>
+    {{ charts.chart('chart-report-website', 'Daily website clicks by platform', ins.charts.website_clicks, subtitle='Each column is one day, split by platform.', empty='No website clicks reported in these dates.') }}
+    {{ charts.chart('chart-report-cost', 'Cost per website click by platform', ins.charts.cost_per_website_click, subtitle='7-day rolling: each day covers the 7 days ending on it. Lower is better.', empty='No website clicks reported in these dates.', wide=true) }}
+  </div>
+  <div class="ads-table"><table class="usage-table report-table">
+    <thead><tr><th scope="col">Platform</th><th scope="col" class="num">Ads that ran</th><th scope="col" class="num">Spend</th><th scope="col" class="num">Impressions</th><th scope="col" class="num">Website clicks</th><th scope="col" class="num">Cost per website click</th><th scope="col" class="num">Qualified leads</th></tr></thead>
+    <tbody>{% for n in rp.platforms %}<tr>
+      <td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td>
+      <td class="num">{% if n.per_ad %}{{ n.ads }}{% if n.running %}<small>{{ n.running }} running now</small>{% endif %}{% else %}<span class="muted">Campaign totals only</span>{% endif %}</td>
+      <td class="num">{{ money(n.spend) }}<small>{{ pct(n.spend_share) }} of spend</small></td>
+      <td class="num">{{ n.impressions|compact }}<small>{{ plural(n.clicks, 'click') }} of every kind</small></td>
+      {{ website_cells(n) }}
+      <td class="num">{% if rp.crm_through %}{{ n.leads }}{% if n.cpl is not none %}<small>{{ money(n.cpl) }} each</small>{% endif %}{% else %}<span class="muted">Awaiting CRM import</span>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+    <tfoot><tr><td><b>All platforms</b></td><td class="num">{{ rp.ads.delivered }}</td><td class="num">{{ money(cur.spend) }}</td><td class="num">{{ cur.impressions|compact }}<small>{{ plural(cur.clicks, 'click') }} of every kind</small></td>{{ website_cells(cur) }}<td class="num">{% if rp.crm_through %}{{ cur.leads }}{% if cur.cpl is not none %}<small>{{ money(cur.cpl) }} each</small>{% endif %}{% else %}—{% endif %}</td></tr></tfoot>
+  </table></div>
+  {% else %}<p class="chart-empty">Results by platform appear once registered advertising lines report spend.</p>{% endif %}
+</section>
+
+<section id="ads-report-ads" aria-labelledby="ads-report-ads-title">
+  <div class="section-head"><div><h2 id="ads-report-ads-title">Ads with the most website clicks</h2>
+    <p class="muted">Each ad runs on one platform. Platforms count website clicks a little differently, so compare ads on the same platform most closely. Every ad is on <a href="/admin/ads?tab=promotions&amp;days={{ rp.days if rp.days in [7, 28, 90] else 28 }}">Promotions</a>.</p></div></div>
+  {% if rp.top_ads %}
+  <div class="ads-table"><table class="usage-table report-table">
+    <thead><tr><th scope="col">Ad</th><th scope="col" class="num">Spend</th><th scope="col" class="num">Impressions</th><th scope="col" class="num">Website clicks</th><th scope="col" class="num">Cost per website click</th></tr></thead>
+    <tbody>{{ ad_rows(rp.top_ads) }}</tbody>
+  </table></div>
+  {% else %}<p class="chart-empty">No ad reported a website click in these dates.</p>{% endif %}
+  {% if rp.idle_ads %}
+  <h3>Ads that spent without a website click</h3>
+  <p class="muted">{{ plural(rp.idle_count, 'ad') }} spent money in these dates without sending anyone to the website{% if rp.idle_count > rp.idle_ads|length %}; the {{ rp.idle_ads|length }} that spent most are listed{% endif %}. Each is worth a look.</p>
+  <div class="ads-table"><table class="usage-table report-table">
+    <thead><tr><th scope="col">Ad</th><th scope="col" class="num">Spend</th><th scope="col" class="num">Impressions</th><th scope="col" class="num">Website clicks</th><th scope="col" class="num">Cost per website click</th></tr></thead>
+    <tbody>{{ ad_rows(rp.idle_ads) }}</tbody>
+  </table></div>
+  {% endif %}
+</section>
+
+<section id="ads-report-notes" aria-labelledby="ads-report-notes-title">
+  <h2 id="ads-report-notes-title">About these figures</h2>
+  <ul class="ads-list">
+    <li><b>Website clicks</b> are counted by each platform the moment someone opens the website from an ad: outbound clicks on Facebook and Instagram, landing page clicks on LinkedIn, link clicks on X, outbound clicks on Pinterest, clicks on TikTok and Microsoft ads, and clicks on Google and YouTube ads other than calls and directions. Reddit and ChatGPT don't report them. <a href="/admin/ads?tab=guide#ads-clicks">More about each platform</a>.</li>
+    <li><b>Spend</b>, impressions, clicks and qualified leads by platform add up the registered advertising lines, as on Overview and Ad campaigns. The ads and their results come from every ad in the connected ad accounts, as on Promotions{% if h.outside_spend %}: a further {{ money(h.outside_spend) }} went to ads outside the registered lines{% endif %}.</li>
+    <li><b>Qualified leads</b> are Tudelu CRM leads Sales counts as qualified, attributed by the ads' tracking links and counted on the date of the paid touch.{% if rp.crm_through %} The CRM is imported through {{ day(rp.crm_through) }}{% if rp.crm_through < rp.end %}, so later days aren't counted yet{% endif %}.{% endif %} Leads touched in the last {{ p.lag_days }} days may still qualify.</li>
+    {% if h.failed or h.behind %}<li><b>Some ad accounts aren't read through {{ day(rp.end) }}</b>, so their ads' figures may be incomplete. <a href="/admin/ads?tab=promotions#ads-missing">See which</a>.</li>{% endif %}
+    {% if h.whole %}<li>{% for pl in h.whole %}{{ pl|ad_platform }}{{ ', ' if not loop.last }}{% endfor %} report{{ 's' if h.whole|length == 1 }} whole campaigns, not single ads, so {{ 'its' if h.whole|length == 1 else 'their' }} spend is in the platform figures but {{ 'its' if h.whole|length == 1 else 'their' }} ads aren't counted or listed.</li>{% endif %}
+    <li>Daily figures for these dates: <a href="/api/ads/reports/spending.csv?start={{ rp.start }}&amp;end={{ rp.end }}">spending CSV</a> · <a href="/api/ads/reports/ads.csv?start={{ rp.start }}&amp;end={{ rp.end }}">ad results CSV</a>.</li>
+  </ul>
+</section>

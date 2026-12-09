@@ -12,8 +12,8 @@ import json
 from datetime import date, datetime, time, timedelta, timezone
 
 from . import linkedin
-from .campaign_providers import GoogleAds, RedditAds, match_id, usd
-from .providers import SocialAdsAPI, cents, fallback
+from .campaign_providers import GoogleAds, RedditAds, match_id, offsite_clicks, usd, website_share
+from .providers import SocialAdsAPI, cents, fallback, meta_outbound_clicks, refused
 
 PAGES = 100
 SUPPORTED = {"meta", "linkedin", "x", "tiktok", "pinterest", "google", "reddit"}
@@ -110,7 +110,8 @@ def _meta(api, start, end):
     for _ in range(PAGES):
         params = {
             "level": "ad",
-            "fields": "account_id,account_currency,ad_id,ad_name,adset_id,adset_name,spend,impressions,clicks,actions",
+            "fields": "account_id,account_currency,ad_id,ad_name,adset_id,adset_name,spend,impressions,clicks,actions,"
+                      "outbound_clicks",
             "time_increment": 1,
             "use_unified_attribution_setting": "true",
             "limit": 500,
@@ -132,7 +133,7 @@ def _meta(api, start, end):
                 r["ad_id"], r["date_start"], cents(r["spend"]), r["impressions"], r["clicks"],
                 actions.get("lead", actions.get("offsite_conversion.fb_pixel_lead", 0)),
                 name=r.get("ad_name", ""), group_id=r.get("adset_id", ""), group_name=r.get("adset_name", ""),
-                website_clicks=action("link_click"), engagements=action("post_engagement"), reactions=action("post_reaction"), comments=action("comment"),
+                website_clicks=meta_outbound_clicks(r), engagements=action("post_engagement"), reactions=action("post_reaction"), comments=action("comment"),
                 shares=action("post"), saves=action("onsite_conversion.post_save"), video_views=action("video_view"),
             ))
         paging = data.get("paging") or {}
@@ -518,14 +519,25 @@ def _google(api, start, end, full):
         f"metrics.conversions{', metrics.interactions' if full else ''} FROM ad_group_ad "
         f"WHERE segments.date BETWEEN '{start}' AND '{end}'"
     )
+    try:
+        offsite = offsite_clicks(_google_search(api, (
+            "SELECT ad_group_ad.ad.id, segments.date, segments.click_type, metrics.clicks FROM ad_group_ad "
+            f"WHERE segments.date BETWEEN '{start}' AND '{end}'"
+        )), lambda r: (r["adGroupAd"]["ad"]["id"], r["segments"]["date"]))
+    except ValueError as exc:
+        if not refused(exc):
+            raise
+        offsite = None  # Without the click types, Studio can't say which clicks opened the website.
     result = []
     for r in _google_search(api, query):
         ad, m, campaign = r["adGroupAd"]["ad"], r.get("metrics", {}), r.get("campaign", {})
+        day = r["segments"]["date"]
         result.append(row(
-            ad["id"], r["segments"]["date"], cents(m.get("costMicros", 0), True), m.get("impressions", 0),
+            ad["id"], day, cents(m.get("costMicros", 0), True), m.get("impressions", 0),
             m.get("clicks", 0), m.get("conversions", 0), name=ad.get("name", ""),
             url=next(iter(ad.get("finalUrls") or []), ""), group_id=campaign.get("id", ""),
-            group_name=campaign.get("name", ""), website_clicks=m.get("clicks", 0),  # A click opens the final URL.
+            group_name=campaign.get("name", ""),
+            website_clicks=website_share(m.get("clicks", 0), None if offsite is None else offsite.get((ad["id"], day), 0)),
             # Google counts clicks, video views and engagements together as interactions.
             engagements=m.get("interactions", 0) if full else None,
         ))

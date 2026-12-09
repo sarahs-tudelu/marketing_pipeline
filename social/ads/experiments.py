@@ -543,13 +543,17 @@ def conclude(db, row, today):
     mature = policy.crm_through and policy.crm_through >= end + timedelta(days=policy.lag_days)
     leads = bool(mature and all(s["spend"] for s in stats) and sum(s["leads"] for s in stats) >= 4)
     rng = random.Random(row.id + str(end))
+    # Before leads mature, website clicks per impression show which arm's ads work better. Arms on a platform
+    # that doesn't say which clicks opened the website compare all clicks instead.
+    website = all(s["website_clicks"] is not None for s in stats)
+    clicks, shown = ("website_clicks", "website_impressions") if website else ("clicks", "impressions")
 
     def draw(s):
         if leads:
             return rng.gammavariate(0.5 + s["leads"], 1 / (5 + s["spend"] / 10000))
-        return rng.betavariate(1 + s["clicks"], 1 + max(0, s["impressions"] - s["clicks"]))
+        return rng.betavariate(1 + s[clicks], 1 + max(0, s[shown] - s[clicks]))
 
-    measured = all(s["impressions"] >= 100 for s in stats) if not leads else True
+    measured = all(s[shown] >= 100 for s in stats) if not leads else True
     probability = sum(draw(stats[1]) > draw(stats[0]) for _ in range(4000)) / 4000 if measured else 0.5
     # Grossly mismatched delivery cannot establish a winning style.
     balanced = min(s["spend"] for s in stats) >= 0.8 * max(1, max(s["spend"] for s in stats))
@@ -562,7 +566,8 @@ def conclude(db, row, today):
     row.status = outcome or "no_difference"
     row.result = {
         "probability": probability,
-        "metric": "qualified leads per dollar" if leads else "CTR (early indicator)",
+        "metric": "qualified leads per dollar" if leads
+        else "website click rate (early indicator)" if website else "CTR (early indicator)",
         "arms": stats,
         "through": str(end),
         "balanced": balanced,

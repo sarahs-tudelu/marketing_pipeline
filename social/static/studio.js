@@ -464,3 +464,7 @@
   window.addEventListener("hashchange", () => openPart(location.hash));
   openPart(location.hash);
 })();
+// The Ad report prints, or saves as a PDF, from the browser's own dialog.
+document.querySelectorAll("[data-print]").forEach((button) => {
+  button.addEventListener("click", () => window.print());
+});

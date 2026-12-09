@@ -34,6 +34,16 @@ def metric(day, spend, views, clicks, conversions, website_clicks=None):
     )
 
 
+def meta_outbound_clicks(row):
+    """Meta's outbound clicks: clicks on links that take people off Meta, to the website.
+
+    Meta's link clicks also count links that stay on Meta, such as lead forms, Messenger and Instant
+    Experiences. Meta leaves the field out on a day without any.
+    """
+    return sum(float(a.get("value") or 0) for a in row.get("outbound_clicks") or []
+               if a.get("action_type", "outbound_click") == "outbound_click")
+
+
 def refused(exc):
     """Whether the platform refused the request as asked, as opposed to failing to answer."""
     from .campaign_providers import CampaignRejected
@@ -203,7 +213,7 @@ class SocialAdsAPI:
                 "GET",
                 f"/{line.report_id}/insights",
                 params={
-                    "fields": "account_id,account_currency,spend,impressions,clicks,actions",
+                    "fields": "account_id,account_currency,spend,impressions,clicks,actions,outbound_clicks",
                     "time_increment": 1,
                     "use_unified_attribution_setting": "true",
                     "limit": 100,
@@ -226,8 +236,7 @@ class SocialAdsAPI:
                         r["impressions"],
                         r["clicks"],
                         actions.get("lead", actions.get("offsite_conversion.fb_pixel_lead", 0)),
-                        # Meta's link clicks: clicks on the ad's link to the website, its old "website clicks".
-                        actions.get("link_click", 0),
+                        meta_outbound_clicks(r),
                     )
                     | {
                         "saves": int(actions.get("onsite_conversion.post_save", 0)),

@@ -174,7 +174,12 @@ def performance(db, today):
     paid_lines = []
     for line in db.scalars(select(AdLine).where(AdLine.deleted_at.is_(None))):
         observed = totals(db, line, today - timedelta(days=28), today - timedelta(days=1))
+        website = observed["website_clicks"]
         observed.update(
+            # Website clicks measure how well the ads do; clicks of every kind are context.
+            website_click_rate=website / observed["website_impressions"]
+            if website is not None and observed["website_impressions"] else None,
+            cost_per_website_click_cents=observed["website_spend"] / website if website else None,
             ctr=observed["clicks"] / observed["impressions"] if observed["impressions"] else None,
             cpm_cents=1000 * observed["spend"] / observed["impressions"] if observed["impressions"] else None,
             cpc_cents=observed["spend"] / observed["clicks"] if observed["clicks"] else None,
@@ -216,6 +221,8 @@ def performance(db, today):
         field: [
             {"value": g["key"] if field == "audience" else g["name"] if g["key"] else "",
              "lines": g["lines"], "spend": g["spend"], "impressions": g["impressions"],
+             "website_clicks": g["website_clicks"], "website_click_rate": g["website_click_rate"],
+             "cost_per_website_click_cents": g["cost_per_website_click"],
              "clicks": g["clicks"], "ctr": g["ctr"], "qualified_leads": g["leads"], "qualified_cpa_cents": g["cpl"]}
             for g in groups
         ]

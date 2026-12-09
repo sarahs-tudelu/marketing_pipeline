@@ -97,12 +97,12 @@ def test_event_targeting_uses_verified_local_ids(db, sample, network, params):
         assert placement["payload"]["location_ids"] == ["101"]
 
 
-def test_experiment_stop_and_human_playbook(db, sample):
+def run_split(db, e, *arms):
+    """Report 14 matched days for an experiment's control and variant lines, then conclude it."""
     today = now().date()
-    e = db.scalar(select(AdExperiment))
     e.starts = today - timedelta(days=19)
     lines = []
-    for i in range(2):
+    for i, results in enumerate(arms):
         line = register(
             db,
             LineInput(
@@ -122,29 +122,35 @@ def test_experiment_stop_and_human_playbook(db, sample):
             line,
             e.starts,
             e.starts + timedelta(days=13),
-            [
-                dict(
-                    day=e.starts + timedelta(days=n),
-                    spend=200,
-                    impressions=1000,
-                    clicks=20 if i == 0 else 90,
-                    conversions=0,
-                )
-                for n in range(14)
-            ],
+            [dict(day=e.starts + timedelta(days=n), spend=200, impressions=1000, conversions=0, **results)
+             for n in range(14)],
         )
         lines.append(line.id)
     e.status = "running"
     e.arms = e.arms | {"control_line": lines[0], "variant_line": lines[1]}
     db.commit()
     experiments.conclude(db, e, today)
-    assert e.status == "winner" and e.result["probability"] > 0.9 and "early" in e.result["metric"]
+
+
+def test_experiment_stop_and_human_playbook(db, sample):
+    e = db.scalar(select(AdExperiment))
+    run_split(db, e, dict(clicks=20), dict(clicks=90))
+    # The platform didn't say which clicks opened the website, so all clicks are the early indicator.
+    assert e.status == "winner" and e.result["probability"] > 0.9 and e.result["metric"] == "CTR (early indicator)"
     rev = experiments.propose_playbook(db, e)
     assert rev == experiments.propose_playbook(db, e)
     assert experiments.playbook(db, e.platform) == {}
     experiments.approve_playbook(db, rev, "named-admin")
     assert experiments.playbook(db, e.platform) == {"tone": "technical"}
     assert db.get(AdPlaybook, rev.id).actor == "named-admin"
+
+
+def test_experiments_judge_early_on_website_clicks(db, sample):
+    e = db.scalar(select(AdExperiment))
+    # The variant's ads draw more clicks of every kind, but the control's send more people to the website.
+    run_split(db, e, dict(clicks=40, website_clicks=30), dict(clicks=90, website_clicks=10))
+    assert e.status == "retired" and e.result["probability"] < 0.1
+    assert e.result["metric"] == "website click rate (early indicator)"
 
 
 def test_weekly_agent_reads_shared_results_and_cannot_spend(db, settings, sample):

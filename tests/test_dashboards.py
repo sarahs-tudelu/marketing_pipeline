@@ -34,7 +34,7 @@ def specs(html):
 
 def test_overview_figures_match_the_reported_days(db, portfolio):
     state = policy(db)
-    view = insights.overview(db, state, portfolio, 28)
+    view = insights.overview(db, state, portfolio, 28, "spend")
     start, end = portfolio - timedelta(days=28), portfolio - timedelta(days=1)
     spend = db.scalar(select(func.sum(AdDay.spend)).where(AdDay.day.between(start, end)))
     leads = db.scalar(
@@ -52,7 +52,8 @@ def test_overview_figures_match_the_reported_days(db, portfolio):
     assert sum(chart["series"][1]["values"]) == linkedin and chart["series"][0]["short"] == "Meta"
     lead_view = insights.overview(db, state, portfolio, 28, "leads")
     assert sum(sum(s["values"]) for s in lead_view["performance_chart"]["series"]) == leads
-    assert view["kpis"][2]["value"] == spend / leads
+    kpis = {k["key"]: k for k in view["kpis"]}
+    assert kpis["cpl"]["value"] == spend / leads
     assert abs(sum(n["spend_share"] for n in view["networks"]) - 1) < 1e-9
     # The latest lag days are shaded: their leads may still qualify.
     band = lead_view["performance_chart"]["band"]
@@ -63,12 +64,22 @@ def test_overview_figures_match_the_reported_days(db, portfolio):
     clicked = db.scalar(select(func.sum(AdDay.website_clicks)).join(AdLine).where(
         AdLine.network == "meta", AdDay.day.between(start, end)))
     assert web[0] is None and web[-1] is not None and sum(v for v in web if v is not None) == clicked
-    assert view["kpis"][4]["key"] == "website_clicks" and view["kpis"][4]["value"] == db.scalar(
-        select(func.sum(AdDay.website_clicks)).where(AdDay.day.between(start, end)))
+    # Website clicks measure how well the ads do, so they lead the tiles and open the chart.
+    assert [k["key"] for k in view["kpis"]] == ["spend", "website_clicks", "cost_per_website_click", "leads", "cpl"]
+    website = db.scalar(select(func.sum(AdDay.website_clicks)).where(AdDay.day.between(start, end)))
+    assert kpis["website_clicks"]["value"] == website
+    # A website click's cost and rate count only the spend and impressions of days that reported them.
+    reported = (AdDay.day.between(start, end), AdDay.website_clicks.is_not(None))
+    website_spend = db.scalar(select(func.sum(AdDay.spend)).where(*reported))
+    assert website_spend < spend
+    assert kpis["cost_per_website_click"]["value"] == pytest.approx(website_spend / website)
+    assert view["current"]["website_click_rate"] == pytest.approx(
+        website / db.scalar(select(func.sum(AdDay.impressions)).where(*reported)))
+    assert insights.overview(db, state, portfolio, 28)["metric"] == "website_clicks"
     state.target_cpa_cents = 15000
     cpl = insights.overview(db, state, portfolio, 28, "cpl")["performance_chart"]
     assert cpl["refs"] == [{"label": "Target", "value": 15000}] and cpl["format"] == "money"
-    assert insights.overview(db, state, portfolio, 28, "nope")["metric"] == "spend"
+    assert insights.overview(db, state, portfolio, 28, "nope")["metric"] == "website_clicks"
     # The sample has 42 days of reporting, so there is no complete earlier 28 days to compare with.
     assert all(k["change"] is None for k in view["kpis"])
 
@@ -133,12 +144,13 @@ def test_ads_overview_page_draws_charts(db, settings, portfolio):
         script = client.get("/static/charts.js")
     assert 'id="ads-setup"' in page and "Get the optimizer ready" in page
     # The Overview keeps one chart; the month's pacing has its own tab.
-    assert page.count("data-chart") == 1 and "Spend by platform" in page and "Spend this month" not in page
-    assert "Show as table" in page and "Website clicks" in page
+    assert page.count("data-chart") == 1 and "Website clicks by platform" in page and "Spend this month" not in page
+    assert "Show as table" in page and "Cost per website click" in page and "Click-through rate" not in page.split("ads-performance")[0]
+    assert 'href="/admin/ads?tab=report&amp;days=28"' in page
     assert monthly.count("data-chart") == 1 and "Spend this month" in monthly and "$4,000.00" in monthly
     charts = specs(page) + specs(monthly)
     assert {c["kind"] for c in charts} == {"lines"} and all(len(c["labels"]) for c in charts)
-    assert re.search(r'href="/admin/ads\?tab=overview&amp;metric=spend&amp;days=7" aria-current="true"', week)
+    assert re.search(r'href="/admin/ads\?tab=overview&amp;metric=website_clicks&amp;days=7" aria-current="true"', week)
     assert "data-chart" not in budgets
     assert script.status_code == 200 and "data-chart" in script.text
     assert re.search(r'src="/static/charts\.js\?v=\w+"', page)
@@ -197,7 +209,11 @@ def test_campaign_detail_follows_one_line_day_by_day(db, portfolio):
     assert view["spend_chart"]["refs"] == [{"label": "Daily budget now", "value": line.daily_cents}]
     # Conversions are drawn as running totals, ending at the period's figures.
     platform, crm, qualified = view["conversions_chart"]["series"]
-    assert platform["values"][-1] == kpis["conversions"]["value"] == view["current"]["conversions"]
+    assert platform["values"][-1] == view["current"]["conversions"]
+    website = db.scalar(select(func.sum(AdDay.website_clicks)).where(
+        AdDay.line_id == line.id, AdDay.day.between(end - timedelta(days=6), end)))
+    assert kpis["website_clicks"]["value"] == website == sum(view["website_chart"]["series"][0]["values"])
+    assert kpis["cost_per_website_click"]["value"] == pytest.approx(spend / website)
     assert qualified["values"][-1] == kpis["leads"]["value"] and crm["values"][-1] == view["current"]["crm_leads"]
     assert all(a <= b for a, b in zip(platform["values"], platform["values"][1:]))
     state.crm_through = end - timedelta(days=2)  # Days the CRM doesn't cover yet stay blank.
@@ -214,7 +230,8 @@ def test_ad_campaigns_tab_lists_lines_and_opens_one(db, settings, portfolio):
     assert "<h1>Ad campaigns</h1>" in page and "Results by ad campaign" in page and "All ad campaigns" in page
     assert f'href="/admin/ads?tab=campaigns&amp;line={line.id}&amp;days=28#ads-campaign"' in page
     assert "CRM leads through" in page and "Awaiting CRM import" not in page and "data-chart" not in page
-    assert 'id="ads-campaign"' in detail and detail.count("data-chart") == 2 and 'class="selected"' in detail
+    assert 'id="ads-campaign"' in detail and detail.count("data-chart") == 3 and 'class="selected"' in detail
+    assert "Daily website clicks" in detail and "Cost per website click" in detail
     assert "Daily budget now" in detail and "Studio ads on this line" in detail
     assert f'href="/admin/ads?tab=campaigns&amp;line={line.id}&amp;days=7" aria-current="true"' in detail
     assert 'id="ads-campaign"' not in missing and "Results by ad campaign" in missing
