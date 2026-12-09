@@ -19,6 +19,7 @@ from social.db import now, sessions
 from social.facts import content_digest
 from social.models import (
     Account,
+    CheckResult,
     Control,
     Engagement,
     FactSheet,
@@ -498,6 +499,39 @@ def test_held_rewrite_leaves_organic_source_and_budget_intact(db, settings, post
         queue = client.get("/admin/ads?tab=pending").text
         assert f'href="{review_url}">Needs a correction</a>' in queue
         assert f'action="/forms/posts/{paid.id}/rewrite?source=media-queue"' in client.get(review_url).text
+
+
+def test_a_paid_review_hold_says_why_in_the_queue_and_on_the_post(db, settings, post, assets, setup, monkeypatch):
+    setup("facebook")
+    similar = CheckResult(post_id=post.id, run_id="paid", name="duplicates", passed=False,
+                          details={"maximum": 0.97, "cross_platform_identical": False})
+    monkeypatch.setattr(creative, "evaluate", lambda *args, **kwargs: ([similar], assets))
+    api = Advertiser("facebook")
+    [job] = worker(db, settings, monkeypatch, api)
+    assert job.status == "held" and not api.writes
+    assert job.detail == ("The paid-use review held this ad. The caption is too similar to another recent post. "
+                          "97% similar to a recent post.")
+    settings.admin_username, settings.admin_password = "operator", SecretStr("test-password")
+    with TestClient(create_app(settings)) as client:
+        client.auth = ("operator", "test-password")
+        assert job.detail in client.get("/admin/ads?tab=pending").text
+        page = client.get(f"/posts/{post.id}").text
+        assert "Why the paid review held this ad" in page and "97% similar to a recent post." in page
+        assert "Recheck after correction</a> in the promotion queue" in page
+
+
+def test_an_unexpected_error_says_what_stopped_the_promotion(db, settings, post, setup, monkeypatch):
+    setup("facebook")
+
+    def broken(*args, **kwargs):
+        raise KeyError("digest")
+
+    monkeypatch.setattr(creative, "review", broken)
+    for _ in range(5):
+        [job] = worker(db, settings, monkeypatch, Advertiser("facebook"))
+        job.next_attempt = now()
+        db.commit()
+    assert job.status == "held" and job.detail.startswith("An unexpected error stopped the promotion (KeyError).")
 
 
 def test_paid_caption_is_written_for_the_audience_its_line_targets(db, settings, post, setup, monkeypatch):

@@ -65,6 +65,20 @@ CHECKS = {
         "Live posting isn't ready: it needs live AI mode and facts and media that aren't demo-only.",
         "recheck",
     ),
+    "console_ad_format": ("The ad text doesn't fit the advertising console's fields.", "caption"),
+    "paid_media": ("The media can't be used in a paid ad.", "media"),
+}
+# The paid-use review's own checks (social/ads/creative.py paid_checks), and a change found mid-review.
+PAID_CHECKS = {
+    "simulation_only": "This post, or the post it was made from, is marked for internal use only.",
+    "deleted_post": "The post was deleted.",
+    "missing_source_media": "Media this ad was made from is missing from the asset library.",
+    "paid_media_rights": "A photo or video was removed, is marked not public, or its rights have expired.",
+    "business_audio_license": "The soundtrack isn't licensed for business use in ads.",
+    "event_eligibility": "The event this line advertises isn't confirmed or has ended, or the post isn't an ad draft.",
+    "event_affiliation": "The ad names the event or implies an official partnership with it.",
+    "unverified_booth": "The ad gives a booth number that no approved fact confirms.",
+    "content_changed": "The ad's caption or media changed while it was being reviewed. Recheck it.",
 }
 FIXES = {
     "caption": "Write a new caption, or edit the current one.",
@@ -112,8 +126,21 @@ def check_details(check):
     if d.get("error_type"):
         return [f"The check couldn't run: {d.get('reason') or 'unknown error'}"]
     out = []
+    if check.name == "model_review":
+        # What the reviewer objected to, without its praise for the parts that passed.
+        out += [f"Unsupported: {claim}" for claim in d.get("unsupported_claims", [])]
+        for part in d.get("part_checks", []):
+            if isinstance(part, dict) and part.get("supported") is False:
+                why = " ".join(part.get("reasons") or []) or "Its cited facts don't support it."
+                out.append(f"Paragraph {int(part.get('part_index') or 0) + 1}: {why}")
+        if unconfirmed(check):
+            out.append("It didn't return a verdict with matching citations for every paragraph. Rechecking "
+                       "asks it again.")
+        if out:
+            return [_short(x) for x in dict.fromkeys(out)][:6]
     review = d.get("review") if isinstance(d.get("review"), dict) else {}
-    for item in [*d.get("reasons", []), *review.get("reasons", []), *d.get("errors", [])]:
+    errors = [PAID_CHECKS.get(e, e) if check.name == "paid_media" else e for e in d.get("errors", [])]
+    for item in [*d.get("reasons", []), *review.get("reasons", []), *errors]:
         out.append(item.get("reason", "") if isinstance(item, dict) else item)
     for claim in [*d.get("unsupported_claims", []), *review.get("unsupported_claims", [])]:
         out.append(f"Unsupported: {claim}")
@@ -137,6 +164,28 @@ def check_details(check):
     if d.get("missing_customer_permission"):
         out.append("Customer media needs a recorded permission.")
     return [_short(x) for x in dict.fromkeys(x for x in out if x)][:6]
+
+
+def unconfirmed(check):
+    """A caption review that objected to nothing but didn't confirm every paragraph's citations."""
+    d = check.details or {}
+    return (check.name == "model_review" and d.get("complete_citation_review") is False
+            and not d.get("unsupported_claims")
+            and not any(isinstance(p, dict) and p.get("supported") is False for p in d.get("part_checks", [])))
+
+
+def check_title(name, check=None):
+    if check is not None and unconfirmed(check):
+        return "The caption reviewer couldn't confirm every paragraph against its cited facts."
+    return CHECKS.get(name, (name.replace("_", " ").capitalize() + " failed.", "recheck"))[0]
+
+
+def paid_review_reasons(checks, paid_failed):
+    """Why the paid-use review held an ad, in words: each failed check with what it found."""
+    reasons = [
+        " ".join([check_title(c.name, c), *check_details(c)[:2]]) for c in checks if not c.passed
+    ] + [PAID_CHECKS.get(name, name.replace("_", " ").capitalize() + ".") for name in paid_failed]
+    return [_short(r, 400) for r in reasons]
 
 
 def held_reason(db, post):
@@ -169,9 +218,7 @@ def held_reason(db, post):
             .order_by(CheckResult.id)
         ).all()
         for check in failed:
-            title, fix = CHECKS.get(
-                check.name, (check.name.replace("_", " ").capitalize() + " failed.", "recheck")
-            )
+            title, fix = check_title(check.name, check), CHECKS.get(check.name, ("", "recheck"))[1]
             details = check_details(check)
             if details and details[0].startswith("The check couldn't run"):
                 fix = "recheck"

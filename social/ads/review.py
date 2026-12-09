@@ -3,18 +3,19 @@
 from calendar import monthrange
 from collections import defaultdict
 from datetime import datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 from sqlalchemy import func, select
 
 from .. import convention_sources, conventions
 from ..db import now
-from ..models import ConventionFlight
+from ..models import ConventionFlight, MediaCampaign
 from .allocation import fresh, monday, recently_edited, tracking_flags
 from .data import Input, audit, locked_policy, policy
 from .models import AdDay, AdDecision, AdExperiment, AdLine, AdReport
 from .platforms import AD_PLATFORMS
+from .review_view import line_label
 
 Note = Annotated[str, Field(min_length=1, max_length=600)]
 
@@ -35,8 +36,18 @@ class ConventionPriority(Input):
     rationale: Note
 
 
+class Recommendation(Input):
+    """One thing the review recommends someone do, kept apart from the summary so it can be acted on."""
+
+    kind: Literal["budget", "experiment", "targeting", "creative", "convention", "tracking", "other"]
+    action: Annotated[str, Field(min_length=1, max_length=200)]
+    why: Note
+    entity_id: str = Field(default="", max_length=100)
+
+
 class ReviewInput(Input):
     text: str = Field(min_length=1, max_length=2400)
+    recommendations: list[Recommendation] = Field(default_factory=list, max_length=20)
     selected_decision_ids: list[str] = Field(default_factory=list, max_length=250)
     assumptions: list[Note] = Field(default_factory=list, max_length=30)
     watchlist: list[WatchItem] = Field(default_factory=list, max_length=50)
@@ -150,6 +161,7 @@ def allocation_plan(db, today):
     }
     limits["target_cpa_cents"] = row.data.get("target_cpa_cents") if row else None
     actions, by_network = [], defaultdict(lambda: defaultdict(int))
+    campaign_names = {c.id: c.name for c in db.scalars(select(MediaCampaign))}
     for decision, line in db.execute(
         select(AdDecision, AdLine)
         .join(AdLine)
@@ -167,6 +179,8 @@ def allocation_plan(db, today):
             {
                 "decision_id": decision.id,
                 "entity_id": line.id,
+                # How people know the line in Studio. The review names lines this way, not by ID.
+                "line": line_label(line, campaign_names),
                 "campaign_ids": line.campaign_ids,
                 "platform": line.platform,
                 "network": line.network,

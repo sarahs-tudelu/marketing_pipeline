@@ -33,3 +33,11 @@
   <small class="muted">{{ 'Run automated checks rechecks this content without changing it. User-created posts then wait for human approval.' if post.caption else 'This post has no caption yet, so it can\'t be rechecked until one is written.' }}</small>
 </section>
 {% endif %}
+{% if paid_holds %}
+<section id="paid-hold"><h2>Why the paid review held this ad</h2>
+  <ul class="held-problems">{% for h in paid_holds %}
+    <li><b>{{ (h.line.platform|ad_platform ~ ' · reporting ID ' ~ h.line.report_id) if h.line else 'Removed advertising line' }}</b>{% for r in h.reasons %}<span>{{ r }}</span>{% endfor %}
+      <small>{% if h.promotion %}Correct the cause, then select <a href="/admin/ads?tab=pending#ads-pending">Recheck after correction</a> in the promotion queue.{% else %}Correct the cause, then review it again under <a href="/admin/ads?tab=creative">Ad drafts</a>.{% endif %} A check that couldn't run usually passes when it runs again.</small></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}

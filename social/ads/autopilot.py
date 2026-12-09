@@ -122,8 +122,7 @@ def arm_creative(db, settings, client, line, post, arm):
     if row.status == "pending":
         creative.review(db, settings, row, ACTOR)
     if row.status == "held":
-        raise Waiting(f"The {arm} arm's ad didn't pass its paid-use review "
-                      f"({', '.join(row.evidence.get('failed') or [])}). Correct it under Ad drafts.")
+        raise Waiting(f"{arm.capitalize()} arm: {creative.held_message(row)} Correct it under Ad drafts.")
     if row.status == "reviewed" and not row.remote_id:
         try:
             creative.deliver(db, settings, row, AdsAPI(db, settings, line, client), ACTOR)

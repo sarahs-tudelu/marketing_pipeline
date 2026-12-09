@@ -128,8 +128,10 @@ def post_context(db, settings, post, *, editor):
     context = {"post": post, "posting_assets": [asset for asset in assets if asset is not None]}
     if editor:
         return context
-    from .ads import console
+    from .ads import console, creative
 
+    # A paid review holds the ad, not the post, so the post can be approved while its ad waits.
+    context["paid_holds"] = creative.paid_holds(db, post)
     if post.ad_only and post.platform in console.CONSOLES:
         context["console_ad"] = console.material(db, post, assets)
     if post.status == "awaiting_review":

@@ -354,8 +354,9 @@ def paid_copy(db, settings, source, rule, job):
     if post.status == "draft":
         reader = AUDIENCES.get(post.style_tags.get("audience"))
         generate(db, settings, post, previous_caption=source.caption, revision_request=(
-            "Write a distinct paid caption for someone new to the brand. Use the published caption as context. "
-            "Keep the approved facts and disclosures, choose a specific benefit and a suitable call to action. "
+            "Write fresh paid copy for someone new to the brand, using the published caption only as context, "
+            "not as wording to keep. Start from what the media shows, let one specific approved benefit explain "
+            "why it's worth a click, and end with one friendly next step. "
             + (f"This ad's targeting reaches {reader['who']}: write for them, following "
                "style_brief.approach.audience and style_brief.approach.emphasis. " if reader else "")
             + rule.copy_brief
@@ -534,7 +535,7 @@ def advance(db, settings, job, client):
     if row.status != "reviewed":
         creative.review(db, settings, row, ACTOR)
     if row.status != "reviewed":
-        raise PromotionHeld("Paid review held this creative: " + ", ".join(row.evidence.get("failed", [])))
+        raise PromotionHeld(creative.held_message(row))
     api = AdsAPI(db, settings, line, client)
     if line.platform in PAID_ONLY:
         try:
@@ -628,7 +629,9 @@ def tick(factory, settings):
                         continue
                     job.attempts += 1
                     event("post_promotion_failed", promotion_id=job.id, attempt=job.attempts, error_type=type(exc).__name__)
-                    detail = str(exc) if isinstance(exc, ValueError) else "Promotion could not complete. Check the worker log."
+                    detail = (str(exc) if isinstance(exc, ValueError) else "") or (
+                        f"An unexpected error stopped the promotion ({type(exc).__name__}). Recheck to try "
+                        "again; if it stops again, the worker log has the details.")
                     if job.attempts >= 5 or isinstance(exc, (PromotionHeld, DuplicatePlacement, linkedin.LinkedInPlacementError)):
                         result(db, job, "held", detail)
                     else:

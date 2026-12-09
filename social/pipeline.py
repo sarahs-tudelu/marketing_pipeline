@@ -217,13 +217,14 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
     }
     if post.ad_only:
         from .ads.console import SEARCH
-        from .ads.experiments import copy_style, writer_brief
+        from .ads.experiments import AD_VOICE, copy_style, writer_brief
         from .providers import PAID_DESTINATION
 
         # Ad copy follows its own brief: rotating styles, the approved playbook and any experiment's
-        # direction, within the ad format's limits.
+        # direction, within the ad format's limits. It keeps the organic voice settings alongside them.
         context["content_destination"] = PAID_DESTINATION
-        context["style_brief"] = {"variant": variant} | writer_brief(copy_style(db, post))
+        voice = {k: context["style_brief"][k] for k in AD_VOICE}
+        context["style_brief"] = {"variant": variant, "voice": voice} | writer_brief(copy_style(db, post))
         context["ad_format"] = {
             "primary_text_limit": profile.ad_max_length or profile.max_length,
             "shown_before_more": profile.ad_preview_length,

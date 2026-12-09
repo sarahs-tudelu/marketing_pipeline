@@ -11,8 +11,9 @@ from ..delivery_privacy import requires_simulation
 from ..facts import Facts, active, content_digest
 from ..gate import evaluate
 from ..lifecycle import lock_post
-from ..models import Account, Control, FactSheet, MediaCampaign, MediaJob, Post, PostAvailability
+from ..models import Account, CheckResult, Control, FactSheet, MediaCampaign, MediaJob, Post, PostAvailability
 from ..monitoring import alert
+from ..recovery import paid_review_reasons
 from ..storage import load_assets
 from . import linkedin, meta_promotions
 from .audiences import AUDIENCES, listed, readers
@@ -302,16 +303,72 @@ def review(db, settings, row, actor):
         raise ValueError("This creative already has a delivery attempt.")
     if not p.ad_only and not eligible(db, p, now(), require_cta=not row.evidence.get("automatic_promotion")):
         raise ValueError("Post rights, offer or availability changed.")
-    checks, assets = evaluate(db, settings, p, live=settings.ai_mode == "live")
+    live = settings.ai_mode == "live"
+    assets = load_assets(db, p.asset_ids)
+    checks = recent_checks(db, p, assets, live)
+    reused = checks is not None
+    if not reused:
+        checks, assets = evaluate(db, settings, p, live=live)
     failed = [c.name for c in checks if not c.passed]
-    failed.extend(paid_checks(db, p, db.get(AdLine, row.line_id), assets))
+    paid = paid_checks(db, p, db.get(AdLine, row.line_id), assets)
     if content_digest(p, assets) != row.evidence["digest"]:
-        failed.append("content_changed")
+        paid.append("content_changed")
+    failed.extend(paid)
     row.status = "held" if failed else "reviewed"
-    row.evidence = row.evidence | {"reviewed_by": actor, "failed": failed, "review_mode": settings.ai_mode}
-    audit(db, actor, "creative_review", row.id, {"failed": failed})
+    row.evidence = row.evidence | {
+        "reviewed_by": actor, "failed": failed, "reasons": paid_review_reasons(checks, paid),
+        "review_mode": settings.ai_mode, "checks_reused": reused,
+    }
+    audit(db, actor, "creative_review", row.id, {"failed": failed, "checks_reused": reused})
     db.commit()
     return row
+
+
+def hold_reasons(row):
+    """Why the paid review held this ad, in words. Reviews before reasons were saved give each check's title."""
+    from ..recovery import PAID_CHECKS, check_title
+
+    return row.evidence.get("reasons") or [
+        PAID_CHECKS.get(name) or check_title(name) for name in row.evidence.get("failed", [])]
+
+
+def held_message(row):
+    """The hold in one message, for the promotion queue and the experiment log."""
+    return ("The paid-use review held this ad. " + " ".join(
+        r if r.endswith((".", "?", "!", "…")) else r + "." for r in hold_reasons(row)))[:500]
+
+
+def paid_holds(db, post):
+    """This post's ads that the paid-use review is holding, with why, for the post page."""
+    rows = db.scalars(select(AdCreative).where(AdCreative.post_id == post.id, AdCreative.status == "held")
+                      .order_by(AdCreative.id)).all()
+    return [{"line": db.get(AdLine, row.line_id), "reasons": hold_reasons(row),
+             "promotion": bool(row.evidence.get("automatic_promotion"))} for row in rows]
+
+
+# How long the checks Studio ran on an approved ad draft stand in for the paid review's own.
+RECENT_CHECKS = timedelta(hours=1)
+
+
+def recent_checks(db, p, assets, live):
+    """The passing checks Studio has just run on this unchanged ad draft, or None.
+
+    Studio checks a paid draft (caption review, visual and audio checks included) when it writes it, and
+    the paid review runs straight after. Asking the AI reviewers the same question twice only adds a
+    second chance of a different answer, so an ad held by the second run would pass on a recheck with
+    nothing changed. The paid review's own checks and the content digest still run every time.
+    """
+    if not p.ad_only or p.status != "approved" or None in assets or p.approved_digest != content_digest(p, assets):
+        return None
+    run = db.scalar(select(CheckResult.run_id).where(CheckResult.post_id == p.id)
+                    .order_by(CheckResult.id.desc()).limit(1))
+    checks = db.scalars(select(CheckResult).where(CheckResult.post_id == p.id, CheckResult.run_id == run)).all()
+    names = {c.name for c in checks}
+    ready = next((c for c in checks if c.name == "live_readiness"), None)
+    if (not ready or (ready.details or {}).get("live") is not live or not {"model_review", "vision_review"} <= names
+            or not all(c.passed for c in checks) or min(c.created_at for c in checks) < now() - RECENT_CHECKS):
+        return None
+    return checks
 
 
 def paid_checks(db, p, line, assets):

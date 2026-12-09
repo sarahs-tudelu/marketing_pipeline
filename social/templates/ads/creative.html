@@ -35,7 +35,7 @@
   {% if ads.creatives %}<h3>Creatives</h3><div class="ads-table"><table><thead><tr><th>Creative</th><th>Line</th><th>Status</th><th>Next step</th></tr></thead><tbody>
   {% for c, post_status in ads.creatives %}{% set line = lines_by_id.get(c.line_id) %}{% set meta_core = line and line.network == 'meta' and line.pool == 'core' %}{% set manual_meta = meta_core and settings.meta_promotions_enabled and settings.auth_mode != 'dev' %}
   <tr><td><a href="/posts/{{ c.post_id }}?source=ad-creative">{{ 'Ad-only draft' if c.evidence.origin == 'dark' else 'Organic post' }}</a><small>{{ c.id }}</small></td><td>{{ line_name(line) }}</td>
-    <td>{{ creative_status(c) }}{% if c.evidence.failed %}<small class="error">Failed: {{ c.evidence.failed|join(', ') }}</small>{% endif %}
+    <td>{{ creative_status(c) }}{% if c.evidence.failed %}<small class="error">{% if c.evidence.reasons %}{{ c.evidence.reasons|join(' ') }}{% else %}Failed: {{ c.evidence.failed|join(', ')|replace('_', ' ') }}{% endif %}</small>{% endif %}
       {% if meta_core and c.evidence.delivery_state %}<small>Meta delivery · {{ c.evidence.delivery_state|replace('_',' ')|lower }}</small>
       {% elif meta_core and c.status == 'reviewed' and c.evidence.meta_video %}<small>Video uploaded to Meta. Prepare the ad again to check processing.</small>{% endif %}</td>
     <td><div class="ads-buttons">{% if post_status in studio_review_states and c.status in ['pending','held','reviewed'] %}<a href="{{ studio_review_url(c.post_id) }}">Review in Social Studio</a>

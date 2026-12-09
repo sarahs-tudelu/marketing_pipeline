@@ -335,6 +335,13 @@ section>.ads-lead{margin:-12px 0 18px}
 .ads-list{margin:8px 0 16px;padding-left:20px;line-height:1.6}
 .ads-list li{margin:4px 0}
 .banner .ads-list{flex-basis:100%;margin:0}
+.review-analysis p{margin:0 0 10px;max-width:75ch;line-height:1.6}
+.review-recs{margin:8px 0 16px;padding:0;list-style:none;display:grid;gap:10px}
+.review-recs>li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius-sm)}
+.review-recs>li>.status{justify-self:start}
+.review-recs div>span,.review-recs small{display:block;margin-top:2px;color:var(--ink-soft)}
+.review-recs p{margin:6px 0 0;max-width:75ch;line-height:1.55;overflow-wrap:anywhere}
+@media (max-width:640px){.review-recs>li{grid-template-columns:1fr}}
 .ads-terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 32px;margin:0}
 .ads-terms div{padding:12px 0;border-bottom:1px solid var(--divider)}
 .ads-terms dt{font-weight:600;font-size:14px}

@@ -53,7 +53,7 @@
 
 <section id="ads-review" aria-labelledby="ads-review-title">
   <div class="section-head"><div><h2 id="ads-review-title">Weekly review and data health</h2>
-    <details class="inline-help"><summary>How the weekly review works</summary><p>Checks that the numbers can be trusted, then summarizes the week. With <code>ADS_AGENT_ENABLED</code> and live AI, a Claude agent follows the allocation instructions and selects the proposals the worker may apply. It also flags lines to watch and conventions worth a flight. Without it, the planner writes a short summary and selects nothing.</p></details></div>
+    <details class="inline-help"><summary>How the weekly review works</summary><p>Checks that the numbers can be trusted, then summarizes the week. With <code>ADS_AGENT_ENABLED</code> and live AI, a Claude agent follows the allocation instructions, selects the proposals the worker may apply and lists what it recommends you do, under Recommendations. Without it, the planner writes a short summary and selects nothing.</p></details></div>
     {{ button('report','Run weekly analysis') }}</div>
   {% set h = health_states.get(plan.data_health.status, (plan.data_health.status, '')) %}
   <div class="ads-facts">
@@ -67,7 +67,10 @@
     {% for issue in plan.data_health.issues %}<li><b>{{ networks.get(issue.platform, issue.platform|ad_platform) }}</b>: {{ issue.issue }}</li>{% endfor %}
     {% for line_id in pace.lines_above_twice_current_daily_budget %}{% set l = lines_by_id.get(line_id) %}<li><b>{{ l.platform|ad_platform if l else line_id }}{% if l %} · {{ l.report_id }}{% endif %}</b>: spent more than twice its daily budget yesterday.</li>{% endfor %}
   </ul>{% endif %}
-  {% if ads.report and ads.report.narrative %}<details><summary>Weekly analysis</summary><p class="idea-quote">{{ ads.report.narrative }}</p></details>{% endif %}
+  {% set wk = ads.weekly %}
+  {% if wk and wk.analysis %}<div class="review-analysis"><h3>Weekly analysis</h3>
+    {% for b in wk.analysis %}{% if b.kind == 'list' %}<ul class="ads-list">{% for item in b['items'] %}<li>{{ item }}</li>{% endfor %}</ul>{% else %}<p>{{ b.text }}</p>{% endif %}{% endfor %}
+  </div>{% endif %}
   {% if review and review.allocation_summary %}
   <h3>Budget shares by network · 28 mature days</h3>
   <div class="ads-table"><table><thead><tr><th>Network</th><th>Share of spend</th><th>Share of qualified leads</th><th>Budget share now</th><th>{{ 'Share after selected changes' if review.review_mode == 'agent' else 'Proposed budget share' }}</th><th>CRM leads per platform conversion</th></tr></thead><tbody>
@@ -75,11 +78,28 @@
   </tbody></table></div>
   <details><summary>Reading network shares</summary><p>Shares cover the 28 mature days. A network whose share of leads is larger than its share of spend brings in leads more cheaply than average. A sudden change in CRM leads per platform conversion often means tracking broke rather than performance changed.</p></details>
   {% endif %}
-  {% if review %}
-  {% if review.watchlist %}<h3>Watchlist</h3><ul class="ads-list">{% for item in review.watchlist %}{% set l = lines_by_id.get(item.entity_id) %}<li><b>{{ (l.platform|ad_platform ~ ' · ' ~ l.report_id) if l else item.entity_id }}</b>: {{ item.reason }}</li>{% endfor %}</ul>{% endif %}
-  {% if review.convention_priorities %}<h3>Conventions worth a flight</h3><ul class="ads-list">{% for item in review.convention_priorities %}<li><a href="/admin/conventions?event={{ item.event_id|urlencode }}">Review {{ item.event_id }}</a>: {{ item.rationale }}</li>{% endfor %}</ul>{% endif %}
-  {% if review.creative_briefs %}<h3>Creative briefs</h3><ul class="ads-list">{% for item in review.creative_briefs %}<li><b>{{ item.ad_set_id }}</b>: {{ item.brief }}<small>Based on {{ item.based_on }}</small></li>{% endfor %}</ul>{% endif %}
-  {% if review.assumptions %}<details><summary>Review assumptions</summary><ul class="ads-list">{% for item in review.assumptions %}<li>{{ item }}</li>{% endfor %}</ul></details>{% endif %}
-  <details><summary>Full review record (JSON)</summary><pre>{{ review|tojson(indent=2) }}</pre></details>
-  {% else %}<p class="muted">Run the weekly analysis to check data health and summarize this week's proposals.</p>{% endif %}
+  {% if wk and wk.watch %}<h3>Lines to watch</h3><ul class="ads-list">{% for item in wk.watch %}<li><b>{{ item.name }}</b>: {{ item.reason }}</li>{% endfor %}</ul>{% endif %}
+  {% if not review %}<p class="muted">Run the weekly analysis to check data health and summarize this week's proposals.</p>{% endif %}
 </section>
+
+{% if wk and review %}
+<section id="ads-recommendations" aria-labelledby="ads-recommendations-title">
+  <div class="section-head"><div><h2 id="ads-recommendations-title">Recommendations</h2>
+    <details class="inline-help"><summary>What these are</summary><p>What the weekly review recommends you do or decide, kept apart from its analysis. A budget change it selected is applied from the allocation table above: by you, or by the worker where the rollout allows it.</p></details></div></div>
+  {% if wk.recommendations %}<ol class="review-recs">{% for r in wk.recommendations %}<li>
+    <span class="status {{ 'awaiting_review' if r.kind == 'budget' }}">{{ r.label }}</span>
+    <div><b>{{ r.title }}</b>{% if r.kind == 'budget' %}<span>{{ money(r.before) }} → {{ money(r.after) }} a day · {{ decision_states.get(r.status, (r.status, ''))[0] }}</span>{% endif %}
+      {% if r.detail %}<p>{{ r.detail }}</p>{% endif %}
+      {% if r.note or r.href %}<small>{{ r.note }}{% if r.note and r.href %} · {% endif %}{% if r.href %}<a href="{{ r.href }}">{{ 'See the proposal' if r.kind == 'budget' else 'Open' }}</a>{% endif %}</small>{% endif %}</div>
+  </li>{% endfor %}</ol>
+  {% else %}<p class="muted">{{ 'The review recommends nothing new this week.' if wk.mode == 'agent' else 'The planner makes no recommendations. Turn on the review agent for them.' }}</p>{% endif %}
+  {% if wk.waiting %}<h3>Waiting for a person</h3><ul class="ads-list">{% for w in wk.waiting %}<li><a href="{{ w.href }}">{{ w.count }} {{ w.text }}</a></li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section id="ads-review-record" aria-labelledby="ads-review-record-title">
+  <details><summary id="ads-review-record-title">Behind this review: assumptions and the full record</summary>
+    {% if wk.assumptions %}<h3>Assumptions</h3><ul class="ads-list">{% for item in wk.assumptions %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+    <details><summary>Full record (JSON, for troubleshooting)</summary><pre>{{ review|tojson(indent=2) }}</pre></details>
+  </details>
+</section>
+{% endif %}

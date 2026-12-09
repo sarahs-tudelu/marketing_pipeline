@@ -9,11 +9,12 @@ linkedin:
   ad_preview_length: 150
   # How paid ad text reads on this network; only the ad writer sees it (docs/ad-copy-guidelines.md).
   ad_guidance: >-
-    People at work: architects, designers, contractors, developers and facility teams. Open with the
-    project decision or problem the product answers (an entrance, an opening, a room that has to change
-    use), then name Tudelu and the product and give one approved fact that matters to someone specifying
-    or building it. Confident, plain and specific; no emoji, exclamation marks or consumer lifestyle
-    language. There is no headline, so the first 150 characters carry the hook, Tudelu and the product.
+    People at work: architects, designers, contractors, developers and facility teams. Open on the
+    project the media shows, or the design decision or problem the product answers (an entrance, an
+    opening, a room that has to change use), then name Tudelu and the product and give one approved fact
+    that matters to someone specifying or building it. Warm, confident and specific, like a designer
+    talking about a project they're proud of with a peer; no emoji or hype. There is no headline, so the
+    first 150 characters carry the hook, Tudelu and the product.
 instagram:
   image_height: 1350
   video_width: 720

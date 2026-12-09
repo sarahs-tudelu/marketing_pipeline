@@ -42,7 +42,7 @@ AD_COPY = {
     },
     "tone": {
         "warm": "warm and inviting",
-        "confident": "confident and direct",
+        "confident": "confident and direct, still warm and human",
         "plain": "plain and clear",
         "technical": "precise and practical, for professionals",
         "light humor": "light, friendly humor",
@@ -68,16 +68,20 @@ AD_COPY = {
 }
 # Each Studio ad draft tries a different combination, so ad results can be compared by style.
 # The audience is the one the ad's line targets, and the emphasis follows the audience unless an
-# experiment or the playbook sets it.
+# experiment or the playbook sets it. Ads start in the warm voice; plain, technical and humorous
+# tones are left to experiments and the approved playbook.
 ROTATED = ("angle", "hook", "tone", "length", "cta")
 ROTATION = {
     "angle": list(AD_COPY["angle"]),
     "hook": list(AD_COPY["hook"]),
-    "tone": ["warm", "confident", "plain"],
+    "tone": ["warm", "confident"],
     "length": list(AD_COPY["length"]),
     "cta": ["invitation", "explore", "talk", "see"],
 }
 COPY_FIELDS = set(AD_COPY) | {"copy_brief"}
+# The organic caption's voice settings an ad keeps: how it opens, its rhythm and punctuation, and a
+# detail to dwell on (style_brief.voice). The organic shape (structure) stays out; length shapes an ad.
+AD_VOICE = ("opening", "rhythm", "punctuation", "focus")
 
 
 def copy_style(db, post):
@@ -430,7 +434,7 @@ def request_variants(db, settings, row):
     db.commit()
     request = (
         "Write this experiment arm's ad copy from its style_brief, for the audience and emphasis it names. "
-        "Lead with the approved facts that matter most to that reader. For context, the source caption: "
+        "Choose the approved facts that matter most to that reader. For context, the source caption: "
         if tailored(row)
         else "Write this experiment arm's ad copy from its style_brief. Retain the "
         "control message and cited facts from this source caption: "

@@ -28,6 +28,7 @@ from . import (
     jobs,
     line_status,
     research,
+    review_view,
     switches,
     targeting,
 )
@@ -326,6 +327,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "lines": lines,
         "decisions": db.scalars(select(AdDecision).where(AdDecision.line_id.in_(registered)).order_by(AdDecision.week.desc()).limit(100)).all(),
         "report": report,
+        # The latest weekly review in words: its analysis, and its recommendations apart from it.
+        "weekly": review_view.view(db, report) if tab == "budgets" else None,
         "events": db.scalars(
             select(AdEvent).where(AdEvent.ends >= today).order_by(AdEvent.starts).limit(100)
         ).all() if tab == "events" else [],

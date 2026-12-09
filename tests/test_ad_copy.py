@@ -69,6 +69,9 @@ def test_ad_copy_has_its_own_brief_and_no_hashtags_or_links(db, settings, assets
     assert approach["audience"] == {"value": "general", "means": experiments.AD_COPY["audience"]["general"]}
     assert approach["angle"]["value"] in experiments.AD_COPY["angle"]
     assert "structure" not in context["style_brief"]
+    # The organic voice settings come along, beside the ad settings.
+    assert set(context["style_brief"]["voice"]) == set(experiments.AD_VOICE)
+    assert all(context["style_brief"]["voice"].values())
     # The ad records the approach it was written with, so results can be compared by style.
     assert all(post.style_tags[dim] == approach[dim]["value"] for dim in approach)
     assert post.status == "generated" and headline(post.parts)
@@ -110,6 +113,21 @@ def test_ad_styles_rotate_then_follow_the_playbook_and_the_post(db, monkeypatch)
     brief = experiments.writer_brief(chosen | {"hook": "a riddle"})
     assert brief["approach"]["hook"] == {"value": "a riddle", "means": "a riddle"}
     assert brief["copy_brief"] == "Name the product."
+
+
+def test_ads_start_in_the_warm_voice_and_leave_plainer_tones_to_experiments(db, monkeypatch, settings):
+    from social.ai.claude import VOICE_EXAMPLE
+
+    assert "VOICE. Sound like a designer who loves this project" in AD_COPY_INSTRUCTIONS
+    assert VOICE_EXAMPLE in AD_COPY_INSTRUCTIONS and "style_brief.voice" in AD_COPY_INSTRUCTIONS
+    assert "START FROM THE MEDIA" in AD_COPY_INSTRUCTIONS and "need not describe" not in AD_COPY_INSTRUCTIONS
+    # Plain and technical tones stay available to experiments and the playbook, not the rotation.
+    assert set(experiments.ROTATION["tone"]) == {"warm", "confident"}
+    assert {"plain", "technical", "light humor"} <= set(experiments.AD_COPY["tone"])
+    monkeypatch.setattr(experiments, "playbook", lambda db, platform, audience="": {"tone": "technical"})
+    assert experiments.copy_style(db, SimpleNamespace(id="a", platform="linkedin", style_tags={}))["tone"] == "technical"
+    linkedin = profiles(settings)["linkedin"].ad_guidance
+    assert "Warm, confident and specific" in linkedin and "plain" not in linkedin
 
 
 @pytest.mark.parametrize(

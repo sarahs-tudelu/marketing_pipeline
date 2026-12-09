@@ -15,7 +15,7 @@ Ads reach people who don't follow Tudelü and may never have heard of it. Studio
 - **One product per ad.** Use the matching product page as the landing page. Split products into separate ads or ad groups.
 - **One next step** that fits the landing page, such as seeing how it works, exploring the options or talking to Tudelü about a project. Never urgency: no "act now" or "limited time".
 - **No hashtags or links in the text.** The ad carries the line's tracked link. Use the line's tracking URL (see [setup](ad-platform-setup.md#register-and-verify-a-line)) as the final URL, so qualified leads are credited to that line.
-- **Plain and specific.** Avoid stock ad phrases such as "elevate your space", "transform your space", "game-changer" and "look no further".
+- **Warm and specific.** Start from what the media shows and let one approved fact explain why it matters, in the voice of a designer talking about a project they love. Plain, technical and humorous tones are tried through experiments, not by default. Avoid stock ad phrases such as "elevate your space", "transform your space", "game-changer" and "look no further".
 
 ## Ads Studio writes
 
@@ -40,7 +40,7 @@ The lean chooses which approved facts and details lead. It never adds a claim: a
 | --- | --- | --- | --- |
 | Facebook | Homeowners and business owners, on phones, between friends' posts | Friendly and concrete: a scene or question, the product, one reason to click. Hook within 125 characters | Up to 40 characters: the product and what it's for, like a link title |
 | Instagram | People who look before they read | A short caption to the picture: one observation tied to the product, hook in the first line | Same as Facebook |
-| LinkedIn | Architects, designers, contractors, developers and facility teams | The project decision or problem first, then the product and a fact that matters to someone specifying it. No emoji or exclamation marks. Hook, Tudelü and the product within 150 characters | None |
+| LinkedIn | Architects, designers, contractors, developers and facility teams | The project shown, or the decision or problem it answers, then the product and a fact that matters to someone specifying it. Warm and confident, like talking shop with a peer; no emoji or hype. Hook, Tudelü and the product within 150 characters | None |
 | X | People scanning quickly | One or two sentences someone could react to, up to 256 characters (the link follows) | None |
 | TikTok | People watching the video | A creator-style caption, up to 100 characters. The video tells the story | None |
 | Pinterest | People planning a future project and saving ideas | The idea and where it fits, in words they would search for. Calm, never urgent | Up to 100 characters: a descriptive name for the idea, not a slogan |
