@@ -22,11 +22,11 @@
       <td>{% for platform in group.pending|map(attribute='0.platform')|unique %}{{ platform|ad_platform }}{{ ', ' if not loop.last }}{% endfor %}</td>
       <td><details {{ 'open' if group.pending|length == 1 }}><summary>{% if group.held %}{{ group.held }} awaiting a check{% else %}Waiting to launch{% endif %} · {{ plural(group.pending|length, 'placement') }}</summary><ul class="ads-list">
       {% for job, remote_id, placement_status in group.pending %}<li>{{ line_name(lines_by_id.get(job.line_id)) }}
-        {% set review_url = studio_review_url(job.post_id) if job.post_id and job.variant == 'optimized' else '/posts/' ~ job.source_id ~ source_query('published-posts') if job.variant == 'original' else none %}
+        {% set review_url = studio_review_url(job.post_id) if job.post_id and job.variant == 'optimized' and job.post_id not in group.deleted_drafts else '/posts/' ~ job.source_id ~ source_query('published-posts') if job.variant == 'original' else none %}
         {% if review_url %}<a href="{{ review_url }}">{{ job.variant|capitalize }} caption</a>{% else %}{{ job.variant|capitalize }} caption{% endif %}
         {{ promotion_status(job, review_url if job.status == 'held' else none) }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}
         {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}
-        {{ reddit_destination(job, remote_id, placement_status) }}
+        {% if job.post_id not in group.deleted_drafts %}{{ reddit_destination(job, remote_id, placement_status) }}{% endif %}
         {% if job.platform == 'linkedin' and not remote_id and (job.status in ('held','cancelled') or (job.status == 'queued' and placement_status == 'uncertain')) %}
         {% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and ads.linkedin_targets.get(job.id) in lines_by_id and ads.linkedin_targets[job.id] != job.line_id and not issue %}
         {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
@@ -49,8 +49,8 @@
       <span class="content-cell">{{ thumb(group.preview, 40) }}<span class="content-meta"><a href="/posts/{{ group.post.id }}">{{ group.title }}</a><small>{{ group.post.campaign }} · from {% for post in group.sources.values() %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></span></span>
       <ul class="ads-list">{% for job, remote_id, creative_status in group.finished %}<li>
         {{ promotion_status(job) }} {{ line_name(lines_by_id.get(job.line_id)) }} · {{ job.variant|capitalize }} caption · {{ job.created_at.strftime('%Y-%m-%d') }}{% if remote_id %} · Ad ID {{ remote_id }}{% endif %}
-        {{ reddit_destination(job, remote_id, creative_status) }}
-        {% if job.platform == 'linkedin' and not remote_id and job.status == 'cancelled' and not job.detail.startswith(('Source post', 'Grouped with promotion')) %}{% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and ads.linkedin_targets.get(job.id) in lines_by_id and ads.linkedin_targets[job.id] != job.line_id and not issue %}
+        {% if job.post_id not in group.deleted_drafts %}{{ reddit_destination(job, remote_id, creative_status) }}{% endif %}
+        {% if job.platform == 'linkedin' and not remote_id and job.post_id not in group.deleted_drafts and job.status == 'cancelled' and not job.detail.startswith(('Source post', 'Grouped with promotion')) %}{% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and ads.linkedin_targets.get(job.id) in lines_by_id and ads.linkedin_targets[job.id] != job.line_id and not issue %}
         {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
         <form method="post" action="/forms/ads/move_linkedin_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}"><button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[ads.linkedin_targets[job.id]].budget_id }}</button></form>
         {% endif %}{% endfor %}{% endif %}

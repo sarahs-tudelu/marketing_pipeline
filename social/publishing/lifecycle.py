@@ -99,7 +99,7 @@ def transition(db, post, target, reason, actor="pipeline"):
         db.rollback()
         raise PostConflict("This post has changed. Refresh its page to see the latest status.")
     set_committed_value(post, "status", target)
-    if target == "deleted" and before == "published":
+    if target == "deleted" and (before == "published" or post.ad_only):
         from social.ads.promotions.promotion_content import withdraw_promotions
 
         withdraw_promotions(db, source_id=post.id, actor=actor)

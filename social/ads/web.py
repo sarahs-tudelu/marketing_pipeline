@@ -398,7 +398,10 @@ def perform(db, settings, action, f, request):
         elif action == "disable_promotion_rule":
             automatic.disable(db, required(db, PromotionRule, key), actor)
         elif action == "retry_post_promotion":
-            automatic.retry(db, required(db, PostPromotion, key), actor)
+            job = required(db, PostPromotion, key)
+            automatic.retry(db, job, actor)
+            if job.status != "queued":
+                return job.detail
             return ("Queued for a recheck. The worker checks it again on its next run, usually within 5 minutes. "
                     "If a check still fails, it comes back here as Needs a correction, with the reason.")
         elif action == "move_reddit_promotion":

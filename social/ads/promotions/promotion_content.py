@@ -155,6 +155,10 @@ class PlacementHistory:
         self.sources = {}
         self.started = set()
         self.duplicates = []
+        self.deleted_variants = {
+            (self.keys[post.id], job.variant) for job, post, _, paid_status, rule in jobs
+            if job.variant == "optimized" and paid_status == "deleted" and job.revision == rule.revision
+        }
 
         def priority(item):
             job, _, row, status, rule = item
@@ -220,6 +224,7 @@ def check_manual_placement(db, line, post, row):
 
 # A promotion still to launch, held for a correction, or whose line was deleted mid-delivery.
 PENDING = ("queued", "held", "unconfirmed")
+DELETED_DRAFT = "The paid ad draft was deleted in Studio."
 
 
 def draft_promotions(db, posts):
@@ -240,22 +245,36 @@ def withdrawn_sources():
 def withdraw_promotions(db, *, source_id=None, actor="automatic promotion"):
     """Retire pending work while preserving every advertiser receipt and uncertain submission."""
     sources = withdrawn_sources()
+    paid = aliased(Post)
+    deleted_draft = paid.ad_only.is_(True) & (paid.status == "deleted")
+    matching_draft = deleted_draft
     if source_id:
         locked_policy(db)
         sources = sources.where(Post.id == source_id)
-    for job, row, status in db.execute(
-        select(PostPromotion, AdCreative, Post.status).join(Post, Post.id == PostPromotion.source_id)
+        matching_draft = deleted_draft & (paid.id == source_id)
+    for job, row, status, draft_deleted in db.execute(
+        select(PostPromotion, AdCreative, Post.status, deleted_draft).join(Post, Post.id == PostPromotion.source_id)
+        .outerjoin(paid, paid.id == PostPromotion.post_id)
         .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
-        .where(PostPromotion.status.in_(PENDING), PostPromotion.source_id.in_(sources))
+        .where(PostPromotion.status.in_(PENDING), or_(PostPromotion.source_id.in_(sources), matching_draft))
         .with_for_update(of=PostPromotion)
     ):
-        reason = "Source post deleted." if status == "deleted" else "Source post is unavailable on its platform."
-        if row and row.status == "active":
-            job.status, job.detail = "launched", str(row.evidence.get("delivery_state") or "active")
+        if draft_deleted:
+            reason, action = DELETED_DRAFT, "promotion_draft_withdrawn"
+            details = {"post": job.post_id, "source": job.source_id}
         else:
-            job.status = "cancelled"
-            job.detail = reason + (" Check the original advertiser delivery record." if attempted(row) else "")
-        audit(db, actor, "promotion_source_withdrawn", job.id, {"source": job.source_id, "detail": job.detail})
+            reason = "Source post deleted." if status == "deleted" else "Source post is unavailable on its platform."
+            action, details = "promotion_source_withdrawn", {"source": job.source_id}
+        if row and row.status == "active":
+            state, detail = "launched", str(row.evidence.get("delivery_state") or "active")
+        elif attempted(row):
+            state = "unconfirmed" if draft_deleted else "cancelled"
+            detail = reason + " Check the original advertiser delivery record."
+        else:
+            state, detail = "cancelled", reason
+        if (job.status, job.detail) != (state, detail):
+            job.status, job.detail = state, detail
+            audit(db, actor, action, job.id, details | {"detail": detail})
     drafts = select(Post.id).where(Post.style_tags["source_post_id"].as_string().in_(sources))
     for row in db.scalars(select(AdCreative).where(
             AdCreative.status.in_(("pending", "reviewed", "held")), AdCreative.remote_id == "",
@@ -276,9 +295,11 @@ def recent_groups(db, finished=30):
 
     Groups needing a correction come first, then those waiting to launch, then the most recent.
     """
+    paid = aliased(Post)
     query = (
-        select(PostPromotion, Post, AdCreative.remote_id, AdCreative.status)
+        select(PostPromotion, Post, AdCreative.remote_id, AdCreative.status, paid.status)
         .join(Post, Post.id == PostPromotion.source_id)
+        .outerjoin(paid, paid.id == PostPromotion.post_id)
         .outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id)
         .order_by(PostPromotion.created_at.desc(), PostPromotion.id)
     )
@@ -286,18 +307,21 @@ def recent_groups(db, finished=30):
     rows += db.execute(query.where(PostPromotion.status.not_in(PENDING)).limit(finished)).all()
     if not rows:
         return []
-    campaigns = {p.campaign for _, p, _, _ in rows}
+    campaigns = {p.campaign for _, p, *_ in rows}
     posts = db.scalars(
         select(Post)
         .where(Post.campaign.in_(campaigns), Post.ad_only.is_(False), Post.status == "published",
                Post.id.not_in(withdrawn_sources()))
         .order_by(Post.platform, Post.id)
     ).all()
-    keys, _ = content_keys(db, posts + [p for _, p, _, _ in rows])
+    keys, _ = content_keys(db, posts + [p for _, p, *_ in rows])
     groups = {}
-    for job, post, remote, status in rows:
+    for job, post, remote, status, paid_status in rows:
         group = groups.setdefault(keys[post.id], {"key": keys[post.id], "post": post, "sources": {}, "placements": [],
-                                                  "pending": [], "finished": [], "latest": job.created_at})
+                                                  "pending": [], "finished": [], "latest": job.created_at,
+                                                  "deleted_drafts": set()})
+        if job.variant == "optimized" and paid_status == "deleted":
+            group["deleted_drafts"].add(job.post_id)
         group["sources"][post.id] = post
         group["placements"].append((job, remote, status))
         group["pending" if job.status in PENDING else "finished"].append((job, remote, status))

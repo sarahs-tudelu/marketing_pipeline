@@ -170,7 +170,8 @@ def check_rights(db, assets, at, live):
     sources, missing = ancestry(db, assets)
     # Not public media supports dry runs only; legacy unclassified text keeps its prior behavior.
     private = [a.id for a in sources if a.rights == "not_public"] if live else []
-    current = all(a.rights and (not a.rights_expire_at or at < a.rights_expire_at) for a in sources)
+    expired = [a.id for a in sources if a.rights_expire_at and at >= a.rights_expire_at]
+    unspecified = [a.id for a in sources if not a.rights]
     unpermitted = [a.id for a in sources if a.tags.get("real_customer_content") and not (a.customer_permission and a.permission_reference)] if live else []
     details = {}
     if private:
@@ -179,7 +180,11 @@ def check_rights(db, assets, at, live):
         details["missing_source_assets"] = missing
     if unpermitted:
         details["missing_customer_permission"] = unpermitted
-    return current and not private and not missing and not unpermitted, details
+    if expired:
+        details["expired_usage_rights"] = expired
+    if unspecified:
+        details["missing_usage_rights"] = unspecified
+    return not details, details
 
 
 def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=False, *, caption_only=False):

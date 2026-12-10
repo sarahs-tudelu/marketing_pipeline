@@ -19,6 +19,7 @@ from social.publishing.gate import check_rights, run_gate
 from social.publishing.lifecycle import transition
 from social.publishing.pipeline import draft, generate
 from social.storage import load_assets
+from social.studio.recovery import paid_review_reasons, rights_reasons
 
 from .. import crm
 from ..audiences import AUDIENCES
@@ -32,6 +33,7 @@ from ..reporting.ad_results import content_keys
 from ..reporting.insights import credentials_ready
 from . import console, creative, linkedin, meta_promotions, native_ads, trafficking
 from .promotion_content import (
+    DELETED_DRAFT,
     DuplicatePlacement,
     PlacementHistory,
     attempted,
@@ -212,6 +214,8 @@ def authorize(db, settings, job, line):
         raise PromotionHeld("The published source, availability, facts or media rights changed.")
     if job.variant == "optimized" and job.post_id:
         paid = db.get(Post, job.post_id)
+        if paid.status == "deleted":
+            raise PromotionHeld(DELETED_DRAFT)
         paid_assets = load_assets(db, paid.asset_ids)
         if job.platform in PAID_ONLY:
             selected = selected_assets(job.platform, assets, rule.destination_options)
@@ -230,9 +234,12 @@ def authorize(db, settings, job, line):
         if (not paid.ad_only or (paid.style_tags or {}).get("automatic_promotion") != job.id or not media_match
                 or paid.facts_id != source.facts_id or paid.platform != job.platform):
             raise PromotionHeld("The paid draft no longer matches the authorized source media, facts and destination.")
-        if job.platform in PAID_ONLY and (creative.paid_checks(db, paid, line, paid_assets)
-                                          or not check_rights(db, paid_assets, now(), live=True)[0]):
-            raise PromotionHeld("The source or adapted media no longer has current rights for paid use.")
+        if job.platform in PAID_ONLY:
+            paid_issues = creative.paid_checks(db, paid, line, paid_assets)
+            rights_ok, details = check_rights(db, paid_assets, now(), live=True)
+            if paid_issues or not rights_ok:
+                reasons = rights_reasons(details) + paid_review_reasons([], paid_issues)
+                raise PromotionHeld(" ".join(reasons))
         row = db.get(AdCreative, job.creative_id) if job.creative_id else None
         if row and row.status == "sending" and (
                 paid.status != "approved" or content_digest(paid, paid_assets) != row.evidence["digest"]):
@@ -305,6 +312,10 @@ def discover(db, settings):
             representative = history.sources.get(key)
             if key in history.manual or (representative and representative.source_id != source.id):
                 continue
+            available_variants = [v for v in variants if (key, v) not in history.owners
+                                  and (key, v) not in history.deleted_variants]
+            if not available_variants:
+                continue
             assets = load_assets(db, source.asset_ids)
             target, _ = destination_for(rule, assets)
             line = available_lines.get(target)
@@ -318,8 +329,8 @@ def discover(db, settings):
             digest = content_digest(source, assets)
             existing = set(db.scalars(select(PostPromotion.variant).where(PostPromotion.source_id == source.id,
                                                                            PostPromotion.platform == rule.platform)))
-            for variant in variants:
-                if variant in existing or (key, variant) in history.owners:
+            for variant in available_variants:
+                if variant in existing:
                     continue
                 job = PostPromotion(source_id=source.id, source_digest=digest, platform=rule.platform,
                                     revision=rule.revision, line_id=line.id, variant=variant)
@@ -579,6 +590,9 @@ def retry(db, job, actor):
     db.refresh(job)
     if job.status != "held":
         raise ValueError("Only a held promotion can be retried.")
+    if job.variant == "optimized" and job.post_id and db.get(Post, job.post_id).status == "deleted":
+        withdraw_promotions(db, source_id=job.post_id, actor=actor)
+        return
     row = db.get(AdCreative, job.creative_id) if job.creative_id else None
     if not attempted(row):
         if issue := PlacementHistory(db, db.get(AdLine, job.line_id)).conflict(job):
@@ -637,6 +651,8 @@ def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, clien
 
 def move_unsent(db, settings, job, rule, line, row, actor):
     previous_id = job.line_id
+    if job.variant == "optimized" and job.post_id and db.get(Post, job.post_id).status == "deleted":
+        raise ValueError(DELETED_DRAFT)
     if row:
         row.status = "superseded"
     if job.variant == "optimized" and job.post_id:

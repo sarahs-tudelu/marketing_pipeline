@@ -121,6 +121,17 @@ def _short(value, limit=300):
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def rights_reasons(details):
+    messages = {
+        "not_public_for_live": "Media marked not public can't be posted live.",
+        "missing_source_assets": "Media it was made from is missing from the asset library.",
+        "missing_customer_permission": "Customer media needs a recorded permission.",
+        "expired_usage_rights": "The recorded usage rights have expired.",
+        "missing_usage_rights": "The media is missing its usage rights.",
+    }
+    return [f"{message} Asset {', '.join(details[key])}." for key, message in messages.items() if details.get(key)]
+
+
 def check_details(check):
     d = check.details or {}
     if d.get("error_type"):
@@ -157,12 +168,8 @@ def check_details(check):
             out.append("It's identical to a caption on another platform.")
         elif isinstance(d.get("maximum"), (int, float)):
             out.append(f"{d['maximum']:.0%} similar to a recent post.")
-    if d.get("not_public_for_live"):
-        out.append("Media marked not public can't be posted live.")
-    if d.get("missing_source_assets"):
-        out.append("Media it was made from is missing from the asset library.")
-    if d.get("missing_customer_permission"):
-        out.append("Customer media needs a recorded permission.")
+    if check.name == "rights":
+        out.extend(rights_reasons(d))
     return [_short(x) for x in dict.fromkeys(x for x in out if x)][:6]
 
 
