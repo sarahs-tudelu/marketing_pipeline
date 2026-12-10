@@ -268,11 +268,11 @@ def perform(db, settings, action, f, request):
         elif action == "audiences":
             if not settings.ads_enabled:
                 raise ValueError("Enable ads reporting before reading audiences from the ad platforms.")
-            problems = [p for found in targeting.accounts(db).values()
+            problems = [f"{targeting.NAMES[network]}: {p}" for (network, _), found in targeting.accounts(db).items()
                         for p in targeting.sync_account(db, settings, found, client)]
             if not targeting.accounts(db):
-                return "Register a Meta or LinkedIn line first. Studio reads the audiences of ad accounts with a line."
-            return ("Audiences and line targeting read from Meta and LinkedIn." if not problems
+                return "Register an advertising line first. Studio reads the audiences of ad accounts with a line."
+            return ("Line targeting and audiences read from every ad account with a line." if not problems
                     else "Read what the platforms shared. Not read: " + " ".join(problems)[:300])
         elif action in {"advice_added", "advice_dismiss"}:
             row = advice.close(db, key, actor, line_id=f.get("line_id", ""), dismiss=action == "advice_dismiss")

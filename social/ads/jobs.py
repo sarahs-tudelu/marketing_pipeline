@@ -142,7 +142,7 @@ def run_daily(db, settings, client, today):
     for (network, account), lines in ad_results.accounts(db).items():
         attempt(f"ad results {network} {account}",
                 lambda: ad_results.sync_account(db, settings, lines, client, today))
-    # What each Meta and LinkedIn line targets, and the audiences its ad account holds.
+    # What each registered line targets, and the audiences its ad account holds.
     for (network, account), lines in targeting.accounts(db).items():
         attempt(f"targeting {network} {account}", lambda: targeting.sync_account(db, settings, lines, client))
     for row in db.scalars(select(AdCreative).join(AdLine).where(AdLine.deleted_at.is_(None), AdCreative.remote_id != "")).all():

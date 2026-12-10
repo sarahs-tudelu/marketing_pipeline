@@ -388,7 +388,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "audiences": AUDIENCES,
         "emphases": EMPHASES,
         "locations": sorted({line.location for line in lines if line.location}),
-        # What Meta and LinkedIn hold: each account's saved and custom audiences, and the lines Studio made there.
+        # What the ad accounts hold: each one's saved and custom audiences, and the lines Studio made there.
         "platform_audiences": db.scalars(
             select(AdTarget)
             .where(AdTarget.kind.in_(targeting.ACCOUNT_KINDS))

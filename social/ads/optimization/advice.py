@@ -1,8 +1,9 @@
 """Targeting the weekly review wants tried that Studio can't set up itself.
 
-Studio creates test lines on Meta and LinkedIn from targeting those platforms list. It can't create a
-custom audience anywhere (a customer or company list, website visitors, a lookalike), and it can't
-create a line or set targeting on the other platforms. For those the review writes down what to set
+Studio reads what every platform's lines target and the audiences their ad accounts hold. It creates
+test lines on Meta and LinkedIn from targeting those platforms list. It can't create a custom audience
+anywhere (a customer or company list, website visitors, a lookalike), and it can't create a line or set
+targeting on the other platforms. For those the review writes down what to set
 up and why. An administrator sets it up on the ad platform and says so under Advertising lines, and
 the next review finds it ready to test.
 """

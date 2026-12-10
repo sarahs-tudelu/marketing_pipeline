@@ -1,9 +1,10 @@
 """What each ad platform targets: read an ad account's audiences and its lines' targeting, look up the
 platform's targeting options, and create paused test lines for experiments.
 
-Meta and LinkedIn. A new line copies a registered line's campaign, bidding and placements and replaces
-only who it reaches or where. It is created paused, read back and registered inactive. A person turns
-it on, while it holds no ads, before it can carry an experiment arm.
+Studio reads targeting on every platform in NETWORKS: who a line reaches, where, where its ads appear and
+when they run. It creates test lines on those in CREATES. A new line copies a registered line's campaign,
+bidding and placements and replaces only who it reaches or where. It is created paused, read back and
+registered inactive. A person turns it on, while it holds no ads, before it can carry an experiment arm.
 """
 
 import hashlib
@@ -20,8 +21,10 @@ from .models import AdAccountSync, AdExperiment, AdLine, AdLineRequest, AdTarget
 from .promotions import linkedin
 from .providers import AdsAPI
 from .switches import on
+from .targeting_providers.chatgpt import chatgpt_account, chatgpt_search
 from .targeting_providers.criteria import (
     ACCOUNT_KINDS,
+    CREATES,
     KINDS,
     NAMES,
     NETWORKS,
@@ -31,6 +34,7 @@ from .targeting_providers.criteria import (
     accounts,
     network_of,
 )
+from .targeting_providers.google import google_account, google_search
 from .targeting_providers.linkedin import (
     criteria_urns,
     linkedin_account,
@@ -49,6 +53,22 @@ from .targeting_providers.meta import (
     meta_search,
     meta_targeting,
 )
+from .targeting_providers.microsoft import microsoft_account, microsoft_search
+from .targeting_providers.pinterest import pinterest_account, pinterest_search
+from .targeting_providers.reddit import reddit_account, reddit_search
+from .targeting_providers.tiktok import tiktok_account, tiktok_search
+from .targeting_providers.x import x_account, x_search
+
+# How Studio reads each network's targeting and searches its catalogue.
+READERS = {"meta": meta_account, "linkedin": linkedin_account, "pinterest": pinterest_account, "x": x_account,
+           "tiktok": tiktok_account, "google": google_account, "microsoft": microsoft_account,
+           "reddit": reddit_account, "chatgpt": chatgpt_account}
+SEARCHES = {
+    "meta": lambda api, line, kind, query: meta_search(api, line.account, kind, query),
+    "linkedin": lambda api, line, kind, query: linkedin_search(api, kind, query),
+    "pinterest": pinterest_search, "x": x_search, "tiktok": tiktok_search, "google": google_search,
+    "microsoft": microsoft_search, "reddit": reddit_search, "chatgpt": chatgpt_search,
+}
 
 
 def remember(db, network, kind, remote_id, name, *, account="", detail="", size=None, spec=None, usable=True,
@@ -80,9 +100,12 @@ def sync_account(db, settings, lines, client):
     started = now()
     try:
         api = AdsAPI(db, settings, lines[0], client)
-        found = (meta_account if network == "meta" else linkedin_account)(db, api, lines)
+        found = READERS[network](db, api, lines)
     except ValueError as exc:
         found = {"lines": {}, "audiences": {}, "options": [], "problems": [str(exc)]}
+    except (TypeError, KeyError, AttributeError, IndexError):
+        found = {"lines": {}, "audiences": {}, "options": [], "problems": [
+            f"{NAMES[network]} answered in a form Studio didn't expect, so nothing was read this time."]}
     locked_policy(db)
     for line in lines:
         if line.id in found["lines"]:
@@ -107,16 +130,16 @@ def sync_account(db, settings, lines, client):
 def search(db, settings, client, platform, kind, query):
     """Look up options in a platform's targeting catalogue, and keep the ones it returns."""
     network = network_of(platform)
-    if network not in NETWORKS or kind not in KINDS[network]:
-        raise ValueError("Search Meta or LinkedIn for one of: "
-                         + "; ".join(f"{NAMES[n]}: {', '.join(KINDS[n])}" for n in NETWORKS) + ".")
+    if network not in SEARCHES or kind not in KINDS.get(network, ()):
+        raise ValueError("Search one of these platforms for one of its kinds: "
+                         + "; ".join(f"{NAMES[n]}: {', '.join(KINDS[n])}" for n in SEARCHES) + ".")
     registered = [line for (found, _), lines in accounts(db).items() if found == network for line in lines]
     if not registered:
         raise ValueError(f"Register a {NAMES[network]} advertising line first.")
     line = registered[0]
     query = " ".join(str(query or "").split())[:100]
     api = AdsAPI(db, settings, line, client)
-    rows = meta_search(api, line.account, kind, query) if network == "meta" else linkedin_search(api, kind, query)
+    rows = SEARCHES[network](api, line, kind, query)
     locked_policy(db)
     seen = now()
     return [remember(db, network, seen=seen, **row) for row in rows[:25]]
@@ -126,15 +149,18 @@ def overview(db, settings, platform, today):
     """What the weekly review can build a test line from on one platform."""
     network = network_of(platform)
     if network not in NETWORKS:
-        raise ValueError("Studio reads and sets targeting on Meta (facebook, instagram) and LinkedIn only. Here, "
-                         "use recommend_targeting to ask an administrator for the test line.")
+        raise ValueError("Studio doesn't read targeting on this platform. Use recommend_targeting to ask an "
+                         "administrator for the test line.")
     state = policy(db)
     lines = [line for (found, _), rows in accounts(db).items() if found == network for line in rows]
     held = db.scalars(select(AdTarget).where(AdTarget.network == network, AdTarget.kind.in_(ACCOUNT_KINDS),
                                              AdTarget.account.in_({line.account for line in lines}))
                       .order_by(AdTarget.kind, AdTarget.name)).all()
     blocked = writable(db, settings, state, lines[0].platform, today) if lines else "No line is registered here."
-    if not on(db, "agent_test_lines", state):
+    if network not in CREATES:
+        blocked = (f"Studio reads targeting on {NAMES[network]} but doesn't create lines there. Use "
+                   "recommend_targeting to ask an administrator for the test line.")
+    elif not on(db, "agent_test_lines", state):
         blocked = "Administrators have turned off creating test lines."
     return {
         "lines": [
@@ -147,7 +173,7 @@ def overview(db, settings, platform, today):
                             for t in held if t.kind == "saved"],
         "custom_audiences": [{"ref": t.id, "name": t.name, "type": t.detail, "people": t.size, "usable": t.usable}
                              for t in held if t.kind == "custom"],
-        "search_kinds": list(KINDS[network]),
+        "search_kinds": list(KINDS.get(network, ())) if network in SEARCHES else [],
         "can_create_lines": not blocked,
         "why_not": blocked,
         "max_daily_cents": state.monthly_cents * state.reserve_percent // 100 // 28,
@@ -194,8 +220,8 @@ def create_line(db, settings, client, spec, actor, today):
     """Create one paused test line on its ad platform and register it, inactive, for a person to turn on."""
     state = locked_policy(db)
     model = db.get(AdLine, spec.like_line)
-    if not model or model.deleted_at is not None or model.network not in NETWORKS:
-        raise ValueError("Copy a registered Meta or LinkedIn line.")
+    if not model or model.deleted_at is not None or model.network not in CREATES:
+        raise ValueError("Copy a registered line on " + " or ".join(NAMES[n] for n in CREATES) + ".")
     if issue := writable(db, settings, state, model.platform, today):
         raise ValueError(issue)
     audience, network = listed(spec.audience), model.network
@@ -230,7 +256,7 @@ def create_line(db, settings, client, spec, actor, today):
         targeting = meta_targeting(source.get("targeting") or {}, saved, places, include, exclude)
         names = {t.remote_id: t.name for t in places}
         send = meta_create(api, model, source, name, spec.daily_cents, targeting)
-        summary = meta_described(targeting, names)
+        summary = meta_described(targeting, names, source)  # Placements and dates as the copied ad set has them
     else:
         source = api.request("GET", api.path)
         if not isinstance(source.get("targetingCriteria"), dict):
@@ -238,7 +264,7 @@ def create_line(db, settings, client, spec, actor, today):
         targeting = linkedin_targeting(source["targetingCriteria"], saved, places, include, exclude)
         names, _ = linkedin_names(db, api, model.account, criteria_urns(targeting))
         send = linkedin_create(api, model, source, name, spec.daily_cents, targeting)
-        summary = linkedin_described(targeting, names)
+        summary = linkedin_described(targeting, names, campaign=source)
     request.plan = {"name": name, "summary": summary["summary"], "like": model.id, "audience": audience,
                     "location": location, "daily_cents": spec.daily_cents, "reason": spec.reason}
     # Saved before anything is sent, so an answer that never arrives can't lead to a second line.
@@ -302,8 +328,10 @@ def stored(api, line, sent, names, planned):
             seen, spec = meta_line(api, line, names)
             kept = meta_atoms(sent) <= meta_atoms(spec)
         else:
-            spec = api.request("GET", api.path).get("targetingCriteria") or {}
-            seen, kept = linkedin_described(spec, names), criteria_urns(sent) <= criteria_urns(spec)
+            campaign = api.request("GET", api.path)
+            spec = campaign.get("targetingCriteria") or {}
+            seen = linkedin_described(spec, names, bool(campaign.get("audienceExpansionEnabled")), campaign)
+            kept = criteria_urns(sent) <= criteria_urns(spec)
     except (ValueError, TypeError, KeyError):
         return planned  # The line exists and is paused. Its targeting is read again with the daily job.
     if not kept:

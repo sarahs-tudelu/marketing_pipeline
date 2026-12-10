@@ -207,9 +207,9 @@ def test_reads_each_lines_targeting_and_the_accounts_audiences(db, settings, sam
     problems = read(db, settings, api)
     assert not api.sent  # Reading changes nothing on the platforms.
     facebook, linkedin = sample["facebook"], sample["linkedin"]
-    assert facebook.targeting["summary"] == "US · Ages 30+; and Interests: Home improvement"
+    assert facebook.targeting["summary"] == "US · Ages 30+; and Interests: Home improvement · Shows on Facebook (feed)"
     assert "Advantage+ audience is on" in facebook.targeting["notes"][0]
-    assert linkedin.targeting["summary"] == "United States · Industries: Construction"
+    assert linkedin.targeting["summary"] == "United States · Industries: Construction · Shows on LinkedIn"
     assert "audience expansion is on" in linkedin.targeting["notes"][0]
     saved = held(db, "meta", "saved")
     assert list(saved) == ["Remodelers in Texas"] and saved["Remodelers in Texas"].size == 410000
@@ -255,10 +255,10 @@ def test_searches_each_platforms_own_targeting_options(db, settings, sample):
         owners = targeting.search(db, settings, client, "linkedin", "seniority", "own")
         assert [t.name for t in owners] == ["Owner"]
         assert len(targeting.search(db, settings, client, "linkedin", "seniority", "")) == 2
-        with pytest.raises(ValueError, match="Search Meta or LinkedIn"):
+        with pytest.raises(ValueError, match="Search one of these platforms"):
             targeting.search(db, settings, client, "linkedin", "behavior", "x")
-        with pytest.raises(ValueError, match="Search Meta or LinkedIn"):
-            targeting.search(db, settings, client, "tiktok", "location", "x")
+        with pytest.raises(ValueError, match="Microsoft Advertising: location;"):
+            targeting.search(db, settings, client, "microsoft", "interest", "x")
         found = research.dispatch(db, settings, "find_targeting", {"platform": "linkedin", "kind": "location",
                                                                   "query": "chicago"}, now().date(), client)
         assert found["options"] == [{"ref": metro.id, "kind": "location", "name": "Greater Chicago Area",
@@ -293,7 +293,7 @@ def test_creates_a_paused_meta_line_in_another_place_and_registers_it_inactive(d
             "test", False, "homeowners", "Chicago", 1500)
         assert line.budget_id == "555" and line.campaign_ids == model.campaign_ids
         # The line shows what Meta stored, read back after it was made.
-        assert line.targeting["summary"] == made.plan["summary"] == "Chicago · Ages 30+; and Interests: Home improvement"
+        assert line.targeting["summary"] == made.plan["summary"] == ("Chicago · Ages 30+; and Interests: Home improvement · Shows on Facebook (feed)")
         assert not line.targeting["notes"]
         assert re.fullmatch(r"Studio test [0-9a-f]{6} · Homeowners and other individuals · Chicago", made.plan["name"])
         # Asked again in the same review, the line is made once.
@@ -335,7 +335,8 @@ def test_creates_a_linkedin_line_for_another_audience(db, settings, sample):
     }
     line = db.get(AdLine, made.line_id)
     assert (line.audience, line.location, line.active, line.budget_id) == ("business", model.location, False, "555")
-    assert made.plan["summary"] == "United States · Seniority: Owner; and Audiences: Customer companies"
+    assert made.plan["summary"] == ("United States · Seniority: Owner; and Audiences: Customer companies"
+                                    " · Shows on LinkedIn")
     assert line.targeting["summary"] == made.plan["summary"] and not line.targeting["notes"]
 
 
@@ -407,7 +408,7 @@ def test_a_line_is_only_built_from_what_the_platform_described_and_within_the_re
         # Two arms for 14 days must fit the month's testing reserve: 12% of $4,000 over 28 line-days.
         with pytest.raises(ValueError, match="at most 1714"):
             targeting.create_line(db, settings, client, LineSpec(**spec | {"daily_cents": 1715}), "weekly-agent", today)
-        with pytest.raises(ValueError, match="Copy a registered Meta or LinkedIn line"):
+        with pytest.raises(ValueError, match="Copy a registered line on Meta or LinkedIn"):
             targeting.create_line(db, settings, client, LineSpec(**spec | {"like_line": sample["x"].id}),
                                   "weekly-agent", today)
         with pytest.raises(ValueError, match="listed audience|Choose a listed"):
@@ -522,17 +523,18 @@ def test_the_weekly_review_sees_what_exists_and_plans_an_experiment_on_the_lines
     assert [a["name"] for a in seen["saved_audiences"]] == ["Remodelers in Texas"]
     assert [(a["name"], a["usable"]) for a in seen["custom_audiences"]] == [("Past project inquiries", True),
                                                                            ("Site visitors", False)]
-    assert seen["lines"][0]["targets"] == "US · Ages 30+; and Interests: Home improvement"
+    assert seen["lines"][0]["targets"] == "US · Ages 30+; and Interests: Home improvement · Shows on Facebook (feed)"
     assert "rw_dmp_segments" in research.dispatch(db, settings, "get_platform_targeting", {"platform": "linkedin"},
                                                   today)["unread"][0]
     listed = next(row for row in research.performance(db, today)["paid_lines"] if row["platform"] == "linkedin")
-    assert listed["targets"] == "United States · Industries: Construction"
+    assert listed["targets"] == "United States · Industries: Construction · Shows on LinkedIn"
     with pytest.raises(ValueError, match="Ad platform access is off"):
         research.dispatch(db, settings, "find_targeting", {"platform": "facebook", "kind": "location", "query": "x"}, today)
+    # Studio reads Pinterest's lines and audiences too, but asks an administrator for its test lines.
     elsewhere = research.dispatch(db, settings, "get_platform_targeting", {"platform": "pinterest"}, today)
-    assert elsewhere == {"can_create_lines": False, "recommended": [], "why_not": (
-        "Studio reads and sets targeting on Meta (facebook, instagram) and LinkedIn only. Here, use "
-        "recommend_targeting to ask an administrator for the test line.")}
+    assert (elsewhere["can_create_lines"], elsewhere["recommended"], elsewhere["search_kinds"]) == (False, [], ["location"])
+    assert elsewhere["why_not"] == ("Studio reads targeting on Pinterest but doesn't create lines there. Use "
+                                    "recommend_targeting to ask an administrator for the test line.")
     state = policy(db)
     state.mode = "recommend"
     db.commit()
@@ -546,7 +548,7 @@ def test_the_weekly_review_sees_what_exists_and_plans_an_experiment_on_the_lines
             like_line=sample["linkedin"].id, audience="trade", daily_cents=500, reason="Location test arm.", **change),
             today, client) for change in ({"location": "United States"}, {"locations": [place.id]})]
         assert [arm["status"] for arm in arms] == ["created", "created"] and "turns it on" in arms[0]["next"]
-        assert arms[1]["targets"] == "Greater Chicago Area · Industries: Construction"
+        assert arms[1]["targets"] == "Greater Chicago Area · Industries: Construction · Shows on LinkedIn"
         control, variant = (db.get(AdLine, arm["line"]) for arm in arms)
         assert (control.location, variant.location) == ("United States", "Greater Chicago Area")
         source = db.scalar(select(Post).where(Post.platform == "linkedin"))
@@ -579,7 +581,7 @@ def test_the_lines_page_shows_platform_targeting_audiences_and_the_turn_on_step(
                       "Targeting on LinkedIn", "Audiences in your ad accounts", "Remodelers in Texas", "Customer list",
                       "Not ready to use", "Architects, Midwest", "52,000", "rw_dmp_segments", "Test lines Studio created",
                       "Created paused by Studio", "Waiting for you to turn it on", "Use the audience the team already saved.",
-                      'action="/forms/ads/line_on"', "Read audiences from Meta and LinkedIn"):
+                      'action="/forms/ads/line_on"', "Read targeting and audiences from the ad platforms"):
             assert shown in page, shown
         assert page.count('action="/forms/ads/line_on"') == 1
         page = web.post("/forms/ads/line_on", data={"csrf": csrf, "tab": "lines", "id": made.line_id}).text
@@ -589,7 +591,9 @@ def test_the_lines_page_shows_platform_targeting_audiences_and_the_turn_on_step(
         assert "Studio already shows this line as on." in refused
         api.segments = True
         page = web.post("/forms/ads/audiences", data={"csrf": csrf, "tab": "lines"}).text
-        assert "Audiences and line targeting read from Meta and LinkedIn." in page and "Customer companies" in page
+        # The sample's X and TikTok lines aren't connected here, so they are named as not read.
+        assert "Read what the platforms shared. Not read: TikTok: Connect the tiktok ads account. X: " in page
+        assert "Customer companies" in page
         assert "Line turned on" in web.get("/admin/ads?tab=activity").text
     assert api.status["555"] == "ACTIVE"
 

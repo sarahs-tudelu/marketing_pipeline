@@ -321,7 +321,7 @@ def test_an_audience_an_administrator_creates_is_found_by_name_and_used_for_a_te
             "like_line": sample["facebook"].id, "audience": "homeowners", "daily_cents": 500, "arm": "variant",
             "include": [[found["ref"]]], "reason": "People who already asked about a project."}, today, client)
     assert made["status"] == "created", made
-    assert made["targets"].endswith("Audiences: 901")  # Past project inquiries, by its ID in the ad account
+    assert "; and Audiences: 901 · " in made["targets"]  # Past project inquiries, by its ID in the ad account
     # One Studio can't read back is still answered, and the review is told how to test it.
     other = ask(db, platform="tiktok", kind="audience", name="Site visitors 90 days", location="", who=[], where=[],
                 daily_cents=0, source="Visitors of /pergolas in the last 90 days.")

@@ -98,6 +98,24 @@ Each registered line shows **On** or **Off** under its pool, with **Turn off** o
 
 A paused test line that Studio created keeps its own **Turn on**, which also checks that the line holds no ads.
 
+## What Studio reads about targeting
+
+Once a day, and from **Advertising lines → Read targeting and audiences from the ad platforms**, Studio reads every ad account that has a registered line. For each line it records who and where it reaches, where its ads show and when they run, as the platform reports it, and shows it under the line as **Targeting on** the platform. It also lists the account's saved and custom audiences by name and size. Reading changes nothing on the platform. The weekly review compares each line's labels with this, and plans experiments and recommendations from it.
+
+| Platform | A line is | Studio reads | Access it needs |
+|---|---|---|---|
+| Meta | Ad set | Places, ages, genders, interests, saved and custom audiences, placements, dates and day-and-hour schedule | `META_ADS_TOKEN` with `ads_management` |
+| LinkedIn | Campaign | Places, member attributes, saved and matched audiences, LinkedIn Audience Network, dates | `r_ads`; matched audiences need `rw_dmp_segments` |
+| X | Line item | Places, ages, genders, languages, interests, keywords, followers, custom audiences, placements, devices, dates | `ads.read`; custom audiences need the app's Custom Audiences access |
+| TikTok | Ad group | Places, ages, genders, languages, interests, custom audiences, placements, operating systems, dates and day-and-hour schedule | Ad group and campaign read, and Audience Management → Read Custom Audiences |
+| Pinterest | Ad group | Places, ages, genders, languages, interests, keywords, audiences, placements, devices, dates | `ads:read` |
+| Google Ads and YouTube | Campaign | Places, languages, keywords, ages, audiences (targeted or observed), networks or Demand Gen channels, devices, dates and ad schedule | The existing Google Ads connection |
+| Microsoft Advertising | Search campaign | Places, ages, genders, languages, audiences (from up to 10 ad groups), search networks, devices, ad group dates and ad schedule. Keywords aren't listed | The existing Microsoft connection |
+| Reddit | Ad group | Places, communities, interests, keywords, custom audiences, feed or conversation placement, devices, dates and day-and-hour schedule | `adsread` |
+| ChatGPT Ads | Campaign | Places, customer lists, apps and sites, dates | The advertiser API key |
+
+A part the platform won't share, such as custom audiences without the access above, is named under **Audiences in your ad accounts**. Everything else is still read. Studio creates test lines only on Meta and LinkedIn; on the other platforms the weekly review recommends the targeting to set up, as described below.
+
 ## What experiments need on each platform
 
 An experiment changes one thing: who sees the ad (audience), where (location), or what it says (wording, emphasis, format or media). Wording needs nothing on the platform beyond what placing ads needs. Audience and location are a line's targeting, so each arm runs on its own test line.
@@ -133,13 +151,13 @@ Studio reads the ad account's saved audiences, searches LinkedIn's locations, in
 
 ### X, TikTok and Pinterest
 
-Studio doesn't create lines or set targeting on these platforms. For each arm, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget. Register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. Create and start the two ads in the platform's console. Studio places a paused ad itself only for a Pinterest image. The weekly review lists the targeting it wants for each line under **Advertising lines**, as described below. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
+Studio reads what these lines target and the audiences their ad accounts hold, but doesn't create lines or set targeting here. For each arm, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget. Register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. Create and start the two ads in the platform's console. Studio places a paused ad itself only for a Pinterest image. The weekly review lists the targeting it wants for each line under **Advertising lines**, as described below. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
 
 ## Targeting the weekly review recommends
 
 Studio sets targeting only where the platform lets it and only from what the platform lists. It can't create a custom audience on any platform: a customer or company list, website visitors, people who engaged, or a lookalike. It can't create a line or set targeting on X, TikTok or Pinterest, and on Meta and LinkedIn only in the Managed rollout with ad writes on. When the weekly review wants one of these tried, it writes down what to set up and why. Open **Ads Optimizer → Advertising lines → Targeting the weekly review recommends**.
 
-- **Audience to create.** Create the audience in the ad account under exactly the name shown, from the source shown. On Meta and LinkedIn, Studio finds it by name the next time it reads the ad account (daily, or **Read audiences from Meta and LinkedIn**) and marks it **In the ad account**. The next weekly review then builds a test line from it. On other platforms, choose **I've created it**.
+- **Audience to create.** Create the audience in the ad account under exactly the name shown, from the source shown. Studio finds it by name the next time it reads the ad account (daily, or **Read targeting and audiences from the ad platforms**) and marks it **In the ad account**. On Meta and LinkedIn the next weekly review then builds a test line from it. If Studio can't read the account's audiences, choose **I've created it**.
 - **Test line to create.** Create the ad set, campaign, ad group or line item with the targeting and daily budget shown, copying the campaign, bidding and placements of the line named. Register it under **Register an advertising line** in the **Test** pool with the audience and location shown, then choose it on the recommendation and select **This is the line**. A test needs two lines, so the review usually asks for both arms.
 - **Dismiss** declines a recommendation. The review doesn't ask for it again for 90 days.
 - The next weekly review plans an experiment on what is ready. Run it sooner with **Run weekly analysis** under **Weekly budgets**. One platform has at most eight recommendations waiting.

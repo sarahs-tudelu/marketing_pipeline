@@ -244,17 +244,23 @@ def seed_ad_results(db, settings, today):
         for k, lead in enumerate(db.scalars(select(AdLead).where(AdLead.line_id == line.id).order_by(AdLead.id))):
             if studio:
                 lead.creative_id = studio[k % len(studio)].id
-    # What the daily read of Meta and LinkedIn would find: each line's targeting and the account's audiences.
-    from social.ads.targeting_providers.criteria import described
+    # What the daily read of the ad platforms would find: each line's targeting and the account's audiences.
+    from social.ads.targeting_providers.criteria import described, hours
 
     from .targeting import remember
 
     read = {"read_at": now().isoformat(timespec="seconds")}
     lines["linkedin"].targeting = read | described(
-        ["United States"], ["Industries: Construction, Architecture and Planning"])
+        ["United States"], ["Industries: Construction, Architecture and Planning"], shows=["LinkedIn"])
     lines["facebook"].targeting = read | described(
         ["US"], ["Ages 30+", "Interests: Home improvement"],
-        ["Meta's Advantage+ audience is on, so Meta may show these ads beyond this targeting."])
+        ["Meta's Advantage+ audience is on, so Meta may show these ads beyond this targeting."],
+        ["Facebook (feed, Marketplace)", "Instagram (feed, stories)"])
+    lines["x"].targeting = read | described(
+        ["United States"], ["Interests: Home and garden", "Keywords: “kitchen remodel”"], shows=["X home timelines"])
+    lines["tiktok"].targeting = read | described(
+        ["United States"], ["Ages 25–34, 35–44", "Interests: Home Improvement"], shows=["TikTok"],
+        runs=hours([(day, 480, 1200) for day in range(5)]))
     remember(db, "meta", "saved", "sample-saved", "Remodelers in Texas", account=meta.account, size=410000,
              detail="Texas · Ages 35+; and Interests: Renovation",
              spec={"geo_locations": {"regions": [{"key": "3886", "name": "Texas"}]}, "age_min": 35})

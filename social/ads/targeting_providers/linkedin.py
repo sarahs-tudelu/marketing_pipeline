@@ -21,6 +21,7 @@ from .criteria import (
     LINKEDIN_SEGMENTS,
     LINKEDIN_URNS,
     Refused,
+    dates,
     described,
     words,
 )
@@ -96,7 +97,23 @@ def linkedin_names(db, api, account, urns):
     return names, learned
 
 
-def linkedin_described(criteria, names, expansion=False):
+def linkedin_runs(campaign):
+    """A campaign's run dates. LinkedIn gives them in milliseconds since 1970, in UTC."""
+    schedule = campaign.get("runSchedule") or {}
+
+    def day(ms):
+        return datetime.fromtimestamp(int(ms) / 1000, timezone.utc).date().isoformat() if ms else None
+
+    return dates(day(schedule.get("start")), day(schedule.get("end")))
+
+
+def linkedin_shows(campaign):
+    if campaign.get("offsiteDeliveryEnabled"):
+        return ["LinkedIn and the LinkedIn Audience Network (partner apps and sites)"]
+    return ["LinkedIn"]
+
+
+def linkedin_described(criteria, names, expansion=False, campaign=None):
     kinds = {facet: kind for kind, facet in LINKEDIN_FACETS.items()}
 
     def named(urn):
@@ -121,7 +138,9 @@ def linkedin_described(criteria, names, expansion=False):
         if expansion
         else []
     )
-    return described(places, who, notes)
+    if campaign is None:
+        return described(places, who, notes)
+    return described(places, who, notes, linkedin_shows(campaign), linkedin_runs(campaign))
 
 
 def linkedin_account(db, api, lines):
@@ -176,7 +195,7 @@ def linkedin_account(db, api, lines):
     names |= {r["remote_id"]: r["name"] for r in found["audiences"].get("custom", []) if r.get("name")}
     for key, campaign in campaigns.items():
         found["lines"][key] = linkedin_described(
-            campaign.get("targetingCriteria") or {}, names, bool(campaign.get("audienceExpansionEnabled"))
+            campaign.get("targetingCriteria") or {}, names, bool(campaign.get("audienceExpansionEnabled")), campaign
         )
     for t in templates:
         found["audiences"]["saved"].append(

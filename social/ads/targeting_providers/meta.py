@@ -17,9 +17,16 @@ from .criteria import (
     META_PLACES,
     META_SUBTYPES,
     Refused,
+    dates,
     described,
+    hours,
     words,
 )
+
+META_PLATFORMS = {
+    "facebook": "Facebook", "instagram": "Instagram", "messenger": "Messenger",
+    "audience_network": "Audience Network", "threads": "Threads", "whatsapp": "WhatsApp",
+}
 
 
 def meta_list(api, path, fields, limit=300):
@@ -91,11 +98,38 @@ def meta_people(spec):
     return who
 
 
-def meta_described(spec, names=None):
+def meta_shows(spec):
+    """Where an ad set's ads appear: Meta's apps and their positions, or Meta's automatic placements."""
+    chosen = spec.get("publisher_platforms") or []
+    if not chosen:
+        return ["Meta's automatic placements"]
+    shows = []
+    for app in chosen:
+        positions = [words(p).lower() for p in spec.get(app + "_positions") or []]
+        shows.append(META_PLATFORMS.get(app, words(app)) + (f" ({', '.join(positions)})" if positions else ""))
+    devices = spec.get("device_platforms") or []
+    if len(devices) == 1:
+        shows.append(words(devices[0]) + " only")
+    return shows
+
+
+def meta_runs(adset):
+    """When an ad set runs: its dates, and the days and hours of a schedule (Meta counts days from Sunday)."""
+    slots = [((day - 1) % 7, s.get("start_minute", 0), s.get("end_minute", 1440))
+             for s in adset.get("adset_schedule") or [] for day in s.get("days") or []]
+    zones = {s.get("timezone_type") for s in adset.get("adset_schedule") or []}
+    zone = "each viewer's time" if zones == {"USER"} else "the ad account's time"
+    return dates(adset.get("start_time"), adset.get("end_time")) + hours(slots, zone)
+
+
+def meta_described(spec, names=None, adset=None):
+    """An ad set's or saved audience's targeting in words. With the ad set, also where and when it shows."""
     notes = []
     if (spec.get("targeting_automation") or {}).get("advantage_audience") == 1:
         notes.append("Meta's Advantage+ audience is on, so Meta may show these ads beyond this targeting.")
-    return described(meta_places(spec, names), meta_people(spec), notes)
+    if adset is None:
+        return described(meta_places(spec, names), meta_people(spec), notes)
+    return described(meta_places(spec, names), meta_people(spec), notes, meta_shows(spec), meta_runs(adset))
 
 
 def meta_atoms(spec):
@@ -110,11 +144,12 @@ def meta_atoms(spec):
 
 def meta_line(api, line, names=None):
     """What an ad set targets, as Meta reports it: the description and the spec."""
-    row = api.request("GET", "/" + line.budget_id, params={"fields": "account_id,targeting"})
+    row = api.request("GET", "/" + line.budget_id,
+                      params={"fields": "account_id,targeting,start_time,end_time,adset_schedule"})
     if str(row.get("account_id")) != line.account:
         raise ValueError("it belongs to another ad account")
     spec = row.get("targeting") or {}
-    return meta_described(spec, names), spec
+    return meta_described(spec, names, row), spec
 
 
 def meta_account(db, api, lines):

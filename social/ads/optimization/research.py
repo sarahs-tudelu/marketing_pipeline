@@ -88,8 +88,9 @@ TOOLS = [
     tool(
         "get_platform_targeting",
         "Read what a platform's registered lines target as the platform reports it, the saved and custom "
-        "audiences its ad account already holds, and whether Studio can create test lines there. Meta "
-        "(facebook, instagram) and LinkedIn.",
+        "audiences its ad account already holds, and whether Studio can create test lines there. Each line's "
+        "targets say who and where it reaches, where its ads show and when they run. Every platform with ad "
+        "lines; Studio creates test lines only where can_create_lines is true.",
         {"platform": {"type": "string"}},
         ["platform"],
     ),
@@ -260,7 +261,7 @@ def dispatch(db, settings, name, args, today, client=None):
         except ValueError as exc:
             return {"status": "not_recorded", "reason": str(exc)[:600]}
         told = next(item for item in advice.listing(db, row.platform) if item["id"] == row.id)
-        if row.kind == "line" and targeting.network_of(row.platform) in targeting.NETWORKS and (
+        if row.kind == "line" and targeting.network_of(row.platform) in targeting.CREATES and (
                 targeting.overview(db, settings, row.platform, today)["can_create_lines"]):
             told["note"] = ("Studio can create test lines on this platform. Use create_test_line unless the "
                             "targeting needs something it can't set.")

@@ -6,11 +6,17 @@ from typing import Literal
 from pydantic import Field
 from sqlalchemy import select
 
+from ...db import now
 from ..data import Input
 from ..models import AdLine
 
-NAMES = {"meta": "Meta", "linkedin": "LinkedIn"}
-NETWORKS = tuple(NAMES)
+NAMES = {
+    "meta": "Meta", "linkedin": "LinkedIn", "x": "X", "tiktok": "TikTok", "pinterest": "Pinterest",
+    "google": "Google Ads", "microsoft": "Microsoft Advertising", "reddit": "Reddit", "chatgpt": "ChatGPT Ads",
+}
+NETWORKS = tuple(NAMES)  # Networks whose lines' targeting and accounts' audiences Studio reads
+CREATES = ("meta", "linkedin")  # Networks Studio creates test lines on
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 ACCOUNT_KINDS = ("saved", "custom")  # Audiences an ad account holds, as opposed to catalogue options
 WEEKLY_LINES = 6  # Three experiments can start in a week, each with two arms.
 KIND_LABELS = {
@@ -26,6 +32,8 @@ KIND_LABELS = {
     "title": "Job titles",
     "company_size": "Company sizes",
     "skill": "Skills",
+    "community": "Communities",
+    "interest_keyword": "Interest keywords",
     "custom": "Audiences",
 }
 
@@ -133,7 +141,10 @@ LINKEDIN_COPIED = (
     "optimizationPreference",
     "pacingStrategy",
 )
-KINDS = {"meta": ("location", *META_DETAIL), "linkedin": tuple(k for k in LINKEDIN_FACETS if k != "custom")}
+KINDS = {"meta": ("location", *META_DETAIL), "linkedin": tuple(k for k in LINKEDIN_FACETS if k != "custom"),
+         "pinterest": ("location",), "x": ("location", "interest"), "tiktok": ("location", "interest"),
+         "google": ("location", "interest"), "microsoft": ("location",), "reddit": ("location", "community", "interest"),
+         "chatgpt": ("location",)}
 
 
 class Refused(ValueError):
@@ -186,7 +197,7 @@ class LineSpec(Input):
 
 
 def network_of(platform):
-    return "meta" if platform in {"facebook", "instagram", "meta"} else platform
+    return {"facebook": "meta", "instagram": "meta", "youtube": "google"}.get(platform, platform)
 
 
 def words(code):
@@ -194,7 +205,7 @@ def words(code):
 
 
 def accounts(db):
-    """Each Meta and LinkedIn ad account with a current registered line, and its lines."""
+    """Each ad account Studio reads targeting from that has a current registered line, and its lines."""
     found = defaultdict(list)
     for line in db.scalars(
         select(AdLine)
@@ -205,7 +216,88 @@ def accounts(db):
     return dict(found)
 
 
-def described(places, who, notes=()):
-    """A line's or audience's targeting in words: where, then who."""
+def known(db, network, ids, account=""):
+    """Names Studio already read for these option or audience IDs on a network."""
+    from ..models import AdTarget
+
+    ids = {str(i) for i in ids if i not in (None, "")}
+    if not ids:
+        return {}
+    return dict(db.execute(select(AdTarget.remote_id, AdTarget.name).where(
+        AdTarget.network == network, AdTarget.account.in_(["", account]), AdTarget.remote_id.in_(ids))).all())
+
+
+def ages(low=None, high=None):
+    """An age range in words, or nothing for everyone 18 and over."""
+    low, high = int(low or 18), int(high or 0)
+    if low <= 18 and (not high or high >= 65):
+        return []
+    return [f"Ages {low}–{high}" if high and high < 65 else f"Ages {low}+"]
+
+
+def genders(values):
+    found = {str(v).lower() for v in values or []} - {"unknown", "", "gender_unlimited"}
+    return {frozenset({"male"}): ["Men"], frozenset({"female"}): ["Women"]}.get(frozenset(found), [])
+
+
+def epoch_day(seconds):
+    """A date from seconds since 1970, in UTC."""
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(int(seconds), timezone.utc).date().isoformat() if seconds else None
+
+
+def described(places, who, notes=(), shows=(), runs=()):
+    """A line's or audience's targeting in words: where, who, where its ads appear and when they run."""
     summary = (", ".join(places) or "No place set") + " · " + ("; and ".join(who) or "everyone there")
-    return {"summary": summary[:1000], "places": places[:50], "who": who[:20], "notes": list(notes)}
+    if shows:
+        summary += " · Shows on " + ", ".join(shows)
+    if runs:
+        summary += " · " + "; ".join(runs)
+    return {"summary": summary[:1000], "places": places[:50], "who": who[:20], "placements": list(shows)[:20],
+            "schedule": list(runs)[:10], "notes": list(notes)}
+
+
+def clock(minute):
+    return f"{int(minute) // 60:02d}:{int(minute) % 60:02d}"
+
+
+def day_span(days):
+    """Weekdays (0 is Monday) in words, runs of three or more joined: Mon–Fri, Sat, Sun."""
+    days, parts, run = sorted(set(days)), [], []
+    for day in days:
+        if run and day != run[-1] + 1:
+            parts.append(run)
+            run = []
+        run.append(day)
+    if run:
+        parts.append(run)
+    return ", ".join(f"{DAYS[r[0]]}–{DAYS[r[-1]]}" if len(r) > 2 else ", ".join(DAYS[d] for d in r) for r in parts)
+
+
+def hours(slots, zone=""):
+    """When in the week ads run, from (weekday with 0 as Monday, start minute, end minute) slots.
+
+    Slots that cover the whole week say nothing, so a line without a day-and-hour schedule reads the same.
+    """
+    times = defaultdict(set)
+    for day, start, end in slots:
+        times[(int(start), int(end))].add(int(day))
+    if not times or times == {(0, 1440): set(range(7))}:
+        return []
+    parts = [f"{day_span(days)} {clock(start)}–{clock(end)}"
+             for (start, end), days in sorted(times.items(), key=lambda item: (min(item[1]), item[0]))]
+    return ["Runs " + "; ".join(parts) + (f" ({zone})" if zone else "")]
+
+
+def dates(start=None, end=None, today=None):
+    """A line's start and end dates in words, when they limit it: a start still ahead, or any end."""
+
+    def day(value):
+        text = str(value or "")[:10]
+        return text if len(text) == 10 and text[4] == "-" else ""
+
+    today, start, end = str(today or now().date()), day(start), day(end)
+    if end:
+        return [f"From {start} to {end}" if start and start > today else f"Until {end}"]
+    return [f"From {start}"] if start and start > today else []
