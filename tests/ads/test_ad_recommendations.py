@@ -263,7 +263,8 @@ def test_an_administrator_registers_the_recommended_line_and_the_review_tests_it
     asked = {arm: ask(db, name=f"Studio test · {arm}", arm=arm, location=place, where=[place])
              for arm, place in (("control", "United States"), ("variant", "Chicago"))}
     told = research.dispatch(db, settings, "get_platform_targeting", {"platform": "x"}, today)
-    assert not told["can_create_lines"] and "recommend_targeting" in told["why_not"]
+    # Studio creates X lines too. A line it can't build is still one to ask an administrator for.
+    assert told["can_create_lines"]
     assert [(r["name"], r["status"], r["next"]) for r in told["recommended"]] == [
         (f"Studio test · {arm}", "waiting", "Waiting for an administrator to set it up on the ad platform.")
         for arm in ("variant", "control")]

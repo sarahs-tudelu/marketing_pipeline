@@ -15,7 +15,7 @@ NAMES = {
     "google": "Google Ads", "microsoft": "Microsoft Advertising", "reddit": "Reddit", "chatgpt": "ChatGPT Ads",
 }
 NETWORKS = tuple(NAMES)  # Networks whose lines' targeting and accounts' audiences Studio reads
-CREATES = ("meta", "linkedin")  # Networks Studio creates test lines on
+CREATES = ("meta", "linkedin", "x", "tiktok", "pinterest")  # Networks Studio creates test lines on
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 ACCOUNT_KINDS = ("saved", "custom")  # Audiences an ad account holds, as opposed to catalogue options
 WEEKLY_LINES = 6  # Three experiments can start in a week, each with two arms.

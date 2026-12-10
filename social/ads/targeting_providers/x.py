@@ -126,3 +126,113 @@ def x_search(api, line, kind, query):
              detail=" · ".join(filter(None, [words(r.get("location_type")), r.get("country_code")])))
         for r in rows if r.get("targeting_value")
     ]
+
+
+# Creating a test line: a paused campaign holding one line item, copied from a registered line.
+
+X_COPIED = ("objective", "product_type", "bid_strategy", "bid_amount_local_micro", "goal", "pay_by", "advertiser_domain",
+            "primary_web_event_tag", "frequency_cap", "duration_in_days", "standard_delivery")
+# Audience expansion isn't copied, so a new line reaches the audience it is labelled with.
+# Targeting X adds together: a person matching any one of these is reached, within the line's places and ages.
+X_UNION = set(WHO) - {"AGE", "GENDER", "LANGUAGE"}
+X_KINDS = {"custom": "CUSTOM_AUDIENCE", "interest": "INTEREST", "location": "LOCATION"}
+
+
+def x_source(api, line):
+    """The registered line item, its campaign and its targeting, as X reports them."""
+    from ...connections import X_ADS_RECONNECT
+
+    if not api.x_can_write:
+        raise ValueError(X_ADS_RECONNECT)
+    item = api.request("GET", f"/accounts/{line.account}/line_items/{line.report_id}")["data"]
+    campaign = api.request("GET", f"/accounts/{line.account}/campaigns/{line.budget_id}")["data"]
+    if not campaign.get("funding_instrument_id"):
+        raise ValueError("X didn't say how that campaign is paid for, so Studio can't copy it.")
+    criteria = [c for c in cursor_pages(api, f"/accounts/{line.account}/targeting_criteria",
+                                        {"line_item_ids": line.report_id, "count": 1000}) if not c.get("deleted")]
+    return item, campaign, criteria
+
+
+def x_targeting(criteria, places, include, exclude):
+    """The new line item's criteria: the copied one's, with where or who replaced."""
+    if len(include) > 1:
+        raise ValueError("X reaches anyone who matches one of a line's audiences or interests, so give include as "
+                         "one group.")
+    if any(t.kind != "custom" for t in exclude):
+        raise ValueError("On X, exclude custom audiences only.")
+    kept = []
+    for c in criteria:
+        kind, excluded = c.get("targeting_type"), c.get("operator_type") == "NE"
+        if (places and kind == "LOCATION" and not excluded) or (include and kind in X_UNION and not excluded) \
+                or (exclude and kind == "CUSTOM_AUDIENCE" and excluded):
+            continue
+        kept.append({"targeting_type": kind, "targeting_value": str(c.get("targeting_value")),
+                     "operator_type": c.get("operator_type") or "EQ", "name": c.get("name") or ""})
+    for operator, rows in (("EQ", places + (include[0] if include else [])), ("NE", exclude)):
+        kept += [{"targeting_type": X_KINDS[t.kind], "targeting_value": t.remote_id, "operator_type": operator,
+                  "name": t.name} for t in rows]
+    return kept
+
+
+def later(value, at):
+    """A copied end time, if it is still ahead."""
+    return value if value and str(value) > at else None
+
+
+def x_create(api, line, item, campaign, name, daily_cents, criteria):
+    from datetime import datetime, timezone
+
+    from .criteria import Refused
+
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    chosen = item.get("placements") or []
+    params = {key: item[key] for key in X_COPIED if item.get(key) not in (None, "", [])} | {
+        "name": name, "entity_status": "ACTIVE", "start_time": at,  # Its campaign is paused, so nothing runs.
+        "placements": ",".join(chosen) if isinstance(chosen, list) else chosen,
+    }
+    if item.get("categories"):
+        params["categories"] = ",".join(item["categories"]) if isinstance(item["categories"], list) else item["categories"]
+    if end := later(item.get("end_time"), at):
+        params["end_time"] = end
+
+    def send():
+        try:
+            made = api.request("POST", f"/accounts/{line.account}/campaigns", params={
+                "funding_instrument_id": campaign["funding_instrument_id"], "name": name, "entity_status": "PAUSED",
+                "daily_budget_amount_local_micro": daily_cents * 10000})["data"]
+        except ValueError as exc:
+            if "HTTP 4" in str(exc):
+                raise Refused(f"X refused the line's campaign: {exc}") from None
+            raise
+        # From here a paused campaign exists, so a failure leaves the request uncertain.
+        made_item = api.request("POST", f"/accounts/{line.account}/line_items",
+                                params=params | {"campaign_id": made["id"]})["data"]
+        if criteria:
+            api.request("POST", f"/batch/accounts/{line.account}/targeting_criteria", body=[
+                {"operation_type": "Create", "params": {k: v for k, v in c.items() if k != "name"}
+                 | {"line_item_id": made_item["id"]}} for c in criteria])
+        return str(made_item["id"]), str(made["id"])
+
+    return send
+
+
+def x_build(db, api, line, name, daily_cents, places, include, exclude):
+    item, campaign, criteria = x_source(api, line)
+    sent = x_targeting(criteria, places, include, exclude)
+    return sent, {}, x_create(api, line, item, campaign, name, daily_cents, sent), x_described(item, sent), []
+
+
+def x_stored(api, line, sent, names):
+    item = api.request("GET", f"/accounts/{line.account}/line_items/{line.report_id}")["data"]
+    found = [c for c in cursor_pages(api, f"/accounts/{line.account}/targeting_criteria",
+                                     {"line_item_ids": line.report_id, "count": 1000}) if not c.get("deleted")]
+
+    def atoms(rows):
+        return {(c.get("targeting_type"), str(c.get("targeting_value")), c.get("operator_type") or "EQ") for c in rows}
+
+    return x_described(item, found), atoms(sent) <= atoms(found)
+
+
+def x_holds_ads(api, line):
+    return api.request("GET", f"/accounts/{line.account}/promoted_tweets",
+                       params={"line_item_ids": line.report_id, "count": 1}).get("data")

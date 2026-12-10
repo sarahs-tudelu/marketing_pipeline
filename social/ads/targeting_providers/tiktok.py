@@ -190,3 +190,106 @@ def tiktok_search(api, line, kind, query):
     return [dict(kind="location", remote_id=str(tag["geo"]["geo_id"]), name=tag.get("name") or tag["geo"]["geo_id"],
                  detail=" · ".join(filter(None, [words(tag["geo"].get("geo_type")), tag["geo"].get("description")])))
             for tag in data.get("targeting_tag_list") or [] if (tag.get("geo") or {}).get("geo_id")][:20]
+
+
+# Creating a test line: a paused ad group in the registered ad group's campaign, with its own daily budget.
+
+TIKTOK_COPIED = (
+    "campaign_id", "promotion_type", "promotion_target_type", "optimization_goal", "optimization_event", "pixel_id",
+    "billing_event", "bid_type", "bid_price", "conversion_bid_price", "deep_bid_type", "roas_bid", "pacing",
+    "placement_type", "placements", "search_result_enabled", "age_groups", "gender", "languages", "location_ids",
+    "zipcode_ids", "interest_category_ids", "interest_keyword_ids", "purchase_intention_keyword_ids", "actions",
+    "audience_ids", "excluded_audience_ids", "operating_systems", "network_types", "device_price_ranges",
+    "spending_power", "household_income", "dayparting", "frequency", "frequency_schedule", "brand_safety_type",
+    "comment_disabled", "video_download_disabled", "share_disabled", "click_attribution_window",
+    "view_attribution_window", "attribution_event_count", "app_id", "is_hfss",
+)
+TIKTOK_WHO = {"custom": "audience_ids", "interest": "interest_category_ids"}
+TIKTOK_SMALLEST = 2000  # TikTok's smallest daily budget for an ad group, in cents
+
+
+def tiktok_source(api, line):
+    group = api.request("GET", "/adgroup/get/", params={
+        "advertiser_id": line.account, "filtering": json.dumps({"adgroup_ids": [line.budget_id]})})["list"][0]
+    campaign = api.request("GET", "/campaign/get/", params={
+        "advertiser_id": line.account, "filtering": json.dumps({"campaign_ids": [str(group["campaign_id"])]})})["list"][0]
+    if campaign.get("budget_optimize_on") or group.get("budget_mode") not in {"BUDGET_MODE_DAY",
+                                                                             "BUDGET_MODE_DYNAMIC_DAILY_BUDGET"}:
+        raise ValueError("That ad group's campaign holds the budget, so a new ad group can't have a daily budget of its "
+                         "own. Copy a line whose ad group has its own daily budget.")
+    return group
+
+
+def tiktok_targeting(group, places, include, exclude):
+    """The fields a new ad group replaces: where, who, or who it leaves out."""
+    changed = {}
+    if places:
+        changed |= {"location_ids": [t.remote_id for t in places], "zipcode_ids": []}
+    if include:
+        kinds = [{t.kind for t in rows} for rows in include]
+        if any(len(k) != 1 for k in kinds) or len({next(iter(k)) for k in kinds}) != len(kinds) \
+                or not set().union(*kinds) <= set(TIKTOK_WHO):
+            raise ValueError("On TikTok, give at most one include group of custom audiences and one of interests. "
+                             "TikTok reaches people who match any audience in a group and the interests too.")
+        changed |= {field: [] for field in ("audience_ids", "interest_category_ids", "interest_keyword_ids",
+                                            "purchase_intention_keyword_ids", "actions")}
+        for rows in include:
+            changed[TIKTOK_WHO[rows[0].kind]] = [t.remote_id for t in rows]
+    if exclude:
+        if any(t.kind != "custom" for t in exclude):
+            raise ValueError("On TikTok, exclude custom audiences only.")
+        changed["excluded_audience_ids"] = [t.remote_id for t in exclude]
+    return {key: group.get(key) for key in TIKTOK_COPIED if group.get(key) not in (None, "", [])} | changed
+
+
+def tiktok_create(api, line, group, name, daily_cents, fields):
+    from datetime import datetime, timezone
+
+    from .criteria import Refused
+
+    if daily_cents < TIKTOK_SMALLEST:
+        raise ValueError(f"TikTok's smallest daily budget for an ad group is ${TIKTOK_SMALLEST // 100}.")
+    at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    payload = dict(fields)
+    if payload.get("placement_type") == "PLACEMENT_TYPE_AUTOMATIC":
+        payload.pop("placements", None)  # TikTok chooses them.
+    end = group.get("schedule_end_time") if group.get("schedule_type") == "SCHEDULE_START_END" else None
+    payload |= {"advertiser_id": line.account, "adgroup_name": name, "operation_status": "DISABLE",
+                "budget_mode": "BUDGET_MODE_DAY", "budget": daily_cents / 100, "schedule_start_time": at}
+    payload |= ({"schedule_type": "SCHEDULE_START_END", "schedule_end_time": end} if end and end > at
+                else {"schedule_type": "SCHEDULE_FROM_NOW"})
+
+    def send():
+        try:
+            made = api.request("POST", "/adgroup/create/", body=payload)
+        except ValueError as exc:
+            if "rejected" in str(exc) or "HTTP 4" in str(exc):
+                raise Refused(f"TikTok refused the line: {exc}") from None
+            raise
+        return str(made["adgroup_id"])
+
+    return send
+
+
+def tiktok_build(db, api, line, name, daily_cents, places, include, exclude):
+    group = tiktok_source(api, line)
+    fields = tiktok_targeting(group, places, include, exclude)
+    names = {t.remote_id: t.name for t in places + exclude + [t for rows in include for t in rows]}
+    names = known(db, "tiktok", [v for key in ("location_ids", "interest_category_ids", "audience_ids")
+                                 for v in fields.get(key) or []], line.account) | names
+    send = tiktok_create(api, line, group, name, daily_cents, fields)
+    return fields, names, send, tiktok_described(fields, names), []
+
+
+def tiktok_stored(api, line, sent, names):
+    group = api.request("GET", "/adgroup/get/", params={
+        "advertiser_id": line.account, "filtering": json.dumps({"adgroup_ids": [line.budget_id]})})["list"][0]
+    kept = all({str(v) for v in sent.get(key) or []} <= {str(v) for v in group.get(key) or []}
+               for key in ("location_ids", "audience_ids", "excluded_audience_ids", "interest_category_ids"))
+    return tiktok_described(group, names), kept
+
+
+def tiktok_holds_ads(api, line):
+    return api.request("GET", "/ad/get/", params={
+        "advertiser_id": line.account, "filtering": json.dumps({"adgroup_ids": [line.budget_id]}), "page_size": 1,
+    }).get("list")

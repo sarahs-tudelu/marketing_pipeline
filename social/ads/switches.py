@@ -29,7 +29,8 @@ SWITCHES = (
     Switch("agent_experiments", AGENT, "Plan experiments",
            "The weekly review proposes experiments and has both arms' ads written and checked.", True),
     Switch("agent_test_lines", AGENT, "Create test lines",
-           "The weekly review creates paused test lines on Meta and LinkedIn for an experiment's arms.", True),
+           "The weekly review creates paused test lines on Meta, LinkedIn, X, TikTok and Pinterest for an "
+           "experiment's arms.", True),
     Switch("agent_targeting_advice", AGENT, "Recommend targeting to set up",
            "The weekly review writes down an audience or a test line for an administrator to create on an ad "
            "platform, where Studio can't create it itself.", True),

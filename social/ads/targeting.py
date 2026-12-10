@@ -3,8 +3,9 @@ platform's targeting options, and create paused test lines for experiments.
 
 Studio reads targeting on every platform in NETWORKS: who a line reaches, where, where its ads appear and
 when they run. It creates test lines on those in CREATES. A new line copies a registered line's campaign,
-bidding and placements and replaces only who it reaches or where. It is created paused, read back and
-registered inactive. A person turns it on, while it holds no ads, before it can carry an experiment arm.
+bidding and placements and replaces only who it reaches or where. On X it is a new paused campaign holding
+one line item; elsewhere it is a paused ad set, campaign or ad group with its own daily budget. It is read
+back and registered inactive. A person turns it on, while it holds no ads, before it can carry an arm.
 """
 
 import hashlib
@@ -54,10 +55,22 @@ from .targeting_providers.meta import (
     meta_targeting,
 )
 from .targeting_providers.microsoft import microsoft_account, microsoft_search
-from .targeting_providers.pinterest import pinterest_account, pinterest_search
+from .targeting_providers.pinterest import (
+    pinterest_account,
+    pinterest_build,
+    pinterest_holds_ads,
+    pinterest_search,
+    pinterest_stored,
+)
 from .targeting_providers.reddit import reddit_account, reddit_search
-from .targeting_providers.tiktok import tiktok_account, tiktok_search
-from .targeting_providers.x import x_account, x_search
+from .targeting_providers.tiktok import (
+    tiktok_account,
+    tiktok_build,
+    tiktok_holds_ads,
+    tiktok_search,
+    tiktok_stored,
+)
+from .targeting_providers.x import x_account, x_build, x_holds_ads, x_search, x_stored
 
 # How Studio reads each network's targeting and searches its catalogue.
 READERS = {"meta": meta_account, "linkedin": linkedin_account, "pinterest": pinterest_account, "x": x_account,
@@ -69,6 +82,10 @@ SEARCHES = {
     "pinterest": pinterest_search, "x": x_search, "tiktok": tiktok_search, "google": google_search,
     "microsoft": microsoft_search, "reddit": reddit_search, "chatgpt": chatgpt_search,
 }
+# How Studio builds a test line on each network beyond Meta and LinkedIn, reads it back, and checks it holds no ads.
+BUILDERS = {"x": x_build, "tiktok": tiktok_build, "pinterest": pinterest_build}
+READ_BACK = {"x": x_stored, "tiktok": tiktok_stored, "pinterest": pinterest_stored}
+HOLDS_ADS = {"x": x_holds_ads, "tiktok": tiktok_holds_ads, "pinterest": pinterest_holds_ads}
 
 
 def remember(db, network, kind, remote_id, name, *, account="", detail="", size=None, spec=None, usable=True,
@@ -221,7 +238,8 @@ def create_line(db, settings, client, spec, actor, today):
     state = locked_policy(db)
     model = db.get(AdLine, spec.like_line)
     if not model or model.deleted_at is not None or model.network not in CREATES:
-        raise ValueError("Copy a registered line on " + " or ".join(NAMES[n] for n in CREATES) + ".")
+        names = [NAMES[n] for n in CREATES]
+        raise ValueError(f"Copy a registered line on {', '.join(names[:-1])} or {names[-1]}.")
     if issue := writable(db, settings, state, model.platform, today):
         raise ValueError(issue)
     audience, network = listed(spec.audience), model.network
@@ -247,6 +265,7 @@ def create_line(db, settings, client, spec, actor, today):
                             spec=spec.model_dump(), actor=actor)
     # The tag tells one requested line from another in an ads manager.
     name = " · ".join(filter(None, [f"Studio test {key[:6]}", label(audience), location]))[:150]
+    notes = []  # What the new line couldn't copy, kept with its targeting
     if network == "meta":
         source = api.request("GET", "/" + model.budget_id, params={"fields": (
             "account_id,campaign_id,daily_budget,billing_event,optimization_goal,bid_strategy,bid_amount,"
@@ -257,7 +276,7 @@ def create_line(db, settings, client, spec, actor, today):
         names = {t.remote_id: t.name for t in places}
         send = meta_create(api, model, source, name, spec.daily_cents, targeting)
         summary = meta_described(targeting, names, source)  # Placements and dates as the copied ad set has them
-    else:
+    elif network == "linkedin":
         source = api.request("GET", api.path)
         if not isinstance(source.get("targetingCriteria"), dict):
             raise ValueError("LinkedIn shows no targeting on that campaign to copy.")
@@ -265,6 +284,9 @@ def create_line(db, settings, client, spec, actor, today):
         names, _ = linkedin_names(db, api, model.account, criteria_urns(targeting))
         send = linkedin_create(api, model, source, name, spec.daily_cents, targeting)
         summary = linkedin_described(targeting, names, campaign=source)
+    else:
+        targeting, names, send, summary, notes = BUILDERS[network](db, api, model, name, spec.daily_cents, places,
+                                                                    include, exclude)
     request.plan = {"name": name, "summary": summary["summary"], "like": model.id, "audience": audience,
                     "location": location, "daily_cents": spec.daily_cents, "reason": spec.reason}
     # Saved before anything is sent, so an answer that never arrives can't lead to a second line.
@@ -288,6 +310,8 @@ def create_line(db, settings, client, spec, actor, today):
         if writable(db, settings, locked_policy(db), model.platform, today):
             raise Refused("Ad changes were stopped before the line was sent.")
         remote = send()
+        # On X the budget sits on a campaign of its own, above the line item that reports.
+        report_id, budget_id = remote if isinstance(remote, tuple) else (remote, remote)
     except Refused as exc:
         raise ValueError(close("refused", str(exc), "line_create_refused")) from None
     except Exception:
@@ -295,18 +319,20 @@ def create_line(db, settings, client, spec, actor, today):
             "uncertain", f"{NAMES[network]} didn't confirm the line. Look for “{name}” in the ad account before "
             "asking for it again.", "line_create_unverified")) from None
     request = db.get(AdLineRequest, request_id, populate_existing=True)
-    request.remote_id = remote
+    request.remote_id = report_id
     db.commit()
     try:
         locked_policy(db)
         row = register(db, LineInput(campaign_ids=model.campaign_ids, platform=model.platform, account=model.account,
-                                     report_id=remote, budget_id=remote, daily_cents=spec.daily_cents, currency="USD",
+                                     report_id=report_id, budget_id=budget_id, daily_cents=spec.daily_cents,
+                                     currency="USD",
                                      pool="test", location=location, audience=audience), actor)
         verified = AdsAPI(db, settings, row, client)
         if verified.budget(row) != 0 or verified.budget(row, include_paused=True) != spec.daily_cents:
             raise ValueError("Provider did not confirm the paused line.")
         row.active = False
         row.targeting = stored(verified, row, targeting, names, summary) | {"read_at": now().isoformat(timespec="seconds")}
+        row.targeting["notes"] = list(row.targeting.get("notes") or []) + notes
         request = db.get(AdLineRequest, request_id, populate_existing=True)
         request.state, request.line_id = "created", row.id
         if row.targeting.get("differs"):
@@ -317,7 +343,7 @@ def create_line(db, settings, client, spec, actor, today):
         return request
     except Exception:
         raise ValueError(close(
-            "uncertain", f"{NAMES[network]} made “{name}” ({remote}) but Studio couldn't confirm it is paused "
+            "uncertain", f"{NAMES[network]} made “{name}” ({report_id}) but Studio couldn't confirm it is paused "
             "with the right budget. Check it in the ad account.", "line_create_unverified")) from None
 
 
@@ -327,11 +353,13 @@ def stored(api, line, sent, names, planned):
         if line.network == "meta":
             seen, spec = meta_line(api, line, names)
             kept = meta_atoms(sent) <= meta_atoms(spec)
-        else:
+        elif line.network == "linkedin":
             campaign = api.request("GET", api.path)
             spec = campaign.get("targetingCriteria") or {}
             seen = linkedin_described(spec, names, bool(campaign.get("audienceExpansionEnabled")), campaign)
             kept = criteria_urns(sent) <= criteria_urns(spec)
+        else:
+            seen, kept = READ_BACK[line.network](api, line, sent, names)
     except (ValueError, TypeError, KeyError):
         return planned  # The line exists and is paused. Its targeting is read again with the daily job.
     if not kept:
@@ -363,9 +391,11 @@ def turn_on(db, settings, client, key, actor, today):
     api = AdsAPI(db, settings, line, client)
     if line.network == "meta":
         holds = api.request("GET", "/" + line.budget_id + "/ads", params={"fields": "id", "limit": 1}).get("data")
-    else:
+    elif line.network == "linkedin":
         holds = linkedin.creative_page(api, line.account, "campaigns",
                                        ["urn:li:sponsoredCampaign:" + line.budget_id]).get("elements")
+    else:
+        holds = HOLDS_ADS[line.network](api, line)
     if holds:
         raise ValueError("This line already holds ads, so turning it on would start spending. Turn it on in the "
                          "ad account once you have checked them.")

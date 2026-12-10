@@ -16,7 +16,7 @@ from pydantic import SecretStr
 from sqlalchemy import select, text
 
 from social.ads import jobs, targeting
-from social.ads.data import policy
+from social.ads.data import LineInput, policy, register
 from social.ads.demo import seed
 from social.ads.models import AdAccountSync, AdAudit, AdLine, AdLineRequest, AdTarget
 from social.ads.optimization import experiments, research
@@ -408,8 +408,11 @@ def test_a_line_is_only_built_from_what_the_platform_described_and_within_the_re
         # Two arms for 14 days must fit the month's testing reserve: 12% of $4,000 over 28 line-days.
         with pytest.raises(ValueError, match="at most 1714"):
             targeting.create_line(db, settings, client, LineSpec(**spec | {"daily_cents": 1715}), "weekly-agent", today)
-        with pytest.raises(ValueError, match="Copy a registered line on Meta or LinkedIn"):
-            targeting.create_line(db, settings, client, LineSpec(**spec | {"like_line": sample["x"].id}),
+        google = register(db, LineInput(platform="google", account="1234567890", report_id="42", budget_id="42",
+                                        daily_cents=1000, currency="USD"), "admin")
+        db.commit()
+        with pytest.raises(ValueError, match="Copy a registered line on Meta, LinkedIn, X, TikTok or Pinterest"):
+            targeting.create_line(db, settings, client, LineSpec(**spec | {"like_line": google.id}),
                                   "weekly-agent", today)
         with pytest.raises(ValueError, match="listed audience|Choose a listed"):
             targeting.create_line(db, settings, client, LineSpec(**spec | {"audience": "plumbers"}), "weekly-agent", today)
@@ -530,11 +533,13 @@ def test_the_weekly_review_sees_what_exists_and_plans_an_experiment_on_the_lines
     assert listed["targets"] == "United States · Industries: Construction · Shows on LinkedIn"
     with pytest.raises(ValueError, match="Ad platform access is off"):
         research.dispatch(db, settings, "find_targeting", {"platform": "facebook", "kind": "location", "query": "x"}, today)
-    # Studio reads Pinterest's lines and audiences too, but asks an administrator for its test lines.
+    # Studio creates Pinterest lines too, once a Pinterest line is registered to copy.
     elsewhere = research.dispatch(db, settings, "get_platform_targeting", {"platform": "pinterest"}, today)
     assert (elsewhere["can_create_lines"], elsewhere["recommended"], elsewhere["search_kinds"]) == (False, [], ["location"])
-    assert elsewhere["why_not"] == ("Studio reads targeting on Pinterest but doesn't create lines there. Use "
-                                    "recommend_targeting to ask an administrator for the test line.")
+    assert elsewhere["why_not"] == "No line is registered here."
+    ads_only = research.dispatch(db, settings, "get_platform_targeting", {"platform": "reddit"}, today)
+    assert ads_only["why_not"] == ("Studio reads targeting on Reddit but doesn't create lines there. Use "
+                                   "recommend_targeting to ask an administrator for the test line.")
     state = policy(db)
     state.mode = "recommend"
     db.commit()

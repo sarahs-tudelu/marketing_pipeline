@@ -104,7 +104,8 @@ TOOLS = [
     ),
     dict(
         name="create_test_line",
-        description="Create one paused test line on Meta or LinkedIn for an experiment arm: a copy of a "
+        description="Create one paused test line on Meta, LinkedIn, X, TikTok or Pinterest for an experiment "
+        "arm: a copy of a "
         "registered line with who it reaches or where replaced. With nothing replaced it is an exact copy, "
         "for a test of the ad itself. Call it once for each arm, with arm set to control and then variant. "
         "A person turns the line on before it can run.",

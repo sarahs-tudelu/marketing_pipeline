@@ -220,7 +220,7 @@ def test_searches_pinterests_places_by_name(db, settings, ads):
         targeting.search(db, settings, client, "pinterest", "interest", "kitchens")
 
 
-def test_the_weekly_review_sees_pinterest_targeting_but_is_told_to_ask_for_lines(db, settings, ads):
+def test_the_weekly_review_sees_pinterest_targeting_and_why_it_cant_create_a_line_yet(db, settings, ads):
     ads("pinterest", "549", "2680")
     db.commit()
     read(db, settings, Platforms())
@@ -228,7 +228,7 @@ def test_the_weekly_review_sees_pinterest_targeting_but_is_told_to_ask_for_lines
     assert seen["lines"][0]["targets"].startswith("United States, U.S.: Chicago")
     assert [a["name"] for a in seen["custom_audiences"]] == ["Kitchen planners", "Quote requests"]
     assert seen["search_kinds"] == ["location"] and not seen["can_create_lines"]
-    assert "doesn't create lines there" in seen["why_not"] and json.dumps(seen)
+    assert seen["why_not"] == "Ad writes are off in this Studio." and json.dumps(seen)
 
 
 def test_reads_an_x_line_items_targeting_and_the_accounts_audiences(db, settings, ads):

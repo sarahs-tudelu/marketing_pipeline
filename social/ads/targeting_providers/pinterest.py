@@ -172,3 +172,90 @@ def pinterest_search(api, line, kind, query):
             if wanted in name.casefold():
                 rows.append(dict(kind="location", remote_id=code, name=name, detail=words(listed)))
     return sorted(rows, key=lambda r: (not r["name"].casefold().startswith(wanted), len(r["name"])))[:15]
+
+
+# Creating a test line: a paused ad group in the registered ad group's campaign, with its own daily budget.
+
+PINTEREST_COPIED = ("campaign_id", "billable_event", "bid_strategy_type", "bid_in_micro_currency",
+                    "optimization_goal_metadata", "pacing_delivery_type", "placement_group", "tracking_urls",
+                    "lifetime_frequency_cap", "placement_traffic_type",
+                    "enable_offsite_placement")
+NO_KEYWORDS = "Pinterest keywords aren't copied to a line Studio creates. Add them in Ads Manager if the test needs them."
+
+
+def pinterest_source(api, line):
+    group = api.request("GET", f"/ad_accounts/{line.account}/ad_groups/{line.budget_id}")
+    if group.get("budget_type") != "DAILY":
+        raise ValueError("That ad group's campaign holds the budget, so a new ad group can't have a daily budget of its "
+                         "own. Copy a line whose ad group has its own daily budget.")
+    return group
+
+
+def pinterest_targeting(spec, places, include, exclude):
+    """The new ad group's targeting: the copied one's, with where or who replaced."""
+    if len(include) > 1 or any(t.kind != "custom" for t in [t for rows in include for t in rows] + exclude):
+        raise ValueError("On Pinterest, give one include group of custom audiences, and exclude custom audiences only.")
+    spec = {key: list(value) for key, value in (spec or {}).items()}
+    if places:
+        spec["LOCATION"] = [t.remote_id for t in places if t.detail != "Geo"]
+        spec["GEO"] = [t.remote_id for t in places if t.detail == "Geo"]
+    if include:
+        spec["AUDIENCE_INCLUDE"] = [t.remote_id for t in include[0]]
+    if exclude:
+        spec["AUDIENCE_EXCLUDE"] = [t.remote_id for t in exclude]
+    return {key: value for key, value in spec.items() if value}
+
+
+def pinterest_create(api, line, group, name, daily_cents, spec):
+    from time import time
+
+    from .criteria import Refused
+
+    payload = {key: group[key] for key in PINTEREST_COPIED if group.get(key) not in (None, "", [])} | {
+        "name": name, "status": "PAUSED", "budget_type": "DAILY",
+        "auto_targeting_enabled": False,  # So it reaches the audience it is labelled with
+        "budget_in_micro_currency": daily_cents * 10000, "targeting_spec": spec,
+    }
+    if group.get("end_time") and int(group["end_time"]) > time():
+        payload["end_time"] = int(group["end_time"])
+
+    def send():
+        try:
+            items = api.request("POST", f"/ad_accounts/{line.account}/ad_groups", body=[payload]).get("items") or []
+        except ValueError as exc:
+            if "HTTP 4" in str(exc):
+                raise Refused(f"Pinterest refused the line: {exc}") from None
+            raise
+        made = items[0] if items else {}
+        if made.get("exceptions") or not (made.get("data") or {}).get("id"):
+            said = "; ".join(str(e.get("message") or e.get("code")) for e in made.get("exceptions") or [])
+            raise Refused(f"Pinterest refused the line: {said or 'no ad group returned'}")
+        return str(made["data"]["id"])
+
+    return send
+
+
+def pinterest_build(db, api, line, name, daily_cents, places, include, exclude):
+    group = pinterest_source(api, line)
+    spec = pinterest_targeting(group.get("targeting_spec"), places, include, exclude)
+    names = known(db, "pinterest", [v for values in spec.values() for v in values], line.account)
+    names |= {t.remote_id: t.name for t in places + exclude + [t for rows in include for t in rows]}
+    try:
+        keywords = pages(api, f"/ad_accounts/{line.account}/keywords", {"ad_group_id": line.budget_id})
+    except ValueError:
+        keywords = []
+    notes = [NO_KEYWORDS] if any(not k.get("archived") for k in keywords) else []
+    send = pinterest_create(api, line, group, name, daily_cents, spec)
+    return spec, names, send, pinterest_described(group | {"targeting_spec": spec}, names), notes
+
+
+def pinterest_stored(api, line, sent, names):
+    group = api.request("GET", f"/ad_accounts/{line.account}/ad_groups/{line.budget_id}")
+    found = group.get("targeting_spec") or {}
+    kept = all({str(v) for v in values} <= {str(v) for v in found.get(key) or []} for key, values in sent.items())
+    return pinterest_described(group, names), kept
+
+
+def pinterest_holds_ads(api, line):
+    return api.request("GET", f"/ad_accounts/{line.account}/ads",
+                       params={"ad_group_ids": line.budget_id, "page_size": 1}).get("items")
