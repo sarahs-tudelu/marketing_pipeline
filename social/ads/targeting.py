@@ -26,6 +26,7 @@ from .targeting_providers.chatgpt import chatgpt_account, chatgpt_search
 from .targeting_providers.criteria import (
     ACCOUNT_KINDS,
     CREATES,
+    HOURS,
     KINDS,
     NAMES,
     NETWORKS,
@@ -33,7 +34,9 @@ from .targeting_providers.criteria import (
     LineSpec,  # noqa: F401
     Refused,
     accounts,
+    chosen_placements,
     network_of,
+    placement_options,
 )
 from .targeting_providers.google import google_account, google_search
 from .targeting_providers.linkedin import (
@@ -51,6 +54,7 @@ from .targeting_providers.meta import (
     meta_create,
     meta_described,
     meta_line,
+    meta_placed,
     meta_search,
     meta_targeting,
 )
@@ -191,6 +195,9 @@ def overview(db, settings, platform, today):
         "custom_audiences": [{"ref": t.id, "name": t.name, "type": t.detail, "people": t.size, "usable": t.usable}
                              for t in held if t.kind == "custom"],
         "search_kinds": list(KINDS.get(network, ())) if network in SEARCHES else [],
+        # Where a created line's ads can show, and whether its days and hours can be set
+        "placement_options": placement_options(platform) if network in CREATES else {},
+        "can_set_hours": network in HOURS,
         "can_create_lines": not blocked,
         "why_not": blocked,
         "max_daily_cents": state.monthly_cents * state.reserve_percent // 100 // 28,
@@ -250,6 +257,9 @@ def create_line(db, settings, client, spec, actor, today):
             "so two arms can run 14 days inside the monthly testing reserve."
         )
     saved, places, include, exclude = chosen(db, model, spec)
+    placements = chosen_placements(model.platform, spec.placements)
+    if spec.hours and network not in HOURS:
+        raise ValueError(f"Studio can't set the days and hours a line runs on {NAMES[network]}.")
     location = " ".join(spec.location.split()) or (", ".join(t.name for t in places)[:200] if places else model.location)
     week = today - timedelta(days=today.weekday())
     key = hashlib.sha256(json.dumps([str(week), spec.model_dump(exclude={"reason"})], sort_keys=True).encode()).hexdigest()
@@ -273,6 +283,8 @@ def create_line(db, settings, client, spec, actor, today):
         if str(source.get("account_id")) != model.account:
             raise ValueError("Meta account mismatch.")
         targeting = meta_targeting(source.get("targeting") or {}, saved, places, include, exclude)
+        if placements:
+            targeting = meta_placed(targeting, model.platform, placements)
         names = {t.remote_id: t.name for t in places}
         send = meta_create(api, model, source, name, spec.daily_cents, targeting)
         summary = meta_described(targeting, names, source)  # Placements and dates as the copied ad set has them
@@ -281,12 +293,14 @@ def create_line(db, settings, client, spec, actor, today):
         if not isinstance(source.get("targetingCriteria"), dict):
             raise ValueError("LinkedIn shows no targeting on that campaign to copy.")
         targeting = linkedin_targeting(source["targetingCriteria"], saved, places, include, exclude)
+        if placements:
+            source = source | {"offsiteDeliveryEnabled": placements == ["audience_network"]}
         names, _ = linkedin_names(db, api, model.account, criteria_urns(targeting))
         send = linkedin_create(api, model, source, name, spec.daily_cents, targeting)
         summary = linkedin_described(targeting, names, campaign=source)
     else:
         targeting, names, send, summary, notes = BUILDERS[network](db, api, model, name, spec.daily_cents, places,
-                                                                    include, exclude)
+                                                                    include, exclude, placements, spec.hours)
     request.plan = {"name": name, "summary": summary["summary"], "like": model.id, "audience": audience,
                     "location": location, "daily_cents": spec.daily_cents, "reason": spec.reason}
     # Saved before anything is sent, so an answer that never arrives can't lead to a second line.

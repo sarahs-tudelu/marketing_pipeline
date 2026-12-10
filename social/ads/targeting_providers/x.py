@@ -216,8 +216,10 @@ def x_create(api, line, item, campaign, name, daily_cents, criteria):
     return send
 
 
-def x_build(db, api, line, name, daily_cents, places, include, exclude):
+def x_build(db, api, line, name, daily_cents, places, include, exclude, placements=(), hours=()):
     item, campaign, criteria = x_source(api, line)
+    if placements:
+        item = item | {"placements": list(placements)}
     sent = x_targeting(criteria, places, include, exclude)
     return sent, {}, x_create(api, line, item, campaign, name, daily_cents, sent), x_described(item, sent), []
 

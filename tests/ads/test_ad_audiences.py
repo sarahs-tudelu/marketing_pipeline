@@ -362,7 +362,7 @@ def test_audience_and_location_are_set_and_tested_from_the_ads_pages(db, setting
             "csrf": csrf, "tab": "lines", "id": second.id, "audience": "plumbers", "location": ""}).text
         assert "Choose a listed audience" in refused
         page = client.get("/admin/ads?tab=experiments").text
-        for wanted in ("Who sees the ad and where", 'value="location"', 'value="emphasis"',
+        for wanted in ("Who sees the ad, where and when", 'value="location"', 'value="emphasis"',
                        "Audience both arms target", "Location both arms run in"):
             assert wanted in page
         page = client.post("/forms/ads/experiment", data={

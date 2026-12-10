@@ -380,7 +380,7 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         "action_label": action_label,
         # What an experiment can change: the targeting of its test lines, or one thing about the ad.
         "test_tags": {
-            "Who sees the ad and where": ["audience", "location"],
+            "Who sees the ad, where and when": ["audience", "location", "placement", "schedule"],
             "The ad itself": sorted(experiments.STYLE_FIELDS - {"audience"}),
         },
         "tested": experiments.tested,

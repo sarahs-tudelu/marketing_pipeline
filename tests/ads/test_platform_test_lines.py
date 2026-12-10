@@ -230,3 +230,42 @@ def test_targeting_a_platform_cant_express_is_refused_before_anything_is_sent(db
         create(db, settings, api, tiktok, exclude=[ref(db, "tiktok", "Home Improvement")])
     assert not api.sent and not api.x_campaigns.keys() - {"8f2k"} and not api.tiktok_groups
     assert policy(db).monthly_cents == 1_000_000
+
+
+def test_a_test_line_can_show_its_ads_elsewhere_or_at_other_hours(db, settings, writes):
+    tiktok, x = writes("tiktok", "7001", "1790"), writes("x", "18ce54", "4n7q", "8f2k")
+    pinterest = writes("pinterest", "549", "2680")
+    db.commit()
+    api = Writable()
+    read(db, settings, api)
+    seen = targeting.overview(db, settings, "tiktok", now().date())
+    assert seen["can_set_hours"] and seen["placement_options"]["PLACEMENT_PANGLE"] == "Pangle (partner apps)"
+    seen = targeting.overview(db, settings, "x", now().date())
+    assert not seen["can_set_hours"] and "TWITTER_SEARCH" in seen["placement_options"]
+    weekdays = {"days": ["Mon", "Tue", "Wed", "Thu", "Fri"], "start": "09:00", "end": "17:30"}
+    for line, change, why in (
+        (x, {"placements": ["FEED"]}, "Use placement codes get_platform_targeting lists for this platform"),
+        (pinterest, {"placements": ["BROWSE", "SEARCH"]}, "Choose one placement here"),
+        (x, {"placements": ["ALL_ON_TWITTER", "TWITTER_SEARCH"]}, "Choose one placement here"),
+        (x, {"hours": [weekdays]}, "can't set the days and hours a line runs on X"),
+        (tiktok, {"hours": [weekdays | {"start": "18:00"}]}, "end after it starts"),
+        (tiktok, {"hours": [weekdays | {"start": "09:15"}]}, "String should match pattern"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            create(db, settings, api, line, **change)
+    assert not api.sent
+    made = create(db, settings, api, tiktok, placements=["PLACEMENT_PANGLE"], hours=[weekdays])
+    assert made.state == "created", made.detail
+    group = api.tiktok_groups["1791"]
+    assert (group["placement_type"], group["placements"]) == ("PLACEMENT_TYPE_NORMAL", ["PLACEMENT_PANGLE"])
+    # A half hour each, Monday first: 09:00 is the 19th, and 17:30 ends the 35th.
+    assert group["dayparting"] == ("0" * 18 + "1" * 17 + "0" * 13) * 5 + "0" * 96
+    line = db.get(AdLine, made.line_id)
+    assert "Pangle" in line.targeting["placements"][0]
+    assert any(run.startswith("Runs Mon–Fri 09:00–17:30") for run in line.targeting["schedule"])
+    made = create(db, settings, api, x, placements=["TWITTER_SEARCH"])
+    assert made.state == "created", made.detail
+    assert api.x_items["li9"]["placements"] == ["TWITTER_SEARCH"]
+    made = create(db, settings, api, pinterest, placements=["BROWSE"], daily_cents=2000)
+    assert made.state == "created", made.detail
+    assert api.pinterest_groups["2681"]["placement_group"] == "BROWSE"

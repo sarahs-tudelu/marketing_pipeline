@@ -20,8 +20,12 @@ from .allocation import daily_pool, monday, reserved_tests, totals
 from .ideas import VisualIdea, queue_visual
 
 STYLE_FIELDS = {"format", "hook", "visual", "tone", "length", "cta", "angle", "audience", "emphasis"}
-# Who sees the ad and where. Each arm's test line carries these; a location isn't written into the ad.
-TARGETING_FIELDS = {"audience", "location"}
+# Who sees the ad, where they are, and where and when on the platform it shows. Each arm's test line carries
+# these; only the audience is written into the ad.
+TARGETING_FIELDS = {"audience", "location", "placement", "schedule"}
+# Where a line's ads show and the days and hours it runs, compared as the platform reports each line
+LINE_FIELDS = {"placement": "placements", "schedule": "schedule"}
+DIFFERS_IN = {"placement": "where their ads show", "schedule": "the days and hours they run"}
 TEST_FIELDS = STYLE_FIELDS | TARGETING_FIELDS
 
 # Ad copy dimensions and what each value asks of the writer. Experiments and the playbook may also
@@ -182,12 +186,14 @@ class ExperimentInput(Input):
     hypothesis: str = Field(min_length=5, max_length=600)
     tag: str = Field(
         description="The one thing the variant changes: a style tag (format, visual, hook, tone, length, cta, "
-        "angle, emphasis), or the targeting of its test line (audience, location)."
+        "angle, emphasis), or the targeting of its test line (audience, location, placement, schedule). The arms of "
+        "a placement or schedule test are two test lines that differ only in where or when their ads show."
     )
     value: str = Field(
         min_length=1, max_length=100,
         description="The variant's value. For audience, a listed audience. For location, the place the "
-        "variant's test line targets, as that line is labelled.",
+        "variant's test line targets, as that line is labelled. For placement or schedule, a short name for "
+        "the variant line's; when the split starts, Studio records what each line's platform reports.",
     )
     cap_cents: int = Field(gt=1, le=100000000)
     origin: str = Field("internal", max_length=150)
@@ -215,7 +221,7 @@ class ExperimentInput(Input):
 def tested(row):
     """What an experiment changes: the targeting of its lines, or else one style tag."""
     changed = [k for k, v in row.variant.items() if row.control.get(k) != v and k != "copy_brief"]
-    return next((k for k in ("location", "audience") if k in changed), changed[0] if changed else "")
+    return next((k for k in ("location", "audience", *LINE_FIELDS) if k in changed), changed[0] if changed else "")
 
 
 def same_creative(row):
@@ -245,7 +251,31 @@ def targeting_test(row):
     Audience tests proposed before lines recorded their audience changed only the copy.
     """
     change = tested(row)
-    return change == "location" or (change == "audience" and "location" in row.control)
+    return change in {"location", *LINE_FIELDS} or (change == "audience" and "location" in row.control)
+
+
+def reported(line, field):
+    """Where a line's ads show, or the days and hours it runs, as its platform last reported them."""
+    found = (line.targeting or {}).get(LINE_FIELDS[field]) or []
+    if field == "schedule":
+        found = [s for s in found if s.startswith("Runs ")]  # Start and end dates aren't what is tested.
+    return "; ".join(found) or ("Where the platform chooses" if field == "placement" else "Every day, all hours")
+
+
+def line_issue(change, control_line, variant_line):
+    """Why two lines can't carry a placement or schedule test: they must differ in that alone."""
+    for arm, line in (("control", control_line), ("variant", variant_line)):
+        if not (line.targeting or {}).get("read_at"):
+            return (f"Studio hasn't read the {arm} arm's test line from its ad platform yet. Under Advertising lines, "
+                    "select Read targeting and audiences from the ad platforms, then try again.")
+    if reported(control_line, change) == reported(variant_line, change):
+        return f"The two test lines don't differ in {DIFFERS_IN[change]}, so there is nothing to compare."
+    other = next(f for f in LINE_FIELDS if f != change)
+    a, b = control_line.targeting, variant_line.targeting
+    if (a.get("places"), a.get("who"), reported(control_line, other)) != (
+            b.get("places"), b.get("who"), reported(variant_line, other)):
+        return f"The two test lines must reach the same people in the same places and differ only in {DIFFERS_IN[change]}."
+    return ""
 
 
 def tailored(row):
@@ -273,6 +303,8 @@ def targeting_issue(row, control_line, variant_line):
                 + ". Choose another test line, or change the line's location under Advertising lines."
             )
     change = tested(row) if targeted else ""
+    if change in LINE_FIELDS and (issue := line_issue(change, control_line, variant_line)):
+        return issue
     if change != "audience" and control_line.audience != variant_line.audience:
         return "Both test lines must target the same audience."
     if change != "location" and place(control_line.location) != place(variant_line.location):
@@ -285,7 +317,7 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
     source = db.get(Post, spec.source_id)
     if not source or spec.tag not in TEST_FIELDS or spec.cap_cents % 2:
         raise ValueError(
-            "Select a source, one style tag, audience or location to change, and an evenly divisible split budget."
+            "Select a source, one style tag or targeting setting to change, and an evenly divisible split budget."
         )
     visual_test = spec.tag in {"format", "visual"}
     has_assets = bool(spec.variant_asset_ids)
@@ -325,6 +357,15 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         if not control["location"]:
             raise ValueError("For a location test, enter the location the control arm's line targets.")
         change = {"location": value}
+    elif spec.tag in LINE_FIELDS:
+        # The split records what each line reports when it starts. Lines named now are checked now, once read.
+        named = [db.get(AdLine, key) for key in (spec.control_line, spec.variant_line) if key]
+        control[spec.tag] = ""
+        if len(named) == 2 and all(line and (line.targeting or {}).get("read_at") for line in named):
+            if issue := line_issue(spec.tag, *named):
+                raise ValueError(issue)
+            control[spec.tag], value = (reported(line, spec.tag) for line in named)
+        change = {spec.tag: value}
     else:
         change = {spec.tag: value}
     if place(control[spec.tag]) == place(value):
@@ -442,7 +483,7 @@ def request_variants(db, settings, row):
             p.ad_only = True
             p.simulation_only = requires_simulation(db, source)
             # Where an arm runs is its line's targeting, not part of the ad.
-            p.style_tags = {k: v for k, v in tags.items() if k != "location"} | {
+            p.style_tags = {k: v for k, v in tags.items() if k not in {"location", *LINE_FIELDS}} | {
                 "experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id}
             row.arms = row.arms | {arm: p.id}
     if not job_id:
@@ -519,6 +560,10 @@ def bind(db, row, control_id, variant_id, actor):
         raise ValueError("The arms need equal daily budgets that fit the experiment's budget over 14 days.")
     if issue := targeting_issue(row, a, b):
         raise ValueError(issue)
+    if (change := tested(row)) in LINE_FIELDS:
+        # What the experiment compares: each line as its platform reports it when the split starts
+        row.control = row.control | {change: reported(a, change)}
+        row.variant = row.variant | {change: reported(b, change)}
     occupied = db.scalars(
         select(AdExperiment).where(AdExperiment.id != row.id, AdExperiment.status == "running")
     )
@@ -594,7 +639,7 @@ def propose_playbook(db, row):
         raise ValueError("A completed winning experiment is required.")
     if targeting_test(row):
         raise ValueError(
-            "A winning audience or location is a targeting result, not style guidance. "
+            "A winning audience, location, placement or schedule is a targeting result, not style guidance. "
             "Give it a core advertising line so the weekly budget can follow it."
         )
     existing = db.scalar(select(AdPlaybook).where(AdPlaybook.experiment_id == row.id))

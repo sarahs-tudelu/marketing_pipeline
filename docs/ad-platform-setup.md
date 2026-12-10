@@ -118,7 +118,9 @@ A part the platform won't share, such as custom audiences without the access abo
 
 ## What experiments need on each platform
 
-An experiment changes one thing: who sees the ad (audience), where (location), or what it says (wording, emphasis, format or media). Wording needs nothing on the platform beyond what placing ads needs. Audience and location are a line's targeting, so each arm runs on its own test line.
+An experiment changes one thing: who sees the ad (audience), where they are (location), where on the platform the ad shows (placement), when it runs (days and hours), or what it says (wording, emphasis, format or media). Wording needs nothing on the platform beyond what placing ads needs. The others are a line's targeting, so each arm runs on its own test line.
+
+For a placement or days-and-hours test, the two lines reach the same people in the same places and differ only in that setting. Studio checks this against what each platform reports for its line, and records both when the split starts. The weekly review can create such lines on the platforms below: placements on all five, days and hours on TikTok only. Meta allows a day-and-hour schedule only with a lifetime budget, and X, LinkedIn and Pinterest have none, so a schedule test elsewhere needs two lines you create and register.
 
 ### In Studio
 
@@ -156,6 +158,8 @@ With ad writes on and the Managed rollout, the weekly review creates the test li
 - **X:** a new paused campaign with the test line's daily budget, paid by the copied campaign's funding source, holding one line item that copies the registered line item's objective, bidding, placements and targeting. Register a line item that has a campaign of its own to copy. X adds a line's audiences, interests and keywords together, so the review gives one group of them. The connection needs `ads.write`.
 - **TikTok:** a paused ad group with its own daily budget, of at least $20, in the copied ad group's campaign. A campaign using budget optimization holds the budget, so copy an ad group with a daily budget of its own.
 - **Pinterest:** a paused ad group with its own daily budget in the copied ad group's campaign, with Performance+ targeting off. Copy an ad group with a daily budget. Keywords aren't copied; the line says so.
+
+A new line can also replace the copied line's placements: Meta positions within the line's own app (Facebook or Instagram), LinkedIn with or without its Audience Network, X timelines, search, profiles, replies or publisher network, TikTok or its partner apps, and Pinterest browse or search. On TikTok it can also replace the days and hours the line runs, in the ad account's time zone.
 
 To create the lines yourself instead, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget, and register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. Create and start the two ads in the platform's console. Studio places a paused ad itself only for a Pinterest image. The weekly review lists the targeting it wants for each line under **Advertising lines**, as described below. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
 
@@ -197,5 +201,5 @@ The first five are the weekly review's own abilities, so they start on. Everythi
 - Studio leaves a test line off when the platform saved different targeting than Studio sent. Check it and turn it on yourself.
 - Budgets have no switch. In the Managed rollout Studio already applies weekly changes up to the approval threshold under **Monthly budget**. Raise the threshold to approve fewer changes by hand.
 - With every switch on, an experiment runs from proposal to running ads without a person on Facebook, Instagram and LinkedIn.
-- A winning audience or location is a targeting result. Give it a core line yourself so the weekly budget can follow it.
+- A winning audience, location, placement or schedule is a targeting result. Give it a core line yourself so the weekly budget can follow it.
 - Convention flights, automatic promotion and the **Automatic posts** switch under **Connections** keep their own controls.

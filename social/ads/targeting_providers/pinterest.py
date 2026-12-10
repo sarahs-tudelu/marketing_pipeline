@@ -235,8 +235,10 @@ def pinterest_create(api, line, group, name, daily_cents, spec):
     return send
 
 
-def pinterest_build(db, api, line, name, daily_cents, places, include, exclude):
+def pinterest_build(db, api, line, name, daily_cents, places, include, exclude, placements=(), hours=()):
     group = pinterest_source(api, line)
+    if placements:
+        group = group | {"placement_group": placements[0]}
     spec = pinterest_targeting(group.get("targeting_spec"), places, include, exclude)
     names = known(db, "pinterest", [v for values in spec.values() for v in values], line.account)
     names |= {t.remote_id: t.name for t in places + exclude + [t for rows in include for t in rows]}

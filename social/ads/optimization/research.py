@@ -72,9 +72,9 @@ TOOLS = [
          "recent signal IDs. The reviewed brief and normal cadence still apply.", input_schema=ideas.CampaignDirection.model_json_schema()),
     dict(
         name="propose_experiment",
-        description="Reserve two equal test arms with one change: a style tag, or the audience or location "
-        "the variant's test line targets. copy_brief tells the ad writer how the variant's copy carries out "
-        "that change. For a visual test, generate_visual can commission new media.",
+        description="Reserve two equal test arms with one change: a style tag, or the audience, location, "
+        "placement or schedule of the variant's test line. copy_brief tells the ad writer how the variant's copy "
+        "carries out that change. For a visual test, generate_visual can commission new media.",
         input_schema=ExperimentInput.model_json_schema(),
     ),
     *[

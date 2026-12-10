@@ -271,9 +271,17 @@ def tiktok_create(api, line, group, name, daily_cents, fields):
     return send
 
 
-def tiktok_build(db, api, line, name, daily_cents, places, include, exclude):
+def tiktok_build(db, api, line, name, daily_cents, places, include, exclude, placements=(), hours=()):
+    from .criteria import half_hours
+
     group = tiktok_source(api, line)
     fields = tiktok_targeting(group, places, include, exclude)
+    if list(placements) == ["automatic"]:
+        fields = {k: v for k, v in fields.items() if k != "placements"} | {"placement_type": "PLACEMENT_TYPE_AUTOMATIC"}
+    elif placements:
+        fields |= {"placement_type": "PLACEMENT_TYPE_NORMAL", "placements": list(placements)}
+    if hours:
+        fields["dayparting"] = half_hours(hours)
     names = {t.remote_id: t.name for t in places + exclude + [t for rows in include for t in rows]}
     names = known(db, "tiktok", [v for key in ("location_ids", "interest_category_ids", "audience_ids")
                                  for v in fields.get(key) or []], line.account) | names

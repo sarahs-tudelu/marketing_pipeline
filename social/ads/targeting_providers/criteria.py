@@ -3,7 +3,7 @@
 from collections import defaultdict
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from sqlalchemy import select
 
 from ...db import now
@@ -147,6 +147,66 @@ KINDS = {"meta": ("location", *META_DETAIL), "linkedin": tuple(k for k in LINKED
          "chatgpt": ("location",)}
 
 
+# Where a test line's ads can show: the codes get_platform_targeting offers and create_test_line takes. Meta's
+# are the positions within the line's own app.
+PLACEMENT_OPTIONS = {
+    "facebook": {"feed": "Facebook feed", "facebook_reels": "Facebook Reels", "story": "Facebook stories",
+                 "video_feeds": "Facebook video feeds", "marketplace": "Facebook Marketplace",
+                 "search": "Facebook search results", "instream_video": "Facebook in-stream video",
+                 "profile_feed": "Facebook profile feeds", "right_hand_column": "Facebook right column"},
+    "instagram": {"stream": "Instagram feed", "reels": "Instagram Reels", "story": "Instagram stories",
+                  "explore": "Instagram Explore", "explore_home": "Instagram Explore home",
+                  "profile_feed": "Instagram profile feeds", "ig_search": "Instagram search results"},
+    "linkedin": {"linkedin": "LinkedIn only", "audience_network": "LinkedIn and the LinkedIn Audience Network"},
+    "x": {"TWITTER_TIMELINE": "X home timelines", "TWITTER_SEARCH": "X search results", "TWITTER_PROFILE": "X profiles",
+          "TWITTER_REPLIES": "X replies", "PUBLISHER_NETWORK": "X's publisher network (partner apps)",
+          "ALL_ON_TWITTER": "everywhere on X"},
+    "tiktok": {"automatic": "TikTok's automatic placements", "PLACEMENT_TIKTOK": "TikTok",
+               "PLACEMENT_PANGLE": "Pangle (partner apps)", "PLACEMENT_GLOBAL_APP_BUNDLE": "TikTok's partner app bundle"},
+    "pinterest": {"ALL": "Pinterest home feed, search and related Pins", "BROWSE": "Pinterest home feed and related Pins",
+                  "SEARCH": "Pinterest search results"},
+}
+ONE_PLACEMENT = {"linkedin", "pinterest"}  # A line there has one placement setting.
+HOURS = ("tiktok",)  # Networks where Studio sets the days and hours a test line runs
+
+
+def placement_options(platform):
+    return PLACEMENT_OPTIONS.get(platform if network_of(platform) == "meta" else network_of(platform), {})
+
+
+def chosen_placements(platform, codes):
+    """The placement codes a request names, each one this platform offers."""
+    options, codes = placement_options(platform), list(dict.fromkeys(codes))
+    if any(code not in options for code in codes):
+        raise ValueError("Use placement codes get_platform_targeting lists for this platform"
+                         + (": " + ", ".join(options) if options else "; it offers none.") + ".")
+    if len(codes) > 1 and (network_of(platform) in ONE_PLACEMENT or {"automatic", "ALL_ON_TWITTER"} & set(codes)):
+        raise ValueError("Choose one placement here: " + ", ".join(options) + ".")
+    return codes
+
+
+def half_hours(hours):
+    """A week of half hours, Monday first, as TikTok's 336-character day-and-hour schedule: 1 where ads run."""
+    week = ["0"] * 336
+    for span in hours:
+        start, end = (int(t[:2]) * 2 + int(t[3:]) // 30 for t in (span.start, span.end))
+        for day in span.days:
+            week[DAYS.index(day) * 48 + start:DAYS.index(day) * 48 + end] = ["1"] * (end - start)
+    return "".join(week)
+
+
+class Hours(Input):
+    days: list[Literal["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]] = Field(min_length=1, max_length=7)
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):(00|30)$", description="HH:MM, on the hour or half hour.")
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):(00|30)$|^24:00$", description="HH:MM; 24:00 for midnight.")
+
+    @model_validator(mode="after")
+    def ends_after_it_starts(self):
+        if self.end <= self.start:
+            raise ValueError("Each span of hours must end after it starts.")
+        return self
+
+
 class Refused(ValueError):
     """The platform answered that it won't make the change, so nothing was created."""
 
@@ -190,6 +250,18 @@ class LineSpec(Input):
     )
     exclude: list[str] = Field(
         default_factory=list, max_length=25, description="Refs of people to leave out."
+    )
+    placements: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Replaces where the line's ads show, with codes from get_platform_targeting's placement_options. "
+        "LinkedIn and Pinterest take one. Empty keeps the copied line's placements.",
+    )
+    hours: list[Hours] = Field(
+        default_factory=list,
+        max_length=14,
+        description="Replaces the days and hours the line runs, in the ad account's time. Only where "
+        "get_platform_targeting's can_set_hours is true. Empty keeps the copied line's schedule.",
     )
     reason: str = Field(
         min_length=5, max_length=400, description="What the line is for, for the person who reviews it."

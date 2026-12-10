@@ -243,6 +243,12 @@ def meta_search(api, account, kind, query):
     ]
 
 
+def meta_placed(spec, platform, positions):
+    """Targeting that shows ads only in these positions of the line's own app."""
+    spec = {k: v for k, v in spec.items() if not k.endswith("_positions") and k != "publisher_platforms"}
+    return spec | {"publisher_platforms": [platform], platform + "_positions": list(positions)}
+
+
 def meta_targeting(base, saved, places, include, exclude):
     """A new ad set's targeting: the copied ad set's, with who or where replaced."""
     spec = {key: value for key, value in deepcopy(base).items() if key not in META_AUTOMATION}
