@@ -3,7 +3,7 @@
 from sqlalchemy import Text, cast, func, select, tuple_, union
 
 from .models import CheckResult, MediaJob, Post, PostAvailability, PostRepost, PostRetry, Transition
-from .recovery import CHECKS, check_details
+from .studio.recovery import CHECKS, check_details
 
 
 def attention_query(*columns):

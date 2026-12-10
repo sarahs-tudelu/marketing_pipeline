@@ -9,10 +9,11 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import select
 
+from social.publishing.delivery_privacy import requires_simulation
+from social.publishing.gate import check_disclosure, media_errors, weighted_length
+
 from ..config import profiles
 from ..connections import account_connected
-from ..delivery_privacy import requires_simulation
-from ..gate import check_disclosure, media_errors, weighted_length
 from ..models import Account, Control, RequestRecord
 from ..security import Vault, redact, safe_url
 from ..storage import load_assets, storage
@@ -226,7 +227,7 @@ class BaseAdapter:
         capture(response) adds values from a successful response to the saved body, which is encrypted,
         for what a later step needs from a header that isn't kept."""
         if not self.dry:
-            from ..human_review import lock_delivery
+            from social.publishing.human_review import lock_delivery
 
             # Serialize the live request's write-ahead marker with a change to Not public.
             lock_delivery(self.db)

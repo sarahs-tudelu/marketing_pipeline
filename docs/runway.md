@@ -56,7 +56,7 @@ Upload company media in Asset library. Images, videos and MP3/WAV/M4A/OGG/FLAC a
 
 Creating an idea saves the admin prompt, a rotating creative direction (close-up, wide view, the system in operation, daylight and so on) and, with **Use website text for creative direction** checked, a timestamped, hashed snapshot of the tudelu.com homepage: meta descriptions, visible text in page order (so *Coming soon* stays beside its system) and image descriptions. No Runway prompt is written yet.
 
-When the worker starts a visual job, `social/prompting.py` gathers four sources and asks Claude (`ANTHROPIC_MODEL`) to write one Runway prompt:
+When the worker starts a visual job, `social/studio/generation/prompting.py` gathers four sources and asks Claude (`ANTHROPIC_MODEL`) to write one Runway prompt:
 
 1. **Rules:** the selected approved facts version (products, brand voice, banned phrases and relevant facts), the platform tone and orientation, and fixed visual rules that match the vision gate (one Tudelu system as the subject, people when requested, plain unmarked surfaces).
 2. **tudelu.com:** the saved snapshot, which lists the systems Tudelu offers.

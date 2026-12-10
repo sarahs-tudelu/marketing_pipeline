@@ -10,7 +10,7 @@ does; clicks of every kind are context.
 
 from datetime import date, timedelta
 
-from . import ad_results, insights
+from .reporting import ad_results, insights
 
 PERIODS = {
     "7": "Last 7 days",

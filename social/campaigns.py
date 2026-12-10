@@ -10,8 +10,8 @@ from pydantic import ValidationError
 from sqlalchemy import func, select, update
 
 from .config import PLATFORMS
-from .media_studio import CreativeBrief, check_real_media, validate_sources
 from .models import FactSheet, MediaCampaign, MediaJob
+from .studio.media_studio import CreativeBrief, check_real_media, validate_sources
 
 # The Recurring campaign form's fields. The facts version is chosen for the whole file, and every campaign
 # creates image or video posts on the automatic schedule.
@@ -55,8 +55,8 @@ def validate_campaign(db, settings, brief):
 def update_campaign(db, campaign, brief):
     """Update a locked campaign. Existing jobs own their snapshots of the previous brief."""
     if brief.rights == "not_public" and campaign.brief.get("rights") != "not_public":
-        from .delivery_privacy import restrict_private_posts
-        from .human_review import lock_delivery
+        from .publishing.delivery_privacy import restrict_private_posts
+        from .publishing.human_review import lock_delivery
 
         lock_delivery(db)
         restrict_private_posts(db.connection(), campaign.id)

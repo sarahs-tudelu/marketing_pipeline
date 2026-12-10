@@ -14,25 +14,26 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import connections, crm_access, lifecycle
+from . import connections, crm_access
 from .attention import attention_query
-from .charts import chart_value, spark
 from .config import get_settings
 from .db import make_engine, schema_gaps, sessions
 from .facts import load_facts
-from .lifecycle import PostConflict
 from .models import Post
 from .monitoring import event, setup_logging
-from .pipeline import bootstrap
-from .post_views import STUDIO_REVIEW_STATES, source_query, studio_review_url, workspace_navigation
-from .studio_pages import page_context, post_context
-from .usage import PERIODS as USAGE_PERIODS
-from .usage import flush as flush_usage
-from .usage import sync as sync_usage
+from .publishing import lifecycle
+from .publishing.lifecycle import PostConflict
+from .publishing.pipeline import bootstrap
+from .reporting.charts import chart_value, spark
+from .reporting.usage import PERIODS as USAGE_PERIODS
+from .reporting.usage import flush as flush_usage
+from .reporting.usage import sync as sync_usage
 from .web import assets, campaigns, ideas, posts
 from .web import settings as settings_routes
 from .web.dependencies import DB, csrf, db_session, mutation
+from .web.post_views import STUDIO_REVIEW_STATES, source_query, studio_review_url, workspace_navigation
 from .web.posts import DraftInput as DraftInput
+from .web.studio_pages import page_context, post_context
 
 
 def money(value):
@@ -73,7 +74,9 @@ def create_app(settings=None):
     templates.env.globals["paid_only_platforms"] = PAID_ONLY
     from .ads.audiences import AUDIENCES
     templates.env.globals["ad_audiences"] = AUDIENCES
-    from .ads.web import MENU, PAGES, TABS
+    from social.ads.workspace.views import TABS
+
+    from .ads.web import MENU, PAGES
     templates.env.globals.update(ads_menu=MENU, ads_pages=PAGES, ads_tabs=TABS)
 
     from .config import PLATFORM_NAMES, platform_name
@@ -82,7 +85,7 @@ def create_app(settings=None):
     templates.env.filters["platform"] = lambda name: ({**PAID_ONLY, **PLATFORM_NAMES}).get(name) or platform_name(name)
     # The advertiser a line or an ad belongs to: YouTube Ads, which is placed through Google Ads.
     templates.env.filters["ad_platform"] = lambda name: PAID_ONLY.get(name) or platform_name(name)
-    from .video_repair import REPAIR_LABELS
+    from .studio.editing.video_repair import REPAIR_LABELS
     templates.env.globals["repair_labels"] = REPAIR_LABELS
     templates.env.globals["source_query"] = source_query
     templates.env.globals["studio_review_url"] = studio_review_url
@@ -211,7 +214,7 @@ def create_app(settings=None):
         app.state.media_store = S3Store(settings)
         app.include_router(media_router)
 
-    from .convention_web import install as install_conventions
+    from .events.convention_web import install as install_conventions
 
     install_conventions(app, settings, db_session, csrf)
 

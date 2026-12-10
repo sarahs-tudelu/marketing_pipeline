@@ -10,7 +10,7 @@ from social.connections import requested_scopes, store_tokens
 from social.db import Base, make_engine, now, sessions
 from social.facts import load_facts
 from social.models import Account
-from social.pipeline import bootstrap, draft, generate
+from social.publishing.pipeline import bootstrap, draft, generate
 from social.storage import ingest
 
 
@@ -25,7 +25,7 @@ def browser_binary():
 @pytest.fixture(autouse=True)
 def unsaved_usage():
     """AI requests are recorded in memory until saved; no test sees another test's."""
-    from social import usage
+    from social.reporting import usage
 
     usage.reset()
     yield

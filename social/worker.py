@@ -10,17 +10,17 @@ from .automation import can_automate
 from .config import get_settings
 from .connections import import_meta_from_env, refresh_all
 from .db import make_engine, now, sessions
-from .lifecycle import PostConflict
 from .models import MediaJob, Post, PostRepost, PostRetry
 from .monitoring import alert, deliver_alerts, event, setup_logging
-from .pipeline import bootstrap, generate, publish_due
+from .publishing.lifecycle import PostConflict
+from .publishing.pipeline import bootstrap, generate, publish_due
 from .storage import watch_folder
 
 
 def advance_queue(db, settings):
-    from .gate import run_gate
     from .models import Account
-    from .scheduler import schedule
+    from .publishing.gate import run_gate
+    from .publishing.scheduler import schedule
 
     if not can_automate(db, settings, requested=True):
         return
@@ -94,16 +94,16 @@ def tick(factory, settings):
     with factory() as db:
         refresh_all(db, settings)
         watch_folder(db, settings)
-        from .media_studio import activate_planned_jobs, process_jobs, replenish_campaigns
+        from .studio.media_studio import activate_planned_jobs, process_jobs, replenish_campaigns
 
         activate_planned_jobs(db, settings)
         replenish_campaigns(db, settings)
         process_jobs(db, settings)
-        from .ads.experiments import finish_generated_variants
+        from .ads.optimization.experiments import finish_generated_variants
 
         finish_generated_variants(db, settings)
         advance_queue(db, settings)
-        from .ads.autopilot import review_queue
+        from .ads.optimization.autopilot import review_queue
 
         # Reviews and caption requests administrators have let Studio make without a person.
         try:
@@ -117,7 +117,7 @@ def tick(factory, settings):
             alert(db, "held_buildup", f"{held} posts are held for correction", "held:" + str(now().date()))
             db.commit()
         if settings.analytics_enabled:
-            from .analytics import collect
+            from .reporting.analytics import collect
 
             collect(db, settings)
         deliver_alerts(db, settings)
@@ -132,10 +132,10 @@ def make_scheduler(factory, settings):
     })
     from .ads.jobs import poll_reports
     from .ads.jobs import tick as ads_tick
-    from .availability import tick as availability_tick
-    from .drive_import import tick as drive_tick
-    from .media_search import describe_library
-    from .usage import tick as usage_tick
+    from .assets.drive_import import tick as drive_tick
+    from .assets.media_search import describe_library
+    from .publishing.availability import tick as availability_tick
+    from .reporting.usage import tick as usage_tick
 
     for job in (tick, drive_tick, describe_library):
         scheduler.add_job(
@@ -149,13 +149,13 @@ def make_scheduler(factory, settings):
             args=[factory, settings], max_instances=1, coalesce=True, next_run_time=now(),
         )
     if settings.convention_daily_scan:
-        from .conventions import scan_job
+        from .events.conventions import scan_job
 
         scheduler.add_job(scan_job, "interval", hours=24, args=[factory, settings], next_run_time=now(),
                           max_instances=1, coalesce=True, misfire_grace_time=3600)
     if settings.ads_enabled:
         scheduler.add_job(poll_reports, "interval", minutes=5, args=[factory, settings], max_instances=1, coalesce=True)
-        from .ads.autopilot import tick as autopilot_tick
+        from .ads.optimization.autopilot import tick as autopilot_tick
 
         # Experiment steps administrators have switched on. It places and starts ads, so it shares the media lane.
         scheduler.add_job(autopilot_tick, "interval", minutes=5, args=[factory, settings],
@@ -163,7 +163,7 @@ def make_scheduler(factory, settings):
         scheduler.add_job(ads_tick, "cron", hour=7, minute=15, args=[factory, settings],
                           max_instances=1, coalesce=True, misfire_grace_time=86400)
     if settings.post_promotions_enabled or settings.meta_promotions_enabled:
-        from .ads.automatic import tick as promotion_tick
+        from .ads.promotions.automatic import tick as promotion_tick
 
         scheduler.add_job(promotion_tick, "interval", minutes=5, args=[factory, settings],
                           max_instances=1, coalesce=True, next_run_time=now(), executor="media", misfire_grace_time=None)

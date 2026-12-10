@@ -268,7 +268,8 @@
   }
 
   // Restore controls when the browser brings a submitted page back from its cache.
-  window.addEventListener("pageshow", () => {
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
     pending.forEach((_, form) => { restore(form); });
   });
 

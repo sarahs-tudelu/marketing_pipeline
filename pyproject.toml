@@ -24,9 +24,9 @@ tudelu = "social.cli:main"
 [tool.setuptools.packages.find]
 include = ["social*"]
 [tool.setuptools.package-data]
-social = ["templates/*.html", "templates/ads/*.html", "static/*", "resources/*.yaml"]
+social = ["templates/*.html", "templates/ads/*.html", "static/*", "resources/*.yaml", "prompts/ads/*.md"]
 [tool.setuptools.data-files]
-"share/tudelu-social" = ["ad_allocation.md"]
+"share/tudelu-social" = ["social/prompts/ads/ad_allocation.md"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

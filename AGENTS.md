@@ -1,5 +1,7 @@
 # Repository workflow
 
+Use the [codebase map](docs/codebase.md) to find each feature and its tests. The [worker prompt index](social/prompts/README.md) lists instructions by task. Keep authored code files at or below 750 lines.
+
 Implement and verify changes in the local workspace, commit them, and push to GitHub `origin/main`.
 
 The user owns deployment. Do not pull or copy application code onto the server, build production images, run production migrations, or restart services. Do not deploy unless the user explicitly changes this instruction. The user will pull `main` and update the running services.

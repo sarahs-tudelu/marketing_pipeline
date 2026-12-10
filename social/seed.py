@@ -6,10 +6,10 @@ from sqlalchemy import select
 
 from .config import PLATFORMS, REAL_MEDIA_ONLY, VIDEO_ONLY
 from .facts import load_facts
-from .gate import run_gate
 from .models import Account, Asset, Post, RequestRecord
-from .pipeline import bootstrap, draft, generate, publish_due
-from .scheduler import schedule
+from .publishing.gate import run_gate
+from .publishing.pipeline import bootstrap, draft, generate, publish_due
+from .publishing.scheduler import schedule
 from .storage import ingest
 
 
@@ -81,7 +81,7 @@ def demo(db, settings):
         return report(db, existing)
     posts = []
     # Pinterest posts only real Google Drive media, which the generated demo media is not.
-    from .media_studio import finish_video
+    from .studio.media_studio import finish_video
 
     for platform in [p for p in PLATFORMS if p not in REAL_MEDIA_ONLY]:
         name = "demo-clip.mp4" if platform in VIDEO_ONLY else "demo-card.jpg"

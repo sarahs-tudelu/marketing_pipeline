@@ -6,9 +6,10 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from social.assets.upload_errors import describe_upload_error, upload_error_details
+from social.reporting.usage import flush as flush_usage
+
 from ..monitoring import event
-from ..upload_errors import describe_upload_error, upload_error_details
-from ..usage import flush as flush_usage
 
 
 def db_session(request: Request):

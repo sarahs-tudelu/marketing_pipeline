@@ -4,8 +4,8 @@ import json
 
 from pydantic import ValidationError
 
-from ..rights import owner_value, usage_rights
-from ..video_rules import MUSIC_TAG
+from social.assets.rights import owner_value, usage_rights
+from social.studio.generation.video_rules import MUSIC_TAG
 
 
 def friendly(exc):

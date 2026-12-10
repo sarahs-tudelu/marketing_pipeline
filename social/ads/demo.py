@@ -9,22 +9,23 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from PIL import Image
 
+from social.publishing.pipeline import bootstrap, draft, generate
+
 from ..config import Settings
 from ..db import Base, make_engine, now, sessions
 from ..facts import load_facts
 from ..models import MediaCampaign
-from ..pipeline import bootstrap, draft, generate
 from ..storage import ingest
-from .allocation import plan_week
 from .data import LeadBatch, LineInput, PolicyInput, import_leads, register, replace_days, set_policy
 from .events import EventInput, record_event
-from .experiments import ExperimentInput, propose_experiment
+from .optimization.allocation import plan_week
+from .optimization.experiments import ExperimentInput, propose_experiment
 
 
 def seed(db, settings, today):
     bootstrap(db)
     set_policy(db, PolicyInput(monthly_cents=400000, event_cents=60000, approval_cents=5000), "sample", today)
-    from ..media_studio import CreativeBrief
+    from social.studio.media_studio import CreativeBrief
 
     sheet = load_facts(db, settings.facts_path)
     name = "Sample · contractor demos"
@@ -152,9 +153,9 @@ def seed_ad_results(db, settings, today):
 
     from ..facts import load_facts
     from ..models import MediaJob
-    from .ad_reports import state_of
-    from .ad_results import apply_inventory, replace_ads
     from .models import AdAccountSync, AdCreative, AdDay, AdLead, AdLine
+    from .reporting.ad_reports import state_of
+    from .reporting.ad_results import apply_inventory, replace_ads
 
     sheet = load_facts(db, settings.facts_path)
     campaign = db.scalar(select(MediaCampaign).order_by(MediaCampaign.name))
@@ -244,7 +245,9 @@ def seed_ad_results(db, settings, today):
             if studio:
                 lead.creative_id = studio[k % len(studio)].id
     # What the daily read of Meta and LinkedIn would find: each line's targeting and the account's audiences.
-    from .targeting import described, remember
+    from social.ads.targeting_providers.criteria import described
+
+    from .targeting import remember
 
     read = {"read_at": now().isoformat(timespec="seconds")}
     lines["linkedin"].targeting = read | described(
@@ -307,7 +310,7 @@ def build(folder):
         with sessions(engine)() as db:
             seed(db, settings, now().date())
             seed_ad_results(db, settings, now().date())
-            from .research import weekly_agent
+            from .optimization.research import weekly_agent
 
             weekly_agent(db, settings, None, now().date())
     finally:
@@ -330,7 +333,7 @@ def main():
             from fastapi.testclient import TestClient
 
             with TestClient(app) as client:
-                from .web import TABS
+                from social.ads.workspace.views import TABS
 
                 for tab in TABS:
                     client.get("/admin/ads?tab=" + tab).raise_for_status()

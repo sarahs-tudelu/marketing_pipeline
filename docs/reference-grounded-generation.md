@@ -6,7 +6,7 @@ Real media is required only when the post edits real media or posts it as it is,
 
 Current owner corrections and the versioned AI Builder drawing guide define correct product construction. The user's prompt controls the creative scene, and compatible company images ground the product's identity rather than locking its background or finish. The Builder snapshot and its source hashes are documented in [Builder visual guidance](builder-visual-guidance.md). Caption facts remain separate and immutable; reference images do not authorize new product claims.
 
-`social/rendering_guidelines.py` records the current rendering policy. It requires straight, connected aluminum profiles, the supported roof and support arrangement, selected accessories only, and consistent geometry across a scene. Hanger rods stay above the canopy and connect the outer fascia to higher wall anchors. Wood Look remains an aluminum finish. Fixed louvers stay fixed. Camera moves should keep critical connections visible and avoid inventing the hidden side of a structure.
+`social/studio/generation/rendering_guidelines.py` records the current rendering policy. It requires straight, connected aluminum profiles, the supported roof and support arrangement, selected accessories only, and consistent geometry across a scene. Hanger rods stay above the canopy and connect the outer fascia to higher wall anchors. Wood Look remains an aluminum finish. Fixed louvers stay fixed. Camera moves should keep critical connections visible and avoid inventing the hidden side of a structure.
 
 ## How references reach the generator
 

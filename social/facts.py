@@ -6,8 +6,8 @@ import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from .models import FactSheet
-from .product_rules import VisualGuidance
 from .security import digest
+from .studio.generation.product_rules import VisualGuidance
 
 
 class Fact(BaseModel):
@@ -238,7 +238,7 @@ def validate_parts(parts, facts, *, search_ad=False):
 
 
 def render(parts, profile, facts, platform, settings, *, paid=False):
-    from .ads.console import SEARCH
+    from .ads.promotions.console import SEARCH
 
     validate_parts(parts, facts, search_ad=paid and platform in SEARCH)
     kinds = {part.get("kind") for part in parts}

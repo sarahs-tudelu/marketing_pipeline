@@ -36,7 +36,7 @@ def main():
         command.upgrade(Config("alembic.ini"), "head")
     engine = make_engine(settings.database_dsn)
     with sessions(engine)() as db:
-        from .pipeline import bootstrap
+        from .publishing.pipeline import bootstrap
 
         bootstrap(db)
         if args.command in {"init", "seed"}:
@@ -73,7 +73,7 @@ def main():
             if any(c["status"] == "failed" for c in result["campaigns"]):
                 raise SystemExit(1)
         elif args.command == "analytics":
-            from .analytics import collect, report
+            from .reporting.analytics import collect, report
 
             if settings.analytics_enabled:
                 collect(db, settings)

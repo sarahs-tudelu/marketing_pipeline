@@ -9,10 +9,7 @@ from typing import Protocol
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .ai.claude import AD_COPY_INSTRUCTIONS as AD_COPY_INSTRUCTIONS
-from .ai.claude import CAPTION_EVIDENCE_RULES as CAPTION_EVIDENCE_RULES
-from .ai.claude import MARKETING_LATITUDE as MARKETING_LATITUDE
-from .ai.claude import PAID_DESTINATION, Claude
+from .ai.claude import Claude
 from .ai.openai import OpenAI
 from .ai.review_models import AudioObservation as AudioObservation
 from .ai.review_models import AudioReview as AudioReview
@@ -24,9 +21,13 @@ from .ai.review_models import VisionReview as VisionReview
 from .ai.review_models import vision_context as vision_context
 from .ai.structured import parse_json as parse_json
 from .facts import composed, hashtag_part, part_fact_ids
-from .product_rules import PRODUCT_CONSTRAINTS_VERSION
+from .prompts.publishing.captions import AD_COPY_INSTRUCTIONS as AD_COPY_INSTRUCTIONS
+from .prompts.publishing.captions import CAPTION_EVIDENCE_RULES as CAPTION_EVIDENCE_RULES
+from .prompts.publishing.captions import MARKETING_LATITUDE as MARKETING_LATITUDE
+from .prompts.publishing.captions import PAID_DESTINATION
 from .provider_errors import ProviderError
 from .storage import ingest
+from .studio.generation.product_rules import PRODUCT_CONSTRAINTS_VERSION
 
 
 class CaptionGenerator(Protocol):
@@ -207,8 +208,8 @@ class Providers:
         ) or kind == "audio":
             from sqlalchemy import select
 
-            from .media_studio import CreativeBrief, queue_jobs
             from .models import FactSheet
+            from .studio.media_studio import CreativeBrief, queue_jobs
 
             facts = db.scalar(select(FactSheet).order_by(FactSheet.created_at.desc()).limit(1))
             if not facts:

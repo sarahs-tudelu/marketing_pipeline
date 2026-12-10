@@ -7,14 +7,17 @@ from sqlalchemy import select
 
 from ..db import now
 from ..monitoring import alert
-from . import ad_results, creative, crm, limits, linkedin, research, targeting
-from .allocation import agent_selected, apply_budget, monday, plan_week
+from . import crm, limits, targeting
 from .data import audit, locked_policy, policy, replace_days, reported_days
 from .events import discover, official_calendar
 from .models import AdAudit, AdCreative, AdDecision, AdExperiment, AdLine
+from .optimization import research
+from .optimization.allocation import agent_selected, apply_budget, monday, plan_week
+from .optimization.trends import trends
+from .promotions import creative, linkedin
 from .providers import AdsAPI
-from .report_providers import ExpiredReport
-from .trends import trends
+from .reporting import ad_results
+from .reporting.report_providers import ExpiredReport
 
 
 def queue_report(db, line, start, end):
@@ -151,7 +154,7 @@ def run_daily(db, settings, client, today):
         attempt("creative " + row.id, observe)
     if settings.ads_crm_feed_url:
         attempt("CRM", lambda: crm.sync_feed(db, settings, client))
-    from .experiments import conclude
+    from .optimization.experiments import conclude
 
     for split in db.scalars(select(AdExperiment).where(AdExperiment.status == "running")).all():
         try:
@@ -171,7 +174,7 @@ def run_daily(db, settings, client, today):
             )
     attempt("trends", lambda: trends(db, settings, client, today))
     if settings.convention_daily_scan:
-        from ..conventions import refresh_schedules
+        from social.events.conventions import refresh_schedules
 
         attempt("convention calendars", lambda: refresh_schedules(db, settings, client))
     weekly_cycle(db, settings, client, today, attempt)

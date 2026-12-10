@@ -6,23 +6,25 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from social.assets.rights import owner_value, usage_rights
+from social.assets.upload_errors import describe_upload_error, upload_error_details
+from social.studio.editing.real_edit import plan_real_idea
+from social.studio.generation.video_rules import has_sound
+from social.studio.planning.creative_brief import CreativeBrief
+from social.studio.planning.idea_plan import logo_assets, plan_idea, uploaded_plan
+from social.studio.planning.idea_signals import default_title, read_signals
+from social.studio.planning.media_planning import queue_prompt
+
 from .. import crm_access
 from ..config import PLATFORMS, REAL_MEDIA_ONLY
-from ..creative_brief import CreativeBrief
-from ..idea_plan import default_title, logo_assets, plan_idea, read_signals, uploaded_plan
-from ..media_planning import queue_prompt
 from ..models import Asset, FactSheet
 from ..monitoring import event
-from ..real_edit import plan_real_idea
-from ..rights import owner_value, usage_rights
 from ..storage import ingest, load_assets, storage
-from ..studio_pages import MAX_IDEA_UPLOADS
-from ..upload_errors import describe_upload_error, upload_error_details
-from ..video_rules import has_sound
 from ..website_context import website_snapshot
 from .dependencies import DB, mutation
 from .forms import friendly
 from .idea_forms import idea_values, plan_from_form, real_idea_plan, real_selection
+from .studio_pages import MAX_IDEA_UPLOADS
 
 
 def install(app, settings, page):

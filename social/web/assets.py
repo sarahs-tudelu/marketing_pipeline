@@ -8,15 +8,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from social.assets.rights import owner_value, usage_rights
+from social.assets.upload_errors import describe_upload_error, upload_error_details
+from social.studio.generation.video_rules import MUSIC_TAG
+
 from ..db import now
 from ..models import Asset
 from ..monitoring import event
 from ..provider_errors import ProviderError
 from ..providers import Providers
-from ..rights import owner_value, usage_rights
 from ..storage import ingest, storage
-from ..upload_errors import describe_upload_error, upload_error_details
-from ..video_rules import MUSIC_TAG
 from .dependencies import DB, mutation
 from .forms import media_form_arguments, media_form_values
 
@@ -46,7 +47,7 @@ def install(app, settings, page, templates):
 
     @app.post("/forms/assets/{asset_id}/save-media", dependencies=mutation)
     async def save_media(asset_id: str, request: Request, db: DB):
-        from ..asset_edit import AssetEditConflict, edit_asset
+        from social.assets.asset_edit import AssetEditConflict, edit_asset
 
         asset = db.get(Asset, asset_id)
         if not asset:
@@ -124,7 +125,7 @@ def install(app, settings, page, templates):
 
     @app.post("/forms/assets/delete-files", dependencies=mutation)
     async def delete_media(request: Request, db: DB):
-        from ..library import delete_assets, outcome
+        from social.assets.library import delete_assets, outcome
 
         form = await request.form()
         try:
@@ -139,7 +140,7 @@ def install(app, settings, page, templates):
 
     @app.post("/forms/assets/restore-files", dependencies=mutation)
     async def restore_media(request: Request, db: DB):
-        from ..library import restore_assets
+        from social.assets.library import restore_assets
 
         form = await request.form()
         restored = restore_assets(db, form.getlist("asset_ids"))
@@ -154,7 +155,7 @@ def install(app, settings, page, templates):
     def import_drive_file_again(file_id: str, request: Request, db: DB):
         from sqlalchemy.orm.exc import StaleDataError
 
-        from ..drive_import import DriveError, import_again
+        from social.assets.drive_import import DriveError, import_again
 
         try:
             import_again(db, file_id)
@@ -223,7 +224,7 @@ def install(app, settings, page, templates):
 
     @app.post("/forms/google-drive", dependencies=mutation)
     async def configure_google_drive(request: Request, db: DB):
-        from ..drive_import import DriveError, save_source
+        from social.assets.drive_import import DriveError, save_source
 
         form = dict(await request.form())
         try:

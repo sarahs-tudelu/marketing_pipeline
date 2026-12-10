@@ -7,18 +7,19 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select, update
 from starlette.concurrency import run_in_threadpool
 
+from social.publishing.lifecycle import PostConflict
+from social.studio.media_queue import dismiss_completed, job_progress, queue_contents, recent_media_jobs
+from social.studio.media_studio import resume_job
+from social.studio.planning.creative_brief import CreativeBrief
+from social.studio.planning.media_planning import queue_prompt
+from social.studio.recovery import retry_step, task_failed
+
 from ..campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
-from ..creative_brief import CreativeBrief
 from ..db import now
-from ..lifecycle import PostConflict
-from ..media_planning import queue_prompt
-from ..media_queue import dismiss_completed, job_progress, queue_contents, recent_media_jobs
-from ..media_studio import resume_job
 from ..models import MediaCampaign, MediaJob
-from ..post_views import queue_location
-from ..recovery import retry_step, task_failed
 from .dependencies import DB, mutation
 from .forms import friendly
+from .post_views import queue_location
 
 
 def install(app, settings, page):
@@ -174,7 +175,7 @@ def install(app, settings, page):
             elif action == "resubmit":
                 retry_step(db, job, form.get("prompt", ""), audio_model=form.get("audio_model", ""))
             elif action == "approve_scene":
-                from ..scene_generation import approve_scene
+                from social.studio.generation.scene_generation import approve_scene
 
                 approve_scene(job, request.state.actor, form.get("note", ""))
             elif action == "reconcile" and job.state == "uncertain" and not job.task_id:

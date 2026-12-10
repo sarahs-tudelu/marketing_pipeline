@@ -4,9 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
+from social.studio.generation.product_rules import context_for, current_constraints
+from social.studio.generation.rendering_guidelines import policy as rendering_policy
+
 from ..facts import product_index
-from ..product_rules import context_for, current_constraints
-from ..rendering_guidelines import policy as rendering_policy
 
 
 class PartCheck(BaseModel):

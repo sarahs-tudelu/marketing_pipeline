@@ -19,7 +19,7 @@ Ads reach people who don't follow Tudelü and may never have heard of it. Studio
 
 ## Ads Studio writes
 
-The six social platforms use the paid-copy settings in `config/platforms.yaml`. The five console destinations use the formats in `social/ads/console.py`. The ad writer receives the destination’s guidance along with any experiment direction or approved playbook changes.
+The six social platforms use the paid-copy settings in `config/platforms.yaml`. The five console destinations use the formats in `social/ads/promotions/console.py`. The ad writer receives the destination’s guidance along with any experiment direction or approved playbook changes.
 
 ### Who the ad is for
 

@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-from social.delivery_privacy import restrict_private_posts
+from social.publishing.delivery_privacy import restrict_private_posts
 
 revision = "6ac4f7128e30"
 down_revision = "e3ab61c84570"

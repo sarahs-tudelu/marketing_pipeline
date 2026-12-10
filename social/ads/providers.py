@@ -10,7 +10,7 @@ import httpx
 from ..connections import X_ADS_RECONNECT, x_ads_allowed, x_ads_grant
 from ..models import Account
 from ..security import Vault
-from . import linkedin
+from .promotions import linkedin
 
 
 class MetaRequestRejected(ValueError):
@@ -66,7 +66,7 @@ def fallback(full, core):
 
 def AdsAPI(db, settings, line, client):
     from .campaign_providers import ChatGPTAds, GoogleAds, RedditAds
-    from .report_providers import MicrosoftAds
+    from .reporting.report_providers import MicrosoftAds
 
     provider = {"google": GoogleAds, "chatgpt": ChatGPTAds, "reddit": RedditAds,
                 "microsoft": MicrosoftAds}.get(line.network, SocialAdsAPI)
@@ -102,7 +102,7 @@ class SocialAdsAPI:
                 )
             if self.network == "linkedin":
                 if not token:
-                    from .linkedin import access_token
+                    from .promotions.linkedin import access_token
 
                     token = access_token(db, settings)
                 self.base = "https://api.linkedin.com/rest"

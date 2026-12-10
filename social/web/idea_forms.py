@@ -3,11 +3,13 @@
 import json
 import math
 
+from social.studio.editing.real_edit import room_for
+from social.studio.editing.renditions import MAX_SPEED
+from social.studio.planning.idea_plan import IdeaPlan, Shot
+from social.studio.planning.idea_signals import END_CARD_SECONDS, MAX_CLIPS, MIN_CLIP_SECONDS
+
 from ..config import PLATFORMS, profiles
-from ..idea_plan import END_CARD_SECONDS, MAX_CLIPS, MIN_CLIP_SECONDS, IdeaPlan, Shot
-from ..real_edit import room_for
-from ..renditions import MAX_SPEED
-from ..studio_pages import MAX_IDEA_PICKS, MAX_IDEA_UPLOADS
+from .studio_pages import MAX_IDEA_PICKS, MAX_IDEA_UPLOADS
 
 
 def idea_values(form):

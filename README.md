@@ -1,5 +1,7 @@
 # Tudelu Social Studio
 
+Developers and coding agents can start with the [codebase map](docs/codebase.md) or the [worker prompt index](social/prompts/README.md).
+
 An internal, official-API publishing pipeline for LinkedIn company pages, Instagram professional accounts, Facebook Pages, X, TikTok inbox uploads, Pinterest boards and a YouTube channel. Pinterest posts only real photos and videos imported from Google Drive. YouTube posts one video at a time. It runs completely offline in dry-run mode with synthetic seed media and a demo-only facts sheet. Live publication requires explicit configuration and validated account connections.
 
 The implementation uses FastAPI, SQLAlchemy/Alembic, PostgreSQL (SQLite locally), APScheduler, httpx and local/S3 media storage. PyAV inspects media without rewriting it. There are no browsers, private APIs or engagement automation in the application. Media Studio reads the Tudelu homepage for a bounded brand-context snapshot when requested.
@@ -194,8 +196,8 @@ Use **Post performance** in Social Studio or `tudelu analytics`. Metrics are pla
 | Area | Starting point |
 | --- | --- |
 | Studio web app | [Application startup and page rendering](social/app.py) and [routes grouped by feature](social/web/) |
-| Post composition and review actions | [Shared form and API actions](social/post_actions.py) |
-| Media jobs | [Brief and source validation](social/creative_brief.py), [batch planning](social/media_planning.py), [worker processing](social/media_studio.py), and [platform renditions](social/platform_media.py) |
+| Post composition and review actions | [Shared form and API actions](social/publishing/post_actions.py) |
+| Media jobs | [Brief and source validation](social/studio/planning/creative_brief.py), [batch planning](social/studio/planning/media_planning.py), [worker processing](social/studio/media_studio.py), and [platform renditions](social/studio/editing/platform_media.py) |
 | AI providers | [Provider selection and offline fixtures](social/providers.py) and [provider clients, response parsing and review models](social/ai/) |
 
 ### Development checks
@@ -204,7 +206,7 @@ Use **Post performance** in Social Studio or `tudelu analytics`. Metrics are pla
 
 Run `pytest`, `ruff check social tests migrations`, and `alembic check`. Tests use mocked HTTP, local fixtures and temporary databases. The end-to-end test actively forbids network requests. Live accounts, credentials, scopes, app-review approvals and production S3/SMTP are intentionally untested until provided.
 
-Optional browser checks: install `playwright` in your development environment and set `BROWSER_BINARY` to a local Chrome/Chromium executable before running `pytest tests/test_studio_ui.py`. These tests serve local fixtures through intercepted requests and cover loading states, duplicate submission, reduced motion, error recovery and delete confirmation. No platform account or AI provider is contacted. Set `UI_CAPTURE_DIR` to an ignored directory such as `data/ui-verification` to save screenshots.
+Optional browser checks: install `playwright` in your development environment and set `BROWSER_BINARY` to a local Chrome/Chromium executable before running `pytest tests/web/test_studio_ui.py`. These tests serve local fixtures through intercepted requests and cover loading states, duplicate submission, reduced motion, error recovery and delete confirmation. No platform account or AI provider is contacted. Set `UI_CAPTURE_DIR` to an ignored directory such as `data/ui-verification` to save screenshots.
 
 Agent workflows are included at [content generation](.agents/skills/tudelu-content/SKILL.md) and [post review](.agents/skills/tudelu-post-review/SKILL.md). The adapter boundary in `social/adapters/base.py` allows a unified official posting provider to replace one adapter without changing generation, gates or scheduling. No automatic publishing permission is granted by an agent skill.
 

@@ -7,14 +7,17 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from .. import caption_editing, lifecycle, published
-from ..clip_replace import replace_part
-from ..lifecycle import PostBusy, PostConflict
-from ..media_changes import request_changes
-from ..media_queue import DELIVERY_STATES
+from social.publishing.lifecycle import PostBusy, PostConflict
+from social.publishing.post_actions import apply_action, compose_post
+from social.studio.editing.clip_replace import replace_part
+from social.studio.editing.media_changes import request_changes
+from social.studio.media_queue import DELIVERY_STATES
+
 from ..models import Asset, Post
-from ..post_actions import apply_action, compose_post
-from ..post_views import (
+from ..publishing import caption_editing, lifecycle, published
+from ..storage import storage
+from .dependencies import DB, mutation
+from .post_views import (
     STUDIO_REVIEW_STATES,
     list_location,
     next_review,
@@ -23,9 +26,7 @@ from ..post_views import (
     source_query,
     studio_review_url,
 )
-from ..storage import storage
-from ..studio_pages import availability_by_post, post_revision, recent_posts
-from .dependencies import DB, mutation
+from .studio_pages import availability_by_post, post_revision, recent_posts
 
 
 class DraftInput(BaseModel):
@@ -88,8 +89,8 @@ def install(app, settings, engine, page):
         from fastapi.responses import Response
         from PIL import Image, ImageDraw
 
-        from ..clip_replace import failed_vision, review_evidence, source_job
-        from ..video_repair import evidence_frames
+        from social.studio.editing.clip_replace import failed_vision, review_evidence, source_job
+        from social.studio.editing.video_repair import evidence_frames
 
         post = visible_post(db, post_id, request)
         job = source_job(db, post)

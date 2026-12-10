@@ -77,7 +77,7 @@ company photos or accepted Builder renders as references.
 
 ### Reference-grounded rendering
 
-The [reference workflow](reference-grounded-generation.md) makes the guide actionable against actual pixels: the selector checks Public library/Drive photos and reviewed website images against the product rules before each live scene. It uses the chosen image for product construction while composing a new scene from the prompt. Each video scene image is checked before animation; a shared visual direction coordinates varied settings and supported finishes across clips. Final review distinguishes those intended differences from product defects. `social/rendering_guidelines.py` adds the versioned scene-consistency, visible-connection and restrained-camera rules shared by planning, generation and review. This supplements the immutable Builder/facts snapshot; it does not rewrite existing facts or authorize new caption claims.
+The [reference workflow](reference-grounded-generation.md) makes the guide actionable against actual pixels: the selector checks Public library/Drive photos and reviewed website images against the product rules before each live scene. It uses the chosen image for product construction while composing a new scene from the prompt. Each video scene image is checked before animation; a shared visual direction coordinates varied settings and supported finishes across clips. Final review distinguishes those intended differences from product defects. `social/studio/generation/rendering_guidelines.py` adds the versioned scene-consistency, visible-connection and restrained-camera rules shared by planning, generation and review. This supplements the immutable Builder/facts snapshot; it does not rewrite existing facts or authorize new caption claims.
 
 Version `tudelu-reference-rendering-2026-11-17-v3` adds structure rules from the same Builder snapshot's `PRODUCT-RULES.md` (every piece is solid and never passes through or overlaps another piece, a wall or the floor; posts are seated under the fascia's bottom perimeter; roof panel seams follow an even grid). It also requires the structure to stay rigid within a clip, with no member appearing, vanishing, duplicating or bending; scenes framed so supports and connections are visible and uncropped; and one slow camera move per clip, written as "The camera [move] as the structure stays completely still", following Runway's image-to-video guidance. Orbits, arcs, pull-back or crane reveals and zooms through the structure are avoided because they make the model invent geometry. The scene review now checks the structure piece by piece, and the final visual check compares consecutive frames for members that change between them. Jobs already planned under the previous version plan their next unfinished scene again under this one.
 
@@ -85,7 +85,7 @@ Version `tudelu-reference-rendering-2026-11-17-v3` adds structure rules from the
 
 On 2026-11-16, the owner reported that generated video showed bottom-supported
 hanger-rod canopies and confirmed that Tudelu does not offer them. Rule
-`canopy.hanger_rods_above`, recorded in `social/product_rules.py` under
+`canopy.hanger_rods_above`, recorded in `social/studio/generation/product_rules.py` under
 `tudelu-owner-visual-2026-11-16-v1`, requires hanger rods above the roof, rising
 from the outer fascia to higher wall anchors. Rods or rod-like diagonal braces
 below the roof, from a lower wall anchor to the underside or outer edge, are
@@ -123,7 +123,7 @@ scope of Tudelu's product offerings but able to be customized to fit a variety o
 situations the same way product briefs are created". Weatherproofing a pergola is
 possible; a hanger-rod canopy with its supports below the deck is not.
 
-`tudelu-owner-visual-2026-11-17-v2` in `social/product_rules.py` adds three rules that
+`tudelu-owner-visual-2026-11-17-v2` in `social/studio/generation/product_rules.py` adds three rules that
 every planner, prompt writer, scene check and video check reads alongside the Builder
 snapshot:
 
@@ -234,6 +234,6 @@ source revision and file hashes for every imported version. Save a new facts ver
 do not overwrite an existing document. `save_facts` validates source references and
 product IDs. Deploy code support before importing a sheet with `visual_guidance`.
 
-Validate with `pytest tests/test_product_rules.py tests/test_runway_prompts.py
-tests/test_gate.py tests/test_idea_plans.py`. Tests use fixtures and mocked providers;
+Validate with `pytest tests/studio/test_product_rules.py tests/studio/test_runway_prompts.py
+tests/publishing/test_gate.py tests/studio/test_idea_plans.py`. Tests use fixtures and mocked providers;
 they do not purchase media generation or publish posts.

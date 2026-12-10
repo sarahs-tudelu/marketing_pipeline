@@ -9,11 +9,13 @@ from urllib.robotparser import RobotFileParser
 from pydantic import Field, model_validator
 from sqlalchemy import select
 
+from social.prompts.ads.events import OFFICIAL_EVENT
+
 from ..db import now
 from ..security import public_url
-from .allocation import daily_pool, totals
 from .data import Identifier, Input, audit, locked_policy, policy
 from .models import AdEvent, AdLine
+from .optimization.allocation import daily_pool, totals
 
 
 class EventInput(Input):
@@ -173,8 +175,7 @@ def official_event(db, settings, client, url, event_id, sources):
     if settings.ai_mode != "live":
         raise ValueError("Official-page extraction requires the configured live text provider.")
     result = Claude(settings, client).call(
-        "Extract only the specified construction event. Return JSON matching the supplied schema. "
-        "Omit unknown optional fields. Never infer exhibiting, endorsement or attendance.",
+        OFFICIAL_EVENT,
         {
             "page": content.decode("utf-8", "replace")[:90000],
             "event": prior.name if prior else event_id,

@@ -16,10 +16,10 @@ from botocore.config import Config
 from PIL import Image
 from sqlalchemy import select
 
-from .image_provenance import inspect_xmp
+from .assets.image_provenance import inspect_xmp
+from .assets.provenance import source_error
+from .assets.rights import owner_value, usage_rights
 from .models import Asset
-from .provenance import source_error
-from .rights import owner_value, usage_rights
 
 
 def load_assets(db, asset_ids: Sequence[str]) -> list[Asset | None]:
@@ -258,7 +258,7 @@ def _inspect_media(data, filename, settings):
         frame_count = sum(1 for _ in container.decode(video))
         if not frame_count or not container.duration:
             raise ValueError("Empty or invalid video stream")
-        from .video_provenance import read_video_provenance
+        from .assets.video_provenance import read_video_provenance
 
         return {
             "mime": VIDEO_MIMES[suffix],
@@ -317,7 +317,7 @@ def ingest(
 
         rights_expire_at = rights_expire_at.astimezone(timezone.utc).replace(tzinfo=None)
     media = inspect_media(data, filename, settings)
-    from .video_rules import background_music_error
+    from .studio.generation.video_rules import background_music_error
 
     if error := background_music_error(media.get("mime"), source, generator, prompt, tags):
         raise ValueError(error)

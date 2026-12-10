@@ -87,7 +87,7 @@ tiktok:
     with Tudelu or the product named. The video tells the story, so don't describe it shot by shot. No
     hashtags.
 pinterest:
-  # Real photos and videos imported from Google Drive only (see social/provenance.py).
+  # Real photos and videos imported from Google Drive only (see social/assets/provenance.py).
   # 2:3 is Pinterest's recommended Pin shape; wider and square media are posted at their own shape.
   image_width: 1000
   image_height: 1500
@@ -111,7 +111,7 @@ pinterest:
 youtube:
   # One video per post, uploaded to the connected channel as a public video. YouTube shows a vertical
   # video of up to three minutes as a Short, so a video is vertical 9:16 like the other short-video
-  # platforms unless its idea asks for 16:9 (social/video_shape.py), which makes a standard landscape
+  # platforms unless its idea asks for 16:9 (social/studio/generation/video_shape.py), which makes a standard landscape
   # video. The caption's first paragraph is the video's title (100 characters at most); the rest is its
   # description. Uploads have their own daily quota in the YouTube Data API (docs/platform-verification.md).
   video_width: 720

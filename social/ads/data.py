@@ -236,7 +236,7 @@ def set_line_targeting(db, key, audience, location, actor):
     )):
         raise ValueError("This line is an arm of a running experiment. Change its targeting after the experiment ends.")
     if line.audience != audience:
-        from .promotion_content import attempted
+        from .promotions.promotion_content import attempted
 
         waiting = select(PostPromotion, AdCreative).outerjoin(AdCreative, AdCreative.id == PostPromotion.creative_id).where(
             PostPromotion.line_id == key, PostPromotion.variant == "optimized", PostPromotion.post_id.is_not(None),

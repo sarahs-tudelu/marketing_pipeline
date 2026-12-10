@@ -18,7 +18,7 @@ The original source post remains unchanged. Location tests reuse one creative on
 
 - Baseline: **216 passed** across the existing ads, automation, targeting, recommendations, audiences, trend generation, weekly review, delivery, paid review, promotions, copy, results, and spending suites.
 - Initial added cases reproduced both interruption failures, the exhausted-reserve launch, and the content split's duplicate-check hold. The geographic end-to-end case already passed.
-- After corrections: **11 passed** in `tests/test_agentic_experiments.py`.
+- After corrections: **11 passed** in `tests/ads/test_agentic_experiments.py`.
 - Full repository suite after corrections: **1,441 passed, 52 skipped, 0 failures, 0 errors** in 13 minutes 9 seconds. Of the skipped checks, 48 require `BROWSER_BINARY` and four require `CADDY_BINARY`; neither was configured. The run emitted 45 warnings.
 - Repository lint: `python -m ruff check social tests migrations scripts` passed.
 - Whitespace checks for the changed source and tests passed. The pre-existing `.gitignore` edit was left unchanged.
@@ -30,7 +30,7 @@ The existing suites additionally cover LinkedIn placement, targeting advice for 
 Run the new cases from the repository root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_agentic_experiments.py --basetemp=data/agentic-verification-temp -o addopts='' -q
+.\.venv\Scripts\python.exe -m pytest tests/ads/test_agentic_experiments.py --basetemp=data/agentic-verification-temp -o addopts='' -q
 ```
 
 Use an unused temporary-directory path. Pytest manages the directory supplied to `--basetemp`.

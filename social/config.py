@@ -349,7 +349,7 @@ def platform_profile(settings, platform, *, paid=False):
 
     if platform in PLATFORMS and not (paid and platform in PAID_ONLY):
         return _configured_profiles(settings)[platform].model_copy(deep=True)
-    from .ads.console import profile
+    from .ads.promotions.console import profile
 
     return profile(platform)
 
