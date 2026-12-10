@@ -398,6 +398,8 @@ def perform(db, settings, action, f, request):
             automatic.disable(db, required(db, PromotionRule, key), actor)
         elif action == "retry_post_promotion":
             automatic.retry(db, required(db, PostPromotion, key), actor)
+            return ("Queued for a recheck. The worker checks it again on its next run, usually within 5 minutes. "
+                    "If a check still fails, it comes back here as Needs a correction, with the reason.")
         elif action == "move_linkedin_promotion":
             automatic.move_linkedin(db, settings, required(db, PostPromotion, key), int(f["revision"]),
                                     f.get("checked_absent") == "yes", actor, client)

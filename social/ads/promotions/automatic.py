@@ -547,6 +547,11 @@ def advance(db, settings, job, client):
     result(db, job, "launched", str(row.evidence.get("delivery_state") or row.status))
 
 
+# Shown in the queue until the worker's next run (every five minutes) replaces it with what happened.
+RECHECK = ("Recheck requested. The worker checks this ad again on its next run, usually within 5 minutes, "
+           "and launches it if every check passes.")
+
+
 def retry(db, job, actor):
     locked_policy(db)
     db.refresh(job)
@@ -556,8 +561,9 @@ def retry(db, job, actor):
     if not attempted(row):
         if issue := PlacementHistory(db, db.get(AdLine, job.line_id)).conflict(job):
             raise ValueError(issue)
-    job.status, job.attempts, job.next_attempt = "queued", 0, now()
-    audit(db, actor, "post_promotion_retry", job.id)
+    audit(db, actor, "post_promotion_retry", job.id, {"previous_detail": job.detail})
+    # The hold's reason no longer applies once the ad is queued again: don't leave it under "Waiting to launch".
+    job.status, job.attempts, job.next_attempt, job.detail = "queued", 0, now(), RECHECK
 
 
 def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, client):

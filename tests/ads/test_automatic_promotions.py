@@ -8,7 +8,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from social.ads.data import LineInput, policy, register, set_line_campaigns, set_line_targeting
-from social.ads.models import AdCreative, PostPromotion, PromotionRule
+from social.ads.models import AdAudit, AdCreative, PostPromotion, PromotionRule
 from social.ads.optimization import experiments
 from social.ads.platforms import PAID_ONLY
 from social.ads.promotions import automatic, creative, linkedin, trafficking
@@ -511,13 +511,26 @@ def test_a_paid_review_hold_says_why_in_the_queue_and_on_the_post(db, settings, 
     assert job.status == "held" and not api.writes
     assert job.detail == ("The paid-use review held this ad. The caption is too similar to another recent post. "
                           "97% similar to a recent post.")
+    held = job.detail
     settings.admin_username, settings.admin_password = "operator", SecretStr("test-password")
     with TestClient(create_app(settings)) as client:
         client.auth = ("operator", "test-password")
-        assert job.detail in client.get("/admin/ads?tab=pending").text
+        assert held in client.get("/admin/ads?tab=pending").text
         page = client.get(f"/posts/{post.id}").text
         assert "Why the paid review held this ad" in page and "97% similar to a recent post." in page
         assert "Recheck after correction</a> in the promotion queue" in page
+        # Rechecking queues the ad again: the old reason gives way to what happens next.
+        page = client.post("/forms/ads/retry_post_promotion", data={
+            "tab": "pending", "csrf": client.get("/api/session").json()["csrf"], "id": job.id}).text
+        assert "Queued for a recheck." in page and automatic.RECHECK in page and held not in page
+        db.expire_all()
+        assert (job.status, job.attempts, job.detail) == ("queued", 0, automatic.RECHECK)
+        retry = db.scalar(select(AdAudit).where(AdAudit.action == "post_promotion_retry"))
+        assert retry.details == {"previous_detail": held}
+        monkeypatch.setattr(creative, "evaluate", lambda *args, **kwargs: ([], assets))
+        [job] = worker(db, settings, monkeypatch, api)
+        assert job.status == "launched" and len(api.writes) == 1, job.detail
+        assert "Why the paid review held this ad" not in client.get(f"/posts/{post.id}").text
 
 
 def test_an_unexpected_error_says_what_stopped_the_promotion(db, settings, post, setup, monkeypatch):

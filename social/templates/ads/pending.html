@@ -2,7 +2,7 @@
 
 <section id="ads-pending" aria-labelledby="ads-pending-title">
   <div class="section-head"><div><h2 id="ads-pending-title">Promotion queue</h2>
-    <details class="inline-help"><summary>How automatic promotions launch</summary><p>Each rule on <a href="/admin/ads?tab=automatic">Automatic promotion</a> queues eligible Studio posts for its advertising line. A promotion waits here until the worker writes its paid caption, checks it and sends the ad. One that fails a check is held until you correct it. Each piece of content runs once per advertiser destination; a caption comparison runs two versions from the same source. Once launched, its results appear under <a href="#ads-content">Content by platform</a>.</p></details></div></div>
+    <details class="inline-help"><summary>How automatic promotions launch</summary><p>Each rule on <a href="/admin/ads?tab=automatic">Automatic promotion</a> queues eligible Studio posts for its advertising line. A promotion waits here until the worker writes its paid caption, checks it and sends the ad. One that fails a check is held until you correct it, with the reason beneath it. Recheck after correction puts it back in the queue: the worker runs every five minutes, and the ad either launches or is held again with the reason. Each piece of content runs once per advertiser destination; a caption comparison runs two versions from the same source. Once launched, its results appear under <a href="#ads-content">Content by platform</a>.</p></details></div></div>
   {% set pending_groups = ads.promotions|selectattr('pending')|list %}
   {% if pending_groups %}
   <div class="ads-table"><table class="usage-table promoted-table pending-table">
