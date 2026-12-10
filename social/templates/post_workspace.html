@@ -1,3 +1,4 @@
+{% from 'ads/promotion_status.html' import promotion_status %}
 {% if slides %}
 <div class="review-slides" role="navigation" aria-label="Review slideshow">
   {% if slides.previous %}<a class="button" href="/posts/{{ slides.previous }}{{ slides.query }}" aria-label="Previous post">←</a>
@@ -23,7 +24,9 @@
 {% endif %}
 {% include 'post_availability.html' %}
 {% if post.simulation_only and post.status not in ['published','awaiting_manual'] %}<p class="muted">Not public · Simulated delivery only</p>{% endif %}
-<div class="section-head"><div><h2>{{ post.campaign }}</h2><p>Prompted by {{ post.prompted_by_label or "Unrecorded" }}</p><p class="muted">{{ post.platform|title }} · {{ 'Human review required' if post.human_review_required else 'Automated campaign' }}{% if post.scheduled_at %} · Scheduled {{ post.scheduled_at }} UTC{% endif %}</p></div><span class="status {{ post.status }}">{{ post.status|replace('_',' ') }}</span></div>
+<div class="section-head"><div><h2>{{ post.campaign }}</h2><p>Prompted by {{ post.prompted_by_label or "Unrecorded" }}</p><p class="muted">{{ post.platform|title }} · {{ 'Human review required' if post.human_review_required else 'Automated campaign' }}{% if post.scheduled_at %} · Scheduled {{ post.scheduled_at }} UTC{% endif %}</p></div><span class="status {{ post.status }}">{{ 'Content ' if post.ad_only }}{{ post.status|replace('_',' ') }}</span></div>
+{% if promotion %}<section aria-label="Ad delivery"><b>Ad delivery</b> {{ promotion_status(promotion) }}
+  <a href="/admin/ads?tab=pending#ads-pending">View promotion queue</a></section>{% endif %}
 {% if post.status == 'awaiting_review' %}<div class="banner review-banner"><b>Ready for your review</b><span>This post will wait here until you approve its media and caption.</span></div>{% endif %}
 <div class="review-workspace">
   <section class="review-media"><h2>{{ 'Published media' if post.status == 'published' else 'Ad media' if post.ad_only else 'Media to be posted' }}</h2>
@@ -51,10 +54,8 @@
       {% for label, texts in console_ad.fields.items() %}{% for copy in texts %}
         <label>{{ label }}{% if texts|length > 1 %} {{ loop.index }}{% endif %}<textarea readonly rows="2">{{ copy }}</textarea></label>
       {% endfor %}{% endfor %}
-      {% if console_ad.promotion_status %}
-        <p>Automatic promotion · {{ console_ad.promotion_status|capitalize }}{% if console_ad.promotion_detail %} · {{ console_ad.promotion_detail }}{% endif %}</p>
-        <a href="/admin/ads?tab=pending">View pending promotions</a>
-      {% elif console_ad.ready %}
+      {% if console_ad.ready %}
+        <p>Ready for manual placement in {{ post.platform|ad_platform }}.</p>
         {% if console_ad.final_url %}<label>Landing page<input readonly value="{{ console_ad.final_url }}"></label>{% endif %}
         {% for a in posting_assets %}<a class="button" download="{{ a.original_name }}" href="/posts/{{ post.id }}/media/{{ a.id }}">Download {{ a.original_name }}</a>{% endfor %}
         {% if post.platform in ['google', 'microsoft'] and posting_assets and posting_assets[0].media.mime.startswith('video/') %}<p>The source video is available for reference. Enter the reviewed headlines and descriptions in your responsive search ad.</p>{% endif %}

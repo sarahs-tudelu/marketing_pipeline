@@ -12,11 +12,17 @@ from social.models import Asset
 from social.security import public_url
 from social.storage import ingest, storage
 
-from ..campaign_providers import CampaignRejected, match_id
+from ..campaign_providers import CampaignRejected, RedditDestinationError, match_id, reddit_message
 
 
 class MediaProcessing(ValueError):
     """The provider accepted the media and the worker can poll it again."""
+
+
+class RedditPostFailed(ValueError):
+    def __init__(self, job_id, status, reason):
+        super().__init__(f"Reddit post preparation {job_id} failed ({status}). {reason}".strip())
+        self.job_id = job_id
 
 
 def identifier(value, pattern=r"[a-zA-Z0-9_-]{1,100}"):
@@ -389,14 +395,18 @@ class RedditPlacement(Placement):
         campaign = self.api.request("GET", self.api.base + "/campaigns/" + campaign_id)["data"]
         match_id(campaign["ad_account_id"], self.line.account)
         match_id(campaign["id"], campaign_id)
-        if (
-            campaign["configured_status"] != "ACTIVE"
-            or campaign.get("is_max")
-            or campaign.get("use_catalog")
-            or campaign.get("is_campaign_budget_optimization")
-        ):
-            raise ValueError("Select an active Reddit campaign that supports standard promoted posts.")
-        self.api.posting_profile_id(self.options["profile_id"])
+        if campaign.get("is_max"):
+            raise RedditDestinationError(
+                "This ad group belongs to a Reddit Max campaign. Max uses a shared creative template. "
+                "Choose a Standard campaign ad group for individual Studio ads."
+            )
+        if campaign.get("use_catalog") or campaign.get("is_campaign_budget_optimization"):
+            raise RedditDestinationError("Select a standard promoted-post ad group with its own daily budget.")
+        if campaign["configured_status"] != "ACTIVE" or group["configured_status"] != "ACTIVE":
+            raise RedditDestinationError("Activate the Reddit campaign and ad group before launching this ad.")
+        if self.api.group_budget(group) != self.line.daily_cents:
+            raise RedditDestinationError("Reconcile the Reddit ad group's daily budget with the Studio advertising line.")
+        return self.api.posting_profile_id(self.options["profile_id"])
 
     def thumbnail(self, settings, asset, data):
         from social.studio.editing.footage_render import video_frames
@@ -473,8 +483,10 @@ class RedditPlacement(Placement):
         match_id(job["id"], key)
         if job["status"] in {"PROCESSING", "QUEUED"}:
             raise MediaProcessing("Reddit is preparing the promoted post.")
+        if job["status"] in {"CLIENT_ERROR", "SERVER_ERROR"}:
+            raise RedditPostFailed(key, job["status"], reddit_message(job.get("error_message")))
         if job["status"] != "SUCCESS":
-            raise ValueError("Reddit could not prepare the promoted post: " + job["status"])
+            raise ValueError(f"Reddit returned an unknown post preparation status for job {key}.")
         return {
             "data": {
                 "name": name,

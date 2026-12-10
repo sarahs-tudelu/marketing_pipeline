@@ -6,6 +6,7 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
+from social.ads.promotions.promotion_content import draft_promotions
 from social.assets.asset_edit import form_values as asset_edit_values
 from social.assets.drive_import import panel as drive_panel
 from social.assets.library import (
@@ -133,6 +134,7 @@ def post_context(db, settings, post, *, editor):
 
     # A paid review holds the ad, not the post, so the post can be approved while its ad waits.
     context["paid_holds"] = creative.paid_holds(db, post)
+    context["promotion"] = draft_promotions(db, [post]).get(post.id)
     if post.ad_only and post.platform in console.CONSOLES:
         context["console_ad"] = console.material(db, post, assets)
     if post.status == "awaiting_review":
@@ -365,6 +367,7 @@ def page_context(
             context["attention"] = attention_details(db, posts, availability)
         context.update(
             posts=posts,
+            draft_promotions=draft_promotions(db, posts),
             availability_by_post=availability,
             alerts=recent_alerts(db, paid=False),
         )
@@ -399,7 +402,8 @@ def page_context(
         page_size = 50
         rows = db.execute(query.order_by(Post.created_at.desc(), Post.id)
                           .offset((page_number - 1) * page_size).limit(page_size + 1)).all()
-        context.update(posts=rows[:page_size], next_page=len(rows) > page_size,
+        context.update(posts=rows[:page_size], draft_promotions=draft_promotions(db, rows[:page_size]),
+                       next_page=len(rows) > page_size,
                        page_number=page_number, post_destination=destination)
     elif view in {"media-queue", "published-posts"}:
         campaign_id = request.query_params.get("campaign_id")

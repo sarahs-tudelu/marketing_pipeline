@@ -6,9 +6,14 @@
 {% macro status_badge(label, style, url=none) -%}
   {% if url %}<a class="status {{ style }}" href="{{ url }}">{{ label }}</a>{% else %}<span class="status {{ style }}">{{ label }}</span>{% endif %}
 {%- endmacro %}
-{% macro creative_status(creative) -%}
+{% from 'ads/promotion_status.html' import promotion_status %}
+{% macro creative_status(creative, job=none) -%}
+  {% if job %}
+  {{ promotion_status(job, '/admin/ads?tab=pending#ads-pending' if job.status in ['held','queued','unconfirmed'] else none) }}
+  {% else %}
   {{ status_badge(creative.status|replace('_',' '), 'approved' if creative.status in ['reviewed','created_paused','active'] else creative.status,
        studio_review_url(creative.post_id) if creative.status in ['pending','held'] else none) }}
+  {% endif %}
 {%- endmacro %}
 {% macro button(action,title,id='',kind='') %}<form method="post" action="/forms/ads/{{ action }}">{{ token() }}<input type="hidden" name="id" value="{{ id }}"><button class="{{ kind }}">{{ title }}</button></form>{% endmacro %}
 {# A line runs ads from the Studio campaigns it lists; an empty list runs all of them. #}

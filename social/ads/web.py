@@ -41,6 +41,7 @@ from .optimization.trends import record_signal
 from .platforms import PAID_ONLY
 from .promotions import automatic, creative
 from .providers import AdsAPI
+from .reporting.insights import credentials_ready
 from .workspace.views import TABS
 
 # Pages of their own that sit in the Ads Optimizer's side menu.
@@ -246,14 +247,14 @@ def perform(db, settings, action, f, request):
             state.killed = f["stopped"] == "true"
             audit(db, actor, "stop" if state.killed else "resume", "ads")
         elif action == "line":
-            row = register(
-                db,
-                LineInput.model_validate(
-                    {k: v for k, v in f.items() if k in LineInput.model_fields and v != ""}
-                    | {"campaign_ids": campaign_choice(f)}
-                ),
-                actor,
+            spec = LineInput.model_validate(
+                {k: v for k, v in f.items() if k in LineInput.model_fields and v != ""}
+                | {"campaign_ids": campaign_choice(f)}
             )
+            if spec.platform == "reddit" and credentials_ready(db, settings, "reddit"):
+                line = AdLine(network="reddit", platform="reddit", account=spec.account, report_id=spec.report_id)
+                AdsAPI(db, settings, line, client).group()
+            row = register(db, spec, actor)
             return "Registered line " + row.id
         elif action == "line_campaigns":
             set_line_campaigns(db, key, campaign_choice(f), actor)
@@ -400,6 +401,9 @@ def perform(db, settings, action, f, request):
             automatic.retry(db, required(db, PostPromotion, key), actor)
             return ("Queued for a recheck. The worker checks it again on its next run, usually within 5 minutes. "
                     "If a check still fails, it comes back here as Needs a correction, with the reason.")
+        elif action == "move_reddit_promotion":
+            automatic.move_reddit(db, settings, required(db, PostPromotion, key), int(f["revision"]), actor)
+            return "Queued for the corrected Reddit ad group. The worker will recheck the ad before submission."
         elif action == "move_linkedin_promotion":
             automatic.move_linkedin(db, settings, required(db, PostPromotion, key), int(f["revision"]),
                                     f.get("checked_absent") == "yes", actor, client)

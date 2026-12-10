@@ -67,7 +67,7 @@
   <h3>Studio ads on this line</h3>
   <p class="muted">Platforms report spend and conversions for the whole line, not for each ad.</p>
   {% if ads.campaign_ads %}<div class="ads-table"><table><thead><tr><th>Studio post</th><th>Studio campaign</th><th>Paid status</th></tr></thead><tbody>
-  {% for creative, post in ads.campaign_ads %}<tr><td><a href="/posts/{{ post.id }}?source=ad-creative">{{ 'Ad-only draft' if post.ad_only else 'Organic post' }}</a><small>{{ (post.platform|ad_platform) if post.ad_only else (post.platform|platform) }}{% if creative.remote_id %} · Ad ID {{ creative.remote_id }}{% endif %}</small></td><td>{{ post.campaign }}</td><td>{{ creative_status(creative) }}</td></tr>{% endfor %}
+  {% for creative, post, job in ads.campaign_ads %}<tr><td><a href="/posts/{{ post.id }}?source=ad-creative">{{ 'Ad-only draft' if post.ad_only else 'Organic post' }}</a><small>{{ (post.platform|ad_platform) if post.ad_only else (post.platform|platform) }}{% if creative.remote_id %} · Ad ID {{ creative.remote_id }}{% endif %}</small></td><td>{{ post.campaign }}</td><td>{{ creative_status(creative, job) }}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="muted">No Studio ads have been proposed for this line. <a href="/admin/ads?tab=creative">Open Ad drafts</a></p>{% endif %}
 </section>
 {% endif %}

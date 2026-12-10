@@ -1,0 +1,8 @@
+{% macro promotion_status(job, url=none) -%}
+  {% set states = {'queued': ('Delivery retry pending' if job.attempts and job.detail else 'Waiting to launch', 'scheduled'), 'held': ('Needs a correction', 'held'), 'unconfirmed': ('Check the ad account', 'held'), 'launched': ('Launched', 'approved'), 'cancelled': ('Cancelled', '')} %}
+  {% set label, style = states.get(job.status, (job.status|capitalize, '')) %}
+  {% if url %}<a class="status {{ style }}" href="{{ url }}">{{ label }}</a>{% else %}<span class="status {{ style }}">{{ label }}</span>{% endif %}
+  {% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
+  {% if job.platform == 'reddit' and job.detail == 'reddit ads rejected the request (HTTP 404).' %}<small>Check the Reddit advertising line. Enter a Standard campaign's ad group ID in both ID fields. Recheck the promotion for the current destination diagnosis.</small>{% endif %}
+  {% if job.status == 'queued' and job.detail %}<small>Next worker check after {{ job.next_attempt.strftime('%Y-%m-%d %H:%M') }} UTC</small>{% endif %}
+{%- endmacro %}

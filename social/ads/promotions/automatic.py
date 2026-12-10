@@ -12,7 +12,7 @@ from social.config import PLATFORMS
 from social.connections import X_ADS_RECONNECT
 from social.db import now
 from social.facts import Facts, content_digest
-from social.models import Account, Control, FactSheet, Post
+from social.models import Account, Control, FactSheet, Post, Transition
 from social.monitoring import event
 from social.prompts.ads.copy import promotion_caption
 from social.publishing.gate import check_rights, run_gate
@@ -22,7 +22,7 @@ from social.storage import load_assets
 
 from .. import crm
 from ..audiences import AUDIENCES
-from ..campaign_providers import CampaignRejected
+from ..campaign_providers import CampaignRejected, RedditDestinationError, RedditRejected
 from ..data import audit, locked_policy
 from ..models import AdCreative, AdLine, PostPromotion, PromotionRule
 from ..optimization.experiments import written_for
@@ -95,9 +95,10 @@ def configure(db, settings, line, daily, selection, caption_mode, brief, actor, 
         if (source_platform and source_platform not in PLATFORMS) or caption_mode != "optimize":
             raise ValueError("Choose a Studio source and destination-specific ad copy.")
         if platform == "reddit":
-            with nullcontext(client) if client is not None else crm.client() as http:
-                profile_id = AdsAPI(db, settings, line, http).posting_profile_id(profile_id)
             options = {"group_id": line.report_id, "profile_id": profile_id}
+            with nullcontext(client) if client is not None else crm.client() as http:
+                api = AdsAPI(db, settings, line, http)
+                options["profile_id"] = native_ads.placement(db, api, options).target()
         else:
             pattern = r"[0-9]{1,20}" if platform != "chatgpt" else r"[a-zA-Z0-9_-]{1,100}"
             if not re.fullmatch(pattern, group_id):
@@ -360,7 +361,18 @@ def paid_copy(db, settings, source, rule, job):
     if post.status == "generated":
         run_gate(db, settings, post, live=True)
     if post.status != "approved":
-        raise PromotionHeld(f"The paid caption is {post.status.replace('_', ' ')}. Open its draft to review the checks.")
+        from social.studio.recovery import held_reason
+
+        held = held_reason(db, post)
+        detail = ""
+        if held:
+            detail = " ".join(p["title"] for p in held["problems"]) or held["reason"]
+        elif post.status == "failed":
+            detail = db.scalar(select(Transition.reason).where(
+                Transition.post_id == post.id, Transition.to_status == "failed"
+            ).order_by(Transition.id.desc()).limit(1)) or post.error
+        raise PromotionHeld(f"The paid caption is {post.status.replace('_', ' ')}. "
+                            + (detail or "Open its draft to review the checks."))
     if post.caption.strip().casefold() == source.caption.strip().casefold():
         message = "The paid caption matches the organic caption. Rewrite the ad draft before retrying."
         transition(db, post, "held", message, ACTOR)
@@ -403,7 +415,7 @@ def launch_native(db, settings, job, row, api):
     placement = native_ads.placement(db, api, rule.destination_options)
 
     def check_target():
-        if api.budget(line) != rule.daily_cents:
+        if line.platform != "reddit" and api.budget(line) != rule.daily_cents:
             raise PromotionHeld("The active advertiser budget differs from the saved promotion rule. Reconcile it before launch.")
         placement.target()
 
@@ -540,6 +552,16 @@ def advance(db, settings, job, client):
             job.detail, job.next_attempt = str(exc), now() + timedelta(minutes=2)
             db.commit()
             return
+        except native_ads.RedditPostFailed as exc:
+            locked_policy(db)
+            db.refresh(job)
+            db.refresh(row)
+            media = row.evidence.get("prepared_media", {})
+            if job.status == "queued" and row.status == "reviewed" and media.get("reddit_post_job") == exc.job_id:
+                # Reddit confirmed this preparation job ended without a post. An explicit recheck can start another.
+                row.evidence = row.evidence | {"prepared_media": {k: v for k, v in media.items() if k != "reddit_post_job"}}
+                result(db, job, "held", str(exc))
+            return
     else:
         creative.deliver(db, settings, row, api, ACTOR, promotion=job)
     if row.status != "active":
@@ -564,6 +586,21 @@ def retry(db, job, actor):
     audit(db, actor, "post_promotion_retry", job.id, {"previous_detail": job.detail})
     # The hold's reason no longer applies once the ad is queued again: don't leave it under "Waiting to launch".
     job.status, job.attempts, job.next_attempt, job.detail = "queued", 0, now(), RECHECK
+
+
+def move_reddit(db, settings, job, rule_revision, actor):
+    locked_policy(db)
+    db.refresh(job)
+    rule = db.get(PromotionRule, "reddit", populate_existing=True)
+    if (job.platform != "reddit" or job.status not in {"queued", "held", "cancelled"}
+            or not rule or not rule.enabled or rule.revision != rule_revision or job.line_id == rule.line_id):
+        raise ValueError("Save a Reddit rule for the corrected advertising line and refresh the promotion queue.")
+    row = db.get(AdCreative, job.creative_id) if job.creative_id else None
+    if attempted(row) or (row and (row.evidence.get("prepared_media") or row.status not in {"pending", "held", "reviewed"})):
+        raise ValueError("Check the existing Reddit submission. Only an unsent promotion can move.")
+    if job.post_id and db.get(Post, job.post_id).status in {"failed", "deleted"}:
+        raise ValueError("This draft was retired. Open its post history to find its replacement.")
+    move_unsent(db, settings, job, rule, db.get(AdLine, rule.line_id), row, actor)
 
 
 def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, client):
@@ -595,6 +632,12 @@ def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, clien
             remote = linkedin.find_creative(AdsAPI(db, settings, previous, client), previous, row.id)
             if remote:
                 raise ValueError(f"LinkedIn already has ad {remote} in ad set {previous.budget_id}. Recheck the original promotion.")
+    move_unsent(db, settings, job, rule, line, row, actor)
+
+
+def move_unsent(db, settings, job, rule, line, row, actor):
+    previous_id = job.line_id
+    if row:
         row.status = "superseded"
     if job.variant == "optimized" and job.post_id:
         written = db.get(Post, job.post_id).style_tags
@@ -605,7 +648,7 @@ def move_linkedin(db, settings, job, rule_revision, checked_absent, actor, clien
     job.status, job.attempts, job.next_attempt, job.detail = "queued", 0, now(), ""
     db.flush()
     authorize(db, settings, job, line)
-    audit(db, actor, "post_promotion_moved", job.id, {"from": previous.id, "to": line.id, "previous_creative": row.id if row else None})
+    audit(db, actor, "post_promotion_moved", job.id, {"from": previous_id, "to": line.id, "previous_creative": row.id if row else None})
 
 
 def tick(factory, settings):
@@ -634,7 +677,9 @@ def tick(factory, settings):
                     detail = (str(exc) if isinstance(exc, ValueError) else "") or (
                         f"An unexpected error stopped the promotion ({type(exc).__name__}). Recheck to try "
                         "again; if it stops again, the worker log has the details.")
-                    if job.attempts >= 5 or isinstance(exc, (PromotionHeld, DuplicatePlacement, linkedin.LinkedInPlacementError)):
+                    correction = isinstance(exc, (PromotionHeld, DuplicatePlacement, RedditDestinationError,
+                                                  linkedin.LinkedInPlacementError))
+                    if correction or (isinstance(exc, RedditRejected) and exc.status != 429) or job.attempts >= 5:
                         result(db, job, "held", detail)
                     else:
                         job.detail = detail[:500]

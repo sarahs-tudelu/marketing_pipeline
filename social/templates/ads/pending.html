@@ -1,4 +1,12 @@
-{% set job_states = {'queued': ('Waiting to launch', 'scheduled'), 'held': ('Needs a correction', 'held'), 'unconfirmed': ('Check the ad account', 'held'), 'launched': ('Launched', 'approved'), 'cancelled': ('Cancelled', '')} %}
+{% from 'ads/promotion_status.html' import promotion_status %}
+{% macro reddit_destination(job, remote_id, placement_status) %}
+  {% if job.platform == 'reddit' and job.status in ['queued','held','cancelled'] and not remote_id and placement_status in [none,'pending','held','reviewed'] %}
+    {% for rule, issue in ads.promotion_rules if rule.platform == 'reddit' and rule.enabled and not issue and rule.line_id != job.line_id %}
+    <form method="post" action="/forms/ads/move_reddit_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}">
+      <button class="compact-button">Move unsent promotion to Reddit ad group {{ rule.destination_options.group_id }}</button></form>
+    {% endfor %}
+  {% endif %}
+{% endmacro %}
 
 <section id="ads-pending" aria-labelledby="ads-pending-title">
   <div class="section-head"><div><h2 id="ads-pending-title">Promotion queue</h2>
@@ -16,8 +24,9 @@
       {% for job, remote_id, placement_status in group.pending %}<li>{{ line_name(lines_by_id.get(job.line_id)) }}
         {% set review_url = studio_review_url(job.post_id) if job.post_id and job.variant == 'optimized' else '/posts/' ~ job.source_id ~ source_query('published-posts') if job.variant == 'original' else none %}
         {% if review_url %}<a href="{{ review_url }}">{{ job.variant|capitalize }} caption</a>{% else %}{{ job.variant|capitalize }} caption{% endif %}
-        {% set js = job_states.get(job.status, (job.status|capitalize, '')) %}{{ status_badge(js[0], js[1], review_url if job.status == 'held' else none) }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
+        {{ promotion_status(job, review_url if job.status == 'held' else none) }}{% if remote_id %}<small>Ad ID {{ remote_id }}</small>{% endif %}
         {% if job.status == 'held' %}{{ button('retry_post_promotion','Recheck after correction',job.id,'compact-button') }}{% endif %}
+        {{ reddit_destination(job, remote_id, placement_status) }}
         {% if job.platform == 'linkedin' and not remote_id and (job.status in ('held','cancelled') or (job.status == 'queued' and placement_status == 'uncertain')) %}
         {% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and ads.linkedin_targets.get(job.id) in lines_by_id and ads.linkedin_targets[job.id] != job.line_id and not issue %}
         {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
@@ -39,7 +48,8 @@
     <ul class="health-list">{% for group in finished_groups %}<li class="promotion-group">
       <span class="content-cell">{{ thumb(group.preview, 40) }}<span class="content-meta"><a href="/posts/{{ group.post.id }}">{{ group.title }}</a><small>{{ group.post.campaign }} · from {% for post in group.sources.values() %}<a href="/posts/{{ post.id }}">{{ post.platform|platform }}</a>{{ ', ' if not loop.last }}{% endfor %}</small></span></span>
       <ul class="ads-list">{% for job, remote_id, creative_status in group.finished %}<li>
-        {% set js = job_states.get(job.status, (job.status|capitalize, '')) %}<span class="status {{ js[1] }}">{{ js[0] }}</span> {{ line_name(lines_by_id.get(job.line_id)) }} · {{ job.variant|capitalize }} caption · {{ job.created_at.strftime('%Y-%m-%d') }}{% if remote_id %} · Ad ID {{ remote_id }}{% endif %}{% if job.detail %}<small>{{ job.detail }}</small>{% endif %}
+        {{ promotion_status(job) }} {{ line_name(lines_by_id.get(job.line_id)) }} · {{ job.variant|capitalize }} caption · {{ job.created_at.strftime('%Y-%m-%d') }}{% if remote_id %} · Ad ID {{ remote_id }}{% endif %}
+        {{ reddit_destination(job, remote_id, creative_status) }}
         {% if job.platform == 'linkedin' and not remote_id and job.status == 'cancelled' and not job.detail.startswith(('Source post', 'Grouped with promotion')) %}{% for rule, issue in ads.promotion_rules if rule.platform == 'linkedin' and rule.enabled and ads.linkedin_targets.get(job.id) in lines_by_id and ads.linkedin_targets[job.id] != job.line_id and not issue %}
         {% if rule.caption_mode == 'compare' or (rule.caption_mode == 'optimize' and job.variant == 'optimized') or (rule.caption_mode == 'original' and job.variant == 'original') %}
         <form method="post" action="/forms/ads/move_linkedin_promotion">{{ token() }}<input type="hidden" name="id" value="{{ job.id }}"><input type="hidden" name="revision" value="{{ rule.revision }}"><button class="compact-button">Move to LinkedIn ad set {{ lines_by_id[ads.linkedin_targets[job.id]].budget_id }}</button></form>

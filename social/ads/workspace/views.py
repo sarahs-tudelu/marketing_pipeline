@@ -26,6 +26,7 @@ from ..models import (
     AdPlaybook,
     AdReport,
     AdTarget,
+    PostPromotion,
     PromotionRule,
 )
 from ..optimization import advice, experiments
@@ -240,6 +241,8 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                         li_rule, load_assets(db, source.asset_ids)
                     )[0]
     x_grant = x_ads_grant(db, settings) if tab == "connections" else {}
+    rules = db.scalars(select(PromotionRule).where(PromotionRule.line_id.in_(registered))
+                       .order_by(PromotionRule.platform)).all() if tab in {"automatic", "pending"} else []
     return {
         "tabs": TABS,
         "tab": tab,
@@ -260,8 +263,9 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         else None,
         "ad_results": content,
         "campaign_ads": db.execute(
-            select(AdCreative, Post)
+            select(AdCreative, Post, PostPromotion)
             .join(Post, Post.id == AdCreative.post_id)
+            .outerjoin(PostPromotion, PostPromotion.creative_id == AdCreative.id)
             .where(AdCreative.line_id == selected.id)
             .order_by(Post.created_at.desc())
             .limit(50)
@@ -300,14 +304,13 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
                 if rule.enabled
                 else "",
             )
-            for rule in db.scalars(
-                select(PromotionRule)
-                .where(PromotionRule.line_id.in_(registered))
-                .order_by(PromotionRule.platform)
-            )
-        ]
-        if tab in {"automatic", "pending"}
-        else [],
+            for rule in rules
+        ],
+        "latest_pending": {rule.platform: db.scalar(select(PostPromotion).where(
+            PostPromotion.platform == rule.platform, PostPromotion.revision == rule.revision,
+            PostPromotion.status.in_(("held", "queued", "unconfirmed")), PostPromotion.detail != "",
+        ).order_by(PostPromotion.created_at.desc(), PostPromotion.id).limit(1))
+                           for rule in rules if rule.enabled} if tab == "automatic" else {},
         "promotions": promotions,
         "linkedin_targets": linkedin_targets,
         "linkedin_formats": linkedin_formats,
@@ -362,9 +365,11 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
         if tab == "experiments"
         else [],
         "creatives": db.execute(
-            select(AdCreative, Post.status)
+            select(AdCreative, Post.status, PostPromotion)
             .join(Post, Post.id == AdCreative.post_id)
+            .outerjoin(PostPromotion, PostPromotion.creative_id == AdCreative.id)
             .where(AdCreative.line_id.in_(registered))
+            .order_by(Post.created_at.desc(), AdCreative.id)
             .limit(100)
         ).all()
         if tab == "creative"

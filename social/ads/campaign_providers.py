@@ -71,10 +71,13 @@ class CampaignAPI:
     def request(self, method, url, **kwargs):
         result = self.send(method, url, **kwargs)
         if result.status_code in {400, 401, 403, 404, 422, 429}:
-            raise CampaignRejected(f"{self.line.platform} ads rejected the request (HTTP {result.status_code}).")
+            raise self.rejection(method, url, result)
         if not result.is_success:
             raise ValueError(f"{self.line.platform} ads returned HTTP {result.status_code}.")
         return result.json()
+
+    def rejection(self, method, url, response):
+        return CampaignRejected(f"{self.line.platform} ads rejected the request (HTTP {response.status_code}).")
 
 
 class CampaignRejected(ValueError):
@@ -240,6 +243,25 @@ class ChatGPTAds(CampaignAPI):
             self.request("POST", url + "/pause")
 
 
+class RedditDestinationError(ValueError):
+    """The selected advertising line cannot accept a standard promoted post."""
+
+
+class RedditRejected(CampaignRejected):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def reddit_message(value):
+    if not isinstance(value, str):
+        return ""
+    message = " ".join(value.split())
+    if re.search(r"\b(?:Bearer|Basic)\s+\S+|access_token|refresh_token|client_secret|authorization\s*[:=]", message, re.I):
+        return "[redacted]"
+    return re.sub(r"https?://\S+", "[URL]", message, flags=re.I)[:300]
+
+
 class RedditAds(CampaignAPI):
     base = "https://ads-api.reddit.com/api/v3"
 
@@ -248,6 +270,24 @@ class RedditAds(CampaignAPI):
         if not settings.reddit_ads_user_agent:
             raise ValueError("Configure the Reddit Ads application user agent.")
         self.headers["User-Agent"] = settings.reddit_ads_user_agent
+
+    def rejection(self, method, url, response):
+        path = url.removeprefix(self.base).partition("?")[0]
+        message = f"Reddit Ads rejected {method} {path} (HTTP {response.status_code})."
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
+            fields = error.get("fields")
+            details = [reddit_message(error.get("message"))]
+            for field in fields[:3] if isinstance(fields, list) else []:
+                if isinstance(field, dict):
+                    details.append(" ".join(filter(None, (reddit_message(field.get("field")),
+                                                          reddit_message(field.get("message"))))))
+            message = " ".join([message, *filter(None, details)])
+        return RedditRejected(response.status_code, message[:500])
 
     def posting_profile_id(self, selection):
         """Resolve an assigned posting username or t2_ ID to the ID used for promoted posts."""
@@ -283,7 +323,28 @@ class RedditAds(CampaignAPI):
         account = self.request("GET", self.base + "/ad_accounts/" + self.line.account)["data"]
         match_id(account["id"], self.line.account)
         usd(account["currency"])
-        group = self.request("GET", self.base + "/ad_groups/" + self.line.report_id)["data"]
+        try:
+            group = self.request("GET", self.base + "/ad_groups/" + self.line.report_id)["data"]
+        except RedditRejected as exc:
+            if exc.status != 404:
+                raise
+            try:
+                campaign = self.request("GET", self.base + "/campaigns/" + self.line.report_id)["data"]
+            except RedditRejected as lookup:
+                if lookup.status != 404:
+                    raise
+                raise RedditDestinationError(
+                    f"Reddit could not find ad group {self.line.report_id} in account {self.line.account}. "
+                    "Check the reporting and budget IDs under Advertising lines."
+                ) from exc
+            match_id(campaign["ad_account_id"], self.line.account)
+            match_id(campaign["id"], self.line.report_id)
+            kind = "Max campaign" if campaign.get("is_max") else "campaign"
+            raise RedditDestinationError(
+                f"The reporting ID {self.line.report_id} identifies a Reddit {kind}. "
+                "Individual Studio ads need a Standard campaign and a daily budget set on the ad group. "
+                "Register that ad group under Advertising lines and select it in Automatic promotion."
+            ) from exc
         match_id(group["ad_account_id"], self.line.account)
         match_id(group["id"], self.line.report_id)
         return group
@@ -319,9 +380,12 @@ class RedditAds(CampaignAPI):
         return rows
 
     def budget(self, line, *, include_paused=False):
-        group = self.group()
+        return self.group_budget(self.group(), include_paused=include_paused)
+
+    @staticmethod
+    def group_budget(group, *, include_paused=False):
         if group["goal_type"] != "DAILY_SPEND" or group.get("goal_value") is None:
-            raise ValueError("Select a Reddit ad group with its own daily spend goal.")
+            raise RedditDestinationError("Select a Reddit ad group with its own daily spend goal.")
         return (
             cents(group["goal_value"], True)
             if include_paused or group["configured_status"] == "ACTIVE"

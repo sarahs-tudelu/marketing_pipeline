@@ -222,6 +222,16 @@ def check_manual_placement(db, line, post, row):
 PENDING = ("queued", "held", "unconfirmed")
 
 
+def draft_promotions(db, posts):
+    """Delivery of the listed paid drafts. An organic source can have several separate promotions."""
+    ids = [p.id for p in posts if p.ad_only]
+    if not ids:
+        return {}
+    return {job.post_id: job for job in db.scalars(select(PostPromotion).where(
+        PostPromotion.post_id.in_(ids), PostPromotion.variant == "optimized"
+    ))}
+
+
 def withdrawn_sources():
     return select(Post.id).outerjoin(PostAvailability, PostAvailability.post_id == Post.id).where(
         or_(Post.status == "deleted", PostAvailability.state == "unavailable"))

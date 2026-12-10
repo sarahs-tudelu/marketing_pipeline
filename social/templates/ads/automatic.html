@@ -8,7 +8,9 @@
   {% for rule, issue in ads.promotion_rules %}<tr><td>{{ line_name(lines_by_id.get(rule.line_id)) }}<small>{{ money(rule.daily_cents) }}/day shared</small>
     {% if rule.destination_options.image_line_id %}{{ line_name(lines_by_id.get(rule.destination_options.image_line_id)) }}<small>{{ money(rule.destination_options.image_daily_cents) }}/day shared</small>{% endif %}</td>
     <td>{% if rule.platform in paid_only_platforms %}{{ (rule.source_platform|platform) ~ ' posts' if rule.source_platform else 'All Studio platforms' }}<small>Ad group {{ rule.destination_options.group_id }}</small>{% else %}{{ rule.platform|platform }} posts{% endif %}<small>{{ selections[rule.selection] }}</small><small>{{ captions[rule.caption_mode] }}</small>{% if rule.copy_brief %}<small>{{ rule.copy_brief }}</small>{% endif %}</td>
-    <td>{% if rule.enabled %}{{ issue or 'Enabled' }}{{ button('disable_promotion_rule','Stop future promotions',rule.platform,'compact-button') }}{% else %}Off{% endif %}</td>
+    <td>{% if rule.enabled %}{{ issue or 'Enabled' }}
+      {% if ads.latest_pending.get(rule.platform) %}<small>Latest pending placement</small>{{ promotion_status(ads.latest_pending[rule.platform], '/admin/ads?tab=pending') }}{% endif %}
+      {{ button('disable_promotion_rule','Stop future promotions',rule.platform,'compact-button') }}{% else %}Off{% endif %}</td>
   </tr>{% endfor %}</tbody></table></div>{% endif %}
   {% for linkedin_form in [false, true] %}
   {% set lines = ads.promotion_lines|selectattr('0','equalto','linkedin')|list if linkedin_form else ads.promotion_lines|rejectattr('0','equalto','linkedin')|list %}
@@ -38,7 +40,7 @@
         <option value="{{ platform }}/{{ line.id }}/{{ line.daily_cents }}" {% if rule and rule.line_id == line.id %}selected{% endif %}>{{ line_label(line) }} · {{ money(line.daily_cents) }}/day</option>
       {% endfor %}</select></label>
       {% if platform == 'reddit' %}<label>Reddit posting username or t2_ ID<input name="profile_id" value="{{ rule.destination_options.profile_id if rule else '' }}" placeholder="u/username" required></label>
-        <p>Use the username shown on your ads. Find it under Business Manager → Profiles and check that it is assigned to the selected ad account.</p>
+        <p>Choose an ad group in a Standard campaign with an ad-group daily budget. Max campaigns use a shared creative template. Find the posting username under Business Manager → Profiles.</p>
       {% else %}<label>Existing ad group ID<input name="group_id" value="{{ rule.destination_options.group_id if rule else '' }}" required></label>{% endif %}
       {% if platform == 'youtube' %}<p>Use a Demand Gen ad group restricted to YouTube channels. Studio uploads the reviewed video as unlisted.</p>
         <label>Square logo asset ID in Google Ads<input name="logo_id" value="{{ rule.destination_options.logo_id if rule else '' }}" required></label>
