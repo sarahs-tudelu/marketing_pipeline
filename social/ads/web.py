@@ -440,7 +440,7 @@ def perform(db, settings, action, f, request):
                 spec = experiments.ExperimentInput.model_validate_json(f["data"])
             else:
                 fields = ("source_id", "hypothesis", "tag", "value", "cap_cents", "origin", "copy_brief",
-                          "audience", "location")
+                          "audience", "location", "platform")
                 assets = [a.strip() for a in f.get("variant_asset_ids", "").split(",") if a.strip()]
                 visual = None
                 if f.get("visual_direction", "").strip():

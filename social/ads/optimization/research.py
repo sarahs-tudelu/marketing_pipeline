@@ -74,7 +74,9 @@ TOOLS = [
         name="propose_experiment",
         description="Reserve two equal test arms with one change: a style tag, or the audience, location, "
         "placement or schedule of the variant's test line. copy_brief tells the ad writer how the variant's copy "
-        "carries out that change. For a visual test, generate_visual can commission new media.",
+        "carries out that change. For a visual test, generate_visual can commission new media. With platform "
+        "set to google, chatgpt or reddit it tests the audience, location, placement or schedule there, with each "
+        "arm's ad made from the social source post.",
         input_schema=ExperimentInput.model_json_schema(),
     ),
     *[

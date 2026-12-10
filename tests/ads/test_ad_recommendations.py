@@ -241,7 +241,7 @@ def test_the_weekly_review_recommends_targeting_it_cant_set_up(db, settings, sam
     assert ask(db, name="studio test ·  chicago remodelers").id == row.id
     assert actions(db, "targeting") == ["targeting_advised"]
     for changes, why in (
-        ({"platform": "google"}, "Recommend targeting for one of"),
+        ({"platform": "microsoft"}, "Recommend targeting for one of"),
         ({"audience": "everyone"}, "Choose a listed audience"),
         ({"name": "Another line", "who": [], "where": []}, "Say who the line targets or where"),
         ({"name": "Another line", "daily_cents": 5000}, "at most 1714"),
@@ -254,8 +254,9 @@ def test_the_weekly_review_recommends_targeting_it_cant_set_up(db, settings, sam
         ask(db, name=f"Studio test {n}")
     with pytest.raises(ValueError, match="still waiting for an administrator"):
         ask(db, name="One too many")
-    # Another platform has its own queue.
+    # Another platform has its own queue, an ads-only one included.
     assert ask(db, platform="tiktok", name="One too many").status == "open"
+    assert ask(db, platform="google", name="One too many").status == "open"
 
 
 def test_an_administrator_registers_the_recommended_line_and_the_review_tests_it(db, settings, sample, connect_x_ads):

@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlalchemy import func, select
 
 from social.db import now
-from social.models import Control, FactSheet, MediaJob, Post
+from social.models import Account, Control, FactSheet, MediaJob, Post
 from social.prompts.ads.copy import experiment_caption
 from social.publishing.lifecycle import PostConflict
 from social.storage import load_assets
@@ -16,6 +16,7 @@ from social.storage import load_assets
 from ..audiences import AUDIENCES, EMPHASES, default_emphasis, label, listed, place, readers
 from ..data import Input, audit, locked_policy
 from ..models import AdDay, AdExperiment, AdLine, AdPlaybook
+from ..platforms import PAID_ONLY, TARGETED_ONLY
 from .allocation import daily_pool, monday, reserved_tests, totals
 from .ideas import VisualIdea, queue_visual
 
@@ -210,6 +211,12 @@ class ExperimentInput(Input):
         "", max_length=200,
         description="Where both arms' test lines run. Required in a location test, as the control arm's place.",
     )
+    platform: str = Field(
+        "", max_length=20,
+        description="Where the experiment runs. Empty runs it on the source post's platform. google, chatgpt or "
+        "reddit run an audience, location, placement or schedule test there, with each arm's ad made from the "
+        "source post for that platform. The source must then be a social post.",
+    )
     control_line: str = Field(
         "", max_length=36,
         description="The test line meant to carry the control arm, such as one create_test_line made. Give "
@@ -319,6 +326,19 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         raise ValueError(
             "Select a source, one style tag or targeting setting to change, and an evenly divisible split budget."
         )
+    platform = spec.platform or source.platform
+    if platform in TARGETED_ONLY:
+        name = PAID_ONLY[platform]
+        if spec.tag not in TARGETING_FIELDS:
+            raise ValueError(f"On {name}, an experiment tests who sees the ad, where, or where and when it shows. "
+                             "Test the ad itself on a social platform.")
+        if source.ad_only:
+            raise ValueError(f"Choose a social post as the source. Each arm's {name} ad is made from it.")
+        if not db.get(Account, platform):
+            db.add(Account(platform=platform, live_enabled=False))  # As registering a line or an ad draft does
+            db.flush()
+    elif platform != source.platform:
+        raise ValueError("Run the experiment on the source post's platform, or on Google Ads, ChatGPT Ads or Reddit.")
     visual_test = spec.tag in {"format", "visual"}
     has_assets = bool(spec.variant_asset_ids)
     wants_generation = spec.generate_visual is not None
@@ -340,17 +360,17 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
     ):
         raise ValueError("Choose existing alternative assets for the visual variant.")
     observed = style(db, source)
-    audience = listed(spec.audience) if spec.audience else (observed | playbook(db, source.platform))["audience"]
+    audience = listed(spec.audience) if spec.audience else (observed | playbook(db, platform))["audience"]
     # Copy for another audience than the source's leans into what that audience cares about.
     kept = audience == observed["audience"] and "emphasis" in (source.style_tags or {})
     lean = {} if kept else {"emphasis": default_emphasis(audience)}
-    approved = playbook(db, source.platform, audience)
+    approved = playbook(db, platform, audience)
     control = {k: v for k, v in (observed | lean | approved | {"audience": audience}).items() if k in STYLE_FIELDS}
     control["location"] = " ".join(spec.location.split())
     value = " ".join(spec.value.split())
     if spec.tag == "audience":
         # The variant's line targets another audience, and its copy is written for that audience.
-        theirs = audience_playbooks(db, source.platform).get(listed(value), {})
+        theirs = audience_playbooks(db, platform).get(listed(value), {})
         change = {"emphasis": default_emphasis(value)} | {k: v for k, v in theirs.items() if k in STYLE_FIELDS}
         change["audience"] = value
     elif spec.tag == "location":
@@ -373,12 +393,12 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
     planned = {arm: key for arm, key in (("control", spec.control_line), ("variant", spec.variant_line)) if key}
     if planned and (len(set(planned.values())) != 2 or any(
         not (line := db.get(AdLine, key)) or line.deleted_at is not None or line.pool != "test"
-        or line.platform != source.platform for key in planned.values()
+        or line.platform != platform for key in planned.values()
     )):
-        raise ValueError("Name two different registered test lines on the source's platform, or neither.")
+        raise ValueError("Name two different registered test lines on the experiment's platform, or neither.")
     retired = db.scalars(
         select(AdExperiment).where(
-            AdExperiment.platform == source.platform,
+            AdExperiment.platform == platform,
             AdExperiment.status == "retired",
             AdExperiment.starts > today - timedelta(days=90),
         )
@@ -424,7 +444,7 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
         raise ValueError("Insufficient unreserved testing budget.")
     brief = spec.copy_brief.strip()
     row = AdExperiment(
-        platform=source.platform,
+        platform=platform,
         source_id=source.id,
         starts=today,
         control=control,
@@ -438,7 +458,7 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
     db.add(row)
     db.flush()
     if spec.generate_visual:
-        job = queue_visual(db, settings, spec.generate_visual, today, platform=source.platform,
+        job = queue_visual(db, settings, spec.generate_visual, today, platform=platform,
                            facts_id=source.facts_id, product=source.product, title=source.campaign,
                            batch="experiment:" + row.id, create_posts=False)
         row.arms = row.arms | {"media_job_id": job.id, "generation_request": spec.model_dump(),
@@ -463,6 +483,8 @@ def request_variants(db, settings, row):
         if not job or job.state != "complete" or not job.output_asset_id:
             return row
         row.arms = row.arms | {"variant_asset_ids": [job.output_asset_id]}
+    # On an ads-only platform each arm is an ad made from the social post, like Create ad draft makes one.
+    elsewhere = row.platform in PAID_ONLY and row.platform != source.platform
     for arm, tags in (("control", row.control), ("variant", row.variant)):
         if arm not in row.arms:
             if arm == "variant" and same_creative(row):
@@ -470,6 +492,10 @@ def request_variants(db, settings, row):
                 row.arms = row.arms | {"variant": row.arms["control"]}
                 continue
             media = (row.arms.get("variant_asset_ids") if arm == "variant" else None) or source.asset_ids
+            if elsewhere:
+                from ..promotions.console import prepare_media
+
+                media = [a.id for a in prepare_media(db, settings, row.platform, load_assets(db, media))]
             p = draft(
                 db,
                 row.platform,
@@ -479,12 +505,14 @@ def request_variants(db, settings, row):
                 source.product,
                 source.kind,
                 commit=False,
+                ad_only=True,
             )
             p.ad_only = True
             p.simulation_only = requires_simulation(db, source)
             # Where an arm runs is its line's targeting, not part of the ad.
             p.style_tags = {k: v for k, v in tags.items() if k not in {"location", *LINE_FIELDS}} | {
-                "experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id}
+                "experiment_id": row.id, "origin": row.arms["origin"], "source_post_id": source.id} | (
+                {"source_caption": source.caption, "source_platform": source.platform} if elsewhere else {})
             row.arms = row.arms | {arm: p.id}
     if not job_id:
         row.status = "drafted"

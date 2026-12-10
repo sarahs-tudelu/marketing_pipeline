@@ -20,6 +20,7 @@ from social.storage import load_assets
 from .. import limits, targeting
 from ..data import policy
 from ..models import AdCreative, AdExperiment, AdLine, AdLineRequest
+from ..platforms import PAID_ONLY
 from ..promotions import creative, linkedin
 from ..providers import AdsAPI
 from ..switches import ACTOR, on, since
@@ -126,6 +127,15 @@ def arm_creative(db, settings, client, line, post, arm):
         creative.review(db, settings, row, ACTOR)
     if row.status == "held":
         raise Waiting(f"{arm.capitalize()} arm: {creative.held_message(row)} Correct it under Ad drafts.")
+    if row.status == "reviewed" and not row.remote_id and line.platform in PAID_ONLY:
+        # Studio doesn't place ads here. A person creates the reviewed ad in the arm's line, and Studio sees it there.
+        holds = targeting.HOLDS_ADS.get(line.network)
+        if not holds or not holds(AdsAPI(db, settings, line, client), line):
+            name = PAID_ONLY[line.platform]
+            raise Waiting(f"{arm.capitalize()} arm: its ad is reviewed. Under Ad drafts, open its packet, create the ad "
+                          f"in {name} {'ad group' if line.network == 'reddit' else 'campaign'} {line.report_id} and "
+                          f"start it. Studio doesn't place ads on {name}, and carries on once that line holds an ad.")
+        return row
     if row.status == "reviewed" and not row.remote_id:
         try:
             creative.deliver(db, settings, row, AdsAPI(db, settings, line, client), ACTOR)

@@ -16,17 +16,18 @@ from sqlalchemy import select
 from social.ads.targeting_providers.criteria import ACCOUNT_KINDS, NAMES, NETWORKS, network_of
 from social.config import PLATFORMS
 from social.db import now
+from social.models import Account
 
 from ..audiences import listed, place
 from ..data import Input, audit, locked_policy
 from ..models import AdExperiment, AdLine, AdTarget, TargetingAdvice
-from ..platforms import PAID_ONLY
+from ..platforms import PAID_ONLY, TARGETED_ONLY
 
 WAITING = 8  # Recommendations one platform can have waiting for an administrator
 RETRY_DAYS = 90  # Before a recommendation an administrator dismissed can be made again
 KINDS = {"audience": "Audience to create", "line": "Test line to create"}
 # Platforms an experiment can run on: those a Studio post, and so an experiment's source, is written for.
-EXPERIMENT_PLATFORMS = tuple(p for p in PLATFORMS if p not in PAID_ONLY)
+EXPERIMENT_PLATFORMS = (*(p for p in PLATFORMS if p not in PAID_ONLY), *TARGETED_ONLY)
 Item = Annotated[str, Field(min_length=2, max_length=200)]
 
 
@@ -83,6 +84,9 @@ def recommend(db, spec, actor):
     state = locked_policy(db)
     if spec.platform not in EXPERIMENT_PLATFORMS:
         raise ValueError("Recommend targeting for one of: " + ", ".join(EXPERIMENT_PLATFORMS) + ".")
+    if spec.platform in TARGETED_ONLY and not db.get(Account, spec.platform):
+        db.add(Account(platform=spec.platform, live_enabled=False))  # As registering a line there does
+        db.flush()
     audience = listed(spec.audience)
     name = " ".join(spec.name.split())
     like = db.get(AdLine, spec.like_line) if spec.like_line else None
