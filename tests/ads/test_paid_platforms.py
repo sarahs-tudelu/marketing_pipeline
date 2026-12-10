@@ -265,9 +265,12 @@ def test_campaign_reporting_and_budget_units(db, settings, platform):
             assert req.headers["User-Agent"] == settings.reddit_ads_user_agent
             if req.method == "GET" and "/ad_accounts/" in path:
                 result = {"id": account, "currency": "USD"}
+            elif req.method == "GET" and path.endswith("/campaigns/13"):
+                result = {"id": "13", "ad_account_id": account, "is_campaign_budget_optimization": False}
             elif req.method == "GET":
                 result = {
                     "id": rid,
+                    "campaign_id": "13",
                     "ad_account_id": "a2_other" if wrong_owner else account,
                     "goal_type": "DAILY_SPEND",
                     "goal_value": budget,

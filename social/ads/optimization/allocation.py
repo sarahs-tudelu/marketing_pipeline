@@ -439,9 +439,16 @@ def authorize(db, settings, decision, today, actor, *, human=False, claimed=Fals
     return line
 
 
+def decision_budget(provider, line, decision):
+    # An amount change on a Reddit line targets its ad group. A group pause also works with shared funds.
+    if line.platform == "reddit" and decision.after:
+        return provider.budget(line, require_group_budget=True)
+    return provider.budget(line)
+
+
 def apply_budget(db, settings, decision, provider, today, actor, human=False):
     line = authorize(db, settings, decision, today, actor, human=human)
-    remote = provider.budget(line)
+    remote = decision_budget(provider, line, decision)
     if remote != decision.before:
         raise ValueError("The provider budget differs from the proposal. Reconcile it first.")
     decision.status = "sending"
@@ -474,7 +481,7 @@ def reconcile(db, decision, provider, actor):
         raise ValueError("There is no outstanding write to reconcile.")
     line = db.get(AdLine, decision.line_id)
     require_registered(db, line)
-    actual = provider.budget(line)
+    actual = decision_budget(provider, line, decision)
     verified = actual == decision.after
     decision.status = "applied" if verified else "uncertain"
     if verified:

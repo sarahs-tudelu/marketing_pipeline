@@ -342,12 +342,21 @@ class RedditAds(CampaignAPI):
             kind = "Max campaign" if campaign.get("is_max") else "campaign"
             raise RedditDestinationError(
                 f"The reporting ID {self.line.report_id} identifies a Reddit {kind}. "
-                "Individual Studio ads need a Standard campaign and a daily budget set on the ad group. "
+                "Individual Studio ads need the ad group ID from a Standard campaign. "
                 "Register that ad group under Advertising lines and select it in Automatic promotion."
             ) from exc
         match_id(group["ad_account_id"], self.line.account)
         match_id(group["id"], self.line.report_id)
         return group
+
+    def parent_campaign(self, group):
+        campaign_id = str(group["campaign_id"])
+        if not re.fullmatch(r"[0-9]+", campaign_id):
+            raise RedditDestinationError("Reddit returned an invalid parent campaign ID for this ad group.")
+        campaign = self.request("GET", self.base + "/campaigns/" + campaign_id)["data"]
+        match_id(campaign["ad_account_id"], self.line.account)
+        match_id(campaign["id"], campaign_id)
+        return campaign
 
     def report(self, start, end):
         self.group()
@@ -379,20 +388,25 @@ class RedditAds(CampaignAPI):
             )
         return rows
 
-    def budget(self, line, *, include_paused=False):
-        return self.group_budget(self.group(), include_paused=include_paused)
+    def budget(self, line, *, include_paused=False, require_group_budget=False):
+        group = self.group()
+        amount, _ = self.daily_spend(group, self.parent_campaign(group), require_group_budget=require_group_budget)
+        # Line switches pause the registered group, including when its parent supplies the budget.
+        return amount if include_paused or group["configured_status"] == "ACTIVE" else 0
 
     @staticmethod
-    def group_budget(group, *, include_paused=False):
-        if group["goal_type"] != "DAILY_SPEND" or group.get("goal_value") is None:
-            raise RedditDestinationError("Select a Reddit ad group with its own daily spend goal.")
-        return (
-            cents(group["goal_value"], True)
-            if include_paused or group["configured_status"] == "ACTIVE"
-            else 0
-        )
+    def daily_spend(group, campaign, *, require_group_budget=False):
+        if campaign.get("is_campaign_budget_optimization"):
+            if require_group_budget:
+                raise RedditDestinationError("Manage this shared campaign budget in Reddit Ads Manager.")
+            owner, level = campaign, "campaign"
+        else:
+            owner, level = group, "ad group"
+        if owner.get("goal_type") != "DAILY_SPEND" or owner.get("goal_value") is None:
+            raise RedditDestinationError(f"Reddit has no daily spend goal on this {level}. Check its budget in Ads Manager.")
+        return cents(owner["goal_value"], True), level
 
     def set_budget(self, line, amount):
-        self.budget(line)
+        self.budget(line, require_group_budget=bool(amount))
         fields = {"goal_value": amount * 10000} if amount else {"configured_status": "PAUSED"}
         self.request("PATCH", self.base + "/ad_groups/" + line.budget_id, json={"data": fields})

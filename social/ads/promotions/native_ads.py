@@ -391,21 +391,25 @@ class RedditPlacement(Placement):
     def target(self):
         group = self.api.group()
         match_id(group["id"], self.group)
-        campaign_id = identifier(group["campaign_id"])
-        campaign = self.api.request("GET", self.api.base + "/campaigns/" + campaign_id)["data"]
-        match_id(campaign["ad_account_id"], self.line.account)
-        match_id(campaign["id"], campaign_id)
+        campaign = self.api.parent_campaign(group)
         if campaign.get("is_max"):
             raise RedditDestinationError(
                 "This ad group belongs to a Reddit Max campaign. Max uses a shared creative template. "
                 "Choose a Standard campaign ad group for individual Studio ads."
             )
-        if campaign.get("use_catalog") or campaign.get("is_campaign_budget_optimization"):
-            raise RedditDestinationError("Select a standard promoted-post ad group with its own daily budget.")
+        if campaign.get("use_catalog"):
+            raise RedditDestinationError(
+                "This Reddit campaign uses a product catalog. Choose a Standard campaign for promoted posts."
+            )
         if campaign["configured_status"] != "ACTIVE" or group["configured_status"] != "ACTIVE":
             raise RedditDestinationError("Activate the Reddit campaign and ad group before launching this ad.")
-        if self.api.group_budget(group) != self.line.daily_cents:
-            raise RedditDestinationError("Reconcile the Reddit ad group's daily budget with the Studio advertising line.")
+        daily, level = self.api.daily_spend(group, campaign)
+        if daily != self.line.daily_cents:
+            raise RedditDestinationError(
+                f"The Reddit {level} budget is ${daily / 100:.2f}/day. "
+                f"The Studio advertising line has ${self.line.daily_cents / 100:.2f}/day. "
+                "Reconcile these amounts before launching."
+            )
         return self.api.posting_profile_id(self.options["profile_id"])
 
     def thumbnail(self, settings, asset, data):
