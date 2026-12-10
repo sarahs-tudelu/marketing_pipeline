@@ -33,10 +33,14 @@ def flight(db, p, line):
             raise ValueError("The registered event lines exceed the total flight budget.")
         return f
     if line.pool == "test" and tags.get("experiment_id"):
+        from .limits import stop_reason
+
         e = db.get(AdExperiment, tags["experiment_id"])
         if e and e.status == "running" and now().date() <= e.starts + timedelta(days=13):
             for arm in ("control", "variant"):
                 if e.arms.get(arm) == p.id and e.arms.get(arm + "_line") == line.id:
+                    if reason := stop_reason(db, line, now().date()):
+                        raise ValueError(reason)
                     return {
                         "start": str(e.starts),
                         "end": str(e.starts + timedelta(days=13)),

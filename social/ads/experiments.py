@@ -223,6 +223,20 @@ def same_creative(row):
     )
 
 
+def companion_arms(db, post):
+    """Only the registered arms of an open paid split may deliberately repeat each other's message."""
+    if not post.ad_only or not (key := (post.style_tags or {}).get("experiment_id")):
+        return set()
+    row = db.get(AdExperiment, key)
+    if not row or row.platform != post.platform or row.status not in {"proposed", "generating", "drafted", "running"}:
+        return set()
+    arms = {row.arms.get(arm) for arm in ("control", "variant")} - {None}
+    if post.id not in arms:
+        return set()
+    return {key for key in arms - {post.id} if (other := db.get(Post, key)) is not None
+            and other.ad_only and other.platform == post.platform}
+
+
 def targeting_test(row):
     """Whether the arms' lines differ in who or where they target.
 

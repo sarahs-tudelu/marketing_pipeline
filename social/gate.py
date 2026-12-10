@@ -320,15 +320,17 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     )
 
     def duplicates():
+        from .ads.experiments import companion_arms
         from .reposts import exclusions
 
         excluded, source_checks = exclusions(db, settings, post)
+        companions = companion_arms(db, post)
         vector, model = providers.embedding(post.caption)
         post.embedding, post.embedding_model = vector, model
         candidates = db.scalars(
             select(Post).where(
                 Post.id != post.id,
-                Post.id.not_in(excluded),
+                Post.id.not_in(excluded | companions),
                 Post.ad_only == post.ad_only,
                 Post.platform == post.platform,
                 func.coalesce(Post.published_at, Post.scheduled_at, Post.created_at)
@@ -362,6 +364,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
             "cross_platform_identical": bool(cross),
             "repost_sources": source_checks,
             "excluded_unavailable_originals": sorted(excluded),
+            "experiment_companions": sorted(companions),
         }
 
     check("duplicates", duplicates)

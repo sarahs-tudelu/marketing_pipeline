@@ -16,7 +16,7 @@ from ..lifecycle import PostConflict
 from ..models import Account, Control, Post, Transition
 from ..monitoring import event
 from ..storage import load_assets
-from . import creative, experiments, linkedin, targeting
+from . import creative, experiments, limits, linkedin, targeting
 from .data import policy
 from .models import AdCreative, AdExperiment, AdLine, AdLineRequest
 from .providers import AdsAPI
@@ -137,7 +137,12 @@ def step(db, settings, client, today, row, done):
     """Take every step this experiment is ready for."""
     state = policy(db)
     planned = row.arms.get("planned_lines") or {}
-    if row.status == "proposed" and on(db, "experiment_ads", state):
+    # Arms are saved before caption generation and checks. Resume those same posts after an interruption.
+    unfinished = row.status == "drafted" and any(
+        (post := db.get(Post, row.arms.get(arm))) is not None and post.status in {"draft", "generated"}
+        for arm in ("control", "variant") if row.arms.get(arm)
+    )
+    if (row.status == "proposed" or unfinished) and on(db, "experiment_ads", state):
         experiments.request_variants(db, settings, row)
         db.commit()
         if row.status == "drafted":
@@ -168,6 +173,10 @@ def step(db, settings, client, today, row, done):
     if row.status == "running" and today <= row.starts + timedelta(days=13):
         arms = [(arm, db.get(AdLine, row.arms[arm + "_line"], populate_existing=True),
                  db.get(Post, row.arms[arm], populate_existing=True)) for arm in ("control", "variant")]
+        if on(db, "ad_delivery", state) or on(db, "ad_start", state):
+            for arm, line, _ in arms:
+                if reason := limits.stop_reason(db, line, today):
+                    raise Waiting(f"{arm.capitalize()} arm: {reason}")
         if on(db, "ad_delivery", state):
             for arm, line, post in arms:
                 before = db.scalar(select(AdCreative.status).where(AdCreative.post_id == post.id,
