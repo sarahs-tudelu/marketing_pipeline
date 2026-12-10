@@ -22,6 +22,14 @@ def flight(db, p, line):
     tags = p.style_tags or {}
     if line.pool == "core" and p.ad_only and tags.get("studio_ad"):
         return {"pool": "core", "line_id": line.id, "daily_budget_cents": line.daily_cents}
+    if line.pool == "core" and tags.get("experiment_id"):
+        from .creative import winning_ad
+
+        e = db.get(AdExperiment, tags["experiment_id"])
+        # A winning ad, or the ad on a winning test line, runs on core lines once the experiment is promoted.
+        if e and (e.arms.get("promoted") or {}).get("at") and (winning_ad(db, p) or line.id == e.arms["promoted"].get(
+                "line")):
+            return {"pool": "core", "line_id": line.id, "daily_budget_cents": line.daily_cents}
     if line.pool == "event" and tags.get("event_id") == line.event_id:
         f = next((f for f in event_flights(db, now().date()) if f["id"] == line.event_id), None)
         if not f or line.network not in f["targeting"] or not f["budget_cents"]:

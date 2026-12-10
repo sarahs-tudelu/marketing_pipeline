@@ -265,7 +265,15 @@ class GooglePlacement(Placement):
             raise ValueError("Google returned an ad from a different account or ad group.")
         return identifier(key.removeprefix(prefix), r"[0-9]+")
 
-    def confirm(self, key, name):
+    def pause(self, payload):
+        payload["mutateOperations"][-1]["adGroupAdOperation"]["create"]["status"] = "PAUSED"
+
+    def start(self, key):
+        ad = f"customers/{self.line.account}/adGroupAds/{self.group}~{identifier(key, r'[0-9]+')}"
+        self.api.request("POST", self.api.base + "/googleAds:mutate", json={"mutateOperations": [
+            {"adGroupAdOperation": {"update": {"resourceName": ad, "status": "ENABLED"}, "updateMask": "status"}}]})
+
+    def confirm(self, key, name, *, paused=False):
         key = identifier(key, r"[0-9]+")
         r = self.query(
             "SELECT campaign.id, ad_group.id, ad_group_ad.ad.id, ad_group_ad.status, "
@@ -278,7 +286,8 @@ class GooglePlacement(Placement):
         ad = r["adGroupAd"]
         match_id(ad["ad"]["id"], key)
         review = ad.get("policySummary", {}).get("approvalStatus", "")
-        return ad["status"] == "ENABLED" and review != "DISAPPROVED", review or ad["status"]
+        wanted = "PAUSED" if paused else "ENABLED"
+        return ad["status"] == wanted and review != "DISAPPROVED", review or ad["status"]
 
 
 class MicrosoftPlacement(Placement):
@@ -379,12 +388,17 @@ class ChatGPTPlacement(Placement):
     def create(self, payload):
         return identifier(self.api.request("POST", self.api.base + "/ads", json=payload)["id"])
 
-    def confirm(self, key, name):
+    def pause(self, payload):
+        payload["status"] = "paused"
+
+    def start(self, key):
+        self.api.request("POST", self.api.base + "/ads/" + identifier(key) + "/activate")
+
+    def confirm(self, key, name, *, paused=False):
         row = self.find("/ads", key, ad_group_id=self.group, name=name)
         review = row.get("review_status", "")
-        return row["status"] == "active" and review not in {"rejected", "disapproved"}, review or row[
-            "status"
-        ]
+        wanted = "paused" if paused else "active"
+        return row["status"] == wanted and review not in {"rejected", "disapproved"}, review or row["status"]
 
 
 class RedditPlacement(Placement):
@@ -507,12 +521,21 @@ class RedditPlacement(Placement):
         )["data"]
         return identifier(ad["id"])
 
-    def confirm(self, key, name):
+    def pause(self, payload):
+        payload["data"]["configured_status"] = "PAUSED"
+
+    def start(self, key):
+        self.api.request("PATCH", self.api.base + "/ads/" + identifier(key),
+                         json={"data": {"configured_status": "ACTIVE"}})
+
+    def confirm(self, key, name, *, paused=False):
         ad = self.api.request("GET", self.api.base + "/ads/" + identifier(key))["data"]
         match_id(ad["id"], key)
         match_id(ad["ad_account_id"], self.line.account)
         match_id(ad["ad_group_id"], self.group)
         state = ad.get("effective_status") or ad["configured_status"]
+        if paused:
+            return ad["configured_status"] == "PAUSED" and "REJECT" not in state, state
         return ad["configured_status"] == "ACTIVE" and state in {
             "ACTIVE",
             "PENDING_APPROVAL",

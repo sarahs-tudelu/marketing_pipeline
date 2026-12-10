@@ -41,6 +41,16 @@ from .creative_sources import (
 )
 
 
+def winning_ad(db, p):
+    """The experiment whose winning ad this is, when it won: it may then run on core lines."""
+    from ..models import AdExperiment
+    from ..optimization.experiments import targeting_test
+
+    key = (p.style_tags or {}).get("experiment_id") if p.ad_only else ""
+    row = db.get(AdExperiment, key) if key else None
+    return row if row and row.status == "winner" and row.arms.get("variant") == p.id and not targeting_test(row) else None
+
+
 def propose(db, line, p, actor, *, promotion=None):
     locked_policy(db)
     require_registered(db, line)
@@ -69,7 +79,8 @@ def propose(db, line, p, actor, *, promotion=None):
             raise ValueError("Choose a core advertising line for this Studio ad.")
         if p.platform in PAID_ONLY and p.status != "approved":
             raise ValueError("Approve the console ad's copy and media in Studio first.")
-        if (not studio_ad and line.pool not in {"test", "event"}) or p.status not in {"approved", "awaiting_review"}:
+        pools = {"test", "event"} | ({"core"} if winning_ad(db, p) else set())
+        if (not studio_ad and line.pool not in pools) or p.status not in {"approved", "awaiting_review"}:
             raise ValueError("Complete the ad-only creative checks first.")
     elif promotion:
         if not eligible(db, p, now(), require_cta=False):
@@ -81,6 +92,8 @@ def propose(db, line, p, actor, *, promotion=None):
         "origin": "dark" if p.ad_only else "organic",
         "attribution": "paid UTM or blended",
     }
+    if line.pool == "core" and p.ad_only and not studio_ad and (won := winning_ad(db, p)):
+        evidence["promoted_from"] = won.id
     if promotion:
         evidence["automatic_promotion"] = promotion.id
     existing = db.scalar(select(AdCreative).where(AdCreative.post_id == p.id, AdCreative.line_id == line.id))
@@ -258,9 +271,10 @@ def existing_payload(db, api, p, line):
     return {"tiktok_item_id": ext, "identity_type": "TT_USER"}
 
 
-def delivery_access(db, settings, line, state, *, promotion=None):
+def delivery_access(db, settings, line, state, *, promotion=None, native=False):
+    """Why Studio can't send an ad to this line now. native: Studio places it on an ads-only platform itself."""
     require_registered(db, line)
-    if line.platform in PAID_ONLY:
+    if line.platform in PAID_ONLY and not native:
         raise ValueError("Open the reviewed ad content and place it in the advertiser's console.")
     if promotion:
         from .automatic import authorize
@@ -486,8 +500,8 @@ def start_test_ad(db, settings, row, api, actor):
     db.refresh(row)
     line, p = db.get(AdLine, row.line_id), db.get(Post, row.post_id)
     require_registered(db, line)
-    if line.pool != "test" or line.network not in {"meta", "linkedin"}:
-        raise ValueError("Studio starts experiment ads on Meta and LinkedIn. Start this ad in the ad platform.")
+    if (line.pool != "test" and not row.evidence.get("promoted_from")) or line.network not in {"meta", "linkedin"}:
+        raise ValueError("Studio starts these experiment ads on Meta and LinkedIn. Start this ad in the ad platform.")
     if row.status != "created_paused" or not row.remote_id:
         raise ValueError("Place the ad on its line, paused, before starting it.")
     delivery_access(db, settings, line, state)
@@ -577,6 +591,13 @@ def observe_delivery(db, row, api):
     line = db.get(AdLine, row.line_id, populate_existing=True)
     if line.deleted_at is not None:
         return
+    if line.platform in PAID_ONLY:
+        # Studio reads the ads it placed there itself. Automatic promotions are read back when they launch.
+        if row.evidence.get("placed"):
+            from .line_ads import observe
+
+            observe(db, row, api)
+        return
     if line.network == "meta" and line.pool == "core":
         db.refresh(row)
         ad = meta_promotions.read_ad(api, row, line)
@@ -595,7 +616,8 @@ def observe_delivery(db, row, api):
     if row.status in {"sending", "uncertain"} and paused:
         row.status = "created_paused"
         audit(db, "worker", "creative_reconciled", row.id, {"remote": row.remote_id})
-    elif row.status in {"sending", "uncertain"} and row.evidence.get("start_asked") and line.pool == "test":
+    elif row.status in {"sending", "uncertain"} and row.evidence.get("start_asked") and (
+            line.pool == "test" or row.evidence.get("promoted_from")):
         # A start whose answer never arrived. The platform's own status settles whether it took.
         if read_creative(api, line, row.remote_id, active=True)[0]:
             row.status = "active"

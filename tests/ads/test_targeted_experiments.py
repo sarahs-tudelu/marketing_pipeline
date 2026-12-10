@@ -1,5 +1,6 @@
-"""Targeting experiments on Google Ads, ChatGPT Ads and Reddit: two test lines that differ in who, where or when,
-with each arm's ad made from a social post for that platform, reviewed in Studio and placed by a person."""
+"""Experiments on Google Ads, ChatGPT Ads and Reddit: each arm's ad is made from a social post for that platform and
+reviewed in Studio, and the test changes its wording or its test line's targeting (who, where or when). Placing the
+arms' ads there is in test_experiment_ads."""
 
 import re
 
@@ -8,16 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from social.ads.data import LineInput, register
-from social.ads.models import AdCreative, AdExperiment
-from social.ads.optimization import advice, autopilot, experiments
+from social.ads.models import AdExperiment
+from social.ads.optimization import advice, experiments
 from social.ads.optimization.experiments import ExperimentInput
 from social.ads.promotions import creative
 from social.app import create_app
 from social.db import now
-from social.facts import content_digest, save_facts
+from social.facts import save_facts
 from social.models import FactSheet, Post
-from social.publishing.human_review import approve
-from social.storage import load_assets
 from tests.ads import test_campaign_targeting as reading
 from tests.ads import test_campaign_test_lines as made_lines
 
@@ -68,28 +67,28 @@ def test_a_google_location_test_runs_one_ad_made_from_the_social_post_on_two_lin
     assert row.status == "running" and row.variant["location"] == "Illinois"
     db.commit()
 
-    # With ad delivery automated, Studio reviews each arm's ad for its line and waits for a person to place it.
-    approve(db, settings, control, "admin", content_digest(control, load_assets(db, control.asset_ids)))
-    api = made_lines.Writable()
-    with api.client() as client, pytest.raises(autopilot.Waiting, match=(
-            "Control arm: its ad is reviewed. Under Ad drafts, open its packet, create the ad in Google Ads campaign 71")):
-        autopilot.arm_creative(db, settings, client, chicago, control, "control")
-    placed = db.scalar(select(AdCreative).where(AdCreative.post_id == control.id, AdCreative.line_id == chicago.id))
-    assert placed.status == "reviewed" and not api.mutations  # Nothing was created on Google.
-    original = api.google
-
-    def holds_an_ad(path, query, body):
-        if "FROM ad_group_ad" in (body or {}).get("query", ""):
-            return {"results": [{"adGroupAd": {"ad": {"id": "555"}}}]}
-        return original(path, query, body)
-
-    api.google = holds_an_ad
-    with api.client() as client:
-        assert autopilot.arm_creative(db, settings, client, chicago, control, "control").id == placed.id
     with TestClient(create_app(settings), base_url="https://testserver") as web:
         page = web.get("/admin/ads?tab=experiments").text
-    assert "Studio doesn't place ads on Google Ads." in page
+    assert ("With <i>Place experiment ads on their lines</i> and <i>Start experiment ads</i> on, Studio creates and "
+            "starts each arm's ad in its test line.") in page
     assert '<option value="google">Google Ads</option>' in page
+
+
+def test_a_google_wording_test_writes_two_ads_from_the_social_post(db, settings, writes, live_facts):
+    post = live_facts
+    plain = add_line(db, "google", "1234567890", "71")
+    technical = add_line(db, "google", "1234567890", "72")
+    row = propose(db, post, platform="google", tag="tone", value="technical", location="Chicago",
+                  audience="homeowners", copy_brief="Precise and practical, as an estimator would put it.")
+    assert (experiments.tested(row), experiments.targeting_test(row)) == ("tone", False)
+    experiments.request_variants(db, settings, row)
+    control, variant = (db.get(Post, row.arms[arm]) for arm in ("control", "variant"))
+    assert control.id != variant.id and {control.platform, variant.platform} == {"google"}
+    assert variant.style_tags["tone"] == "technical" and control.style_tags["tone"] != "technical"
+    assert {control.status, variant.status} == {"awaiting_review"}
+    assert variant.style_tags["source_post_id"] == control.style_tags["source_post_id"] == post.id
+    experiments.bind(db, row, plain.id, technical.id, "admin")
+    assert row.status == "running"
 
 
 def test_a_reddit_audience_test_writes_each_arms_ad_for_its_own_audience(db, settings, writes, live_facts):
@@ -113,7 +112,8 @@ def test_a_reddit_audience_test_writes_each_arms_ad_for_its_own_audience(db, set
 def test_ads_only_platforms_test_targeting_from_a_social_post(db, settings, writes, live_facts):
     post = live_facts
     for fields, why in (
-        ({"platform": "google", "tag": "hook", "value": "question"}, "On Google Ads, an experiment tests who sees"),
+        ({"platform": "google", "tag": "visual", "value": "AI illustration"},
+         "On Google Ads, an experiment tests the ad's wording, or who sees it.*test format and visuals on a social"),
         ({"platform": "tiktok", "tag": "location", "value": "Illinois", "location": "Chicago"},
          "Run the experiment on the source post's platform, or on Google Ads"),
         ({"platform": "microsoft", "tag": "location", "value": "Illinois", "location": "Chicago"},
@@ -140,7 +140,8 @@ def test_the_experiments_page_proposes_a_test_on_an_ads_only_platform(db, settin
     with TestClient(create_app(settings), base_url="https://testserver") as web:
         page = web.get("/admin/ads?tab=experiments").text
         csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
-        assert "On Google Ads, ChatGPT Ads and Reddit Ads, experiments test who sees the ad" in page
+        assert ("On Google Ads, ChatGPT Ads and Reddit Ads, each arm's ad is made from a social post for that "
+                "platform") in page
         page = web.post("/forms/ads/experiment", data={
             "csrf": csrf, "tab": "experiments", "source_id": post.id, "platform": "reddit", "tag": "location",
             "value": "Illinois", "location": "Chicago", "audience": "homeowners", "usd_cap_cents": "700",

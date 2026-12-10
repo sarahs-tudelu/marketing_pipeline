@@ -306,6 +306,9 @@ def create_app(settings=None):
             raise HTTPException(404)
         if view == "usage":
             flush_usage(db)  # Show requests made moments ago.
+        if view == "upload" and request.query_params.get("logo") == "square":
+            # From Ads Optimizer: the square logo Google Demand Gen ads carry.
+            return page(request, db, view, upload_form={"source": "company", "rights": "public", "ad_logo": "on"})
         return page(request, db, view)
 
     @app.post("/forms/usage/sync", dependencies=mutation)

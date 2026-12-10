@@ -33,7 +33,7 @@ from ..optimization import advice, experiments
 from ..optimization.ideas import recent_jobs
 from ..optimization.trends import recent_signals
 from ..platforms import AD_OAUTH, AD_PLATFORMS, PAID_ONLY, TARGETED_ONLY
-from ..promotions import automatic, creative
+from ..promotions import automatic, creative, line_ads
 from ..promotions.promotion_content import promotion_queue, recent_groups
 from ..reporting import ad_results
 
@@ -383,8 +383,11 @@ def dashboard(db, settings, tab="overview", days=None, line=None, filters=None):
             "Who sees the ad, where and when": ["audience", "location", "placement", "schedule"],
             "The ad itself": sorted(experiments.STYLE_FIELDS - {"audience"}),
         },
-        # Ads-only platforms that take a targeting experiment made from a social post
+        # Ads-only platforms whose experiments are made from a social post
         "targeted_only": {p: PAID_ONLY[p] for p in TARGETED_ONLY},
+        # The square logo Google Demand Gen ads carry, and the Reddit profile Studio's ads post as
+        "square_logo": line_ads.square_logo(db) if tab == "experiments" else None,
+        "reddit_profile": settings.reddit_ads_profile,
         "tested": experiments.tested,
         "targeting_test": experiments.targeting_test,
         "audiences": AUDIENCES,

@@ -31,6 +31,7 @@ def media_form_values(form):
             "permission_reference",
             "key",
             "brand_logo",
+            "ad_logo",
             MUSIC_TAG,
         )
     }
@@ -48,6 +49,9 @@ def media_form_arguments(values):
     if values.get("brand_logo") == "on":
         # Marks the official logo used for video end cards.
         tags = tags | {"brand_logo": True}
+    if values.get("ad_logo") == "on":
+        # The square logo ads carry. Videos end on another tagged logo when there is one.
+        tags = tags | {"brand_logo": True, "ad_logo": True}
     if values.get(MUSIC_TAG) == "on":
         # Real ambient music that silent real videos can use.
         tags = tags | {MUSIC_TAG: True}

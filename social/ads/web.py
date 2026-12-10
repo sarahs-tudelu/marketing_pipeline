@@ -36,7 +36,7 @@ from .models import (
     PostPromotion,
     PromotionRule,
 )
-from .optimization import advice, allocation, autopilot, experiments, research
+from .optimization import advice, allocation, autopilot, experiments, research, winners
 from .optimization.trends import record_signal
 from .platforms import PAID_ONLY
 from .promotions import automatic, creative
@@ -463,6 +463,15 @@ def perform(db, settings, action, f, request):
                 experiments.propose_playbook(db, e)
         elif action == "approve_playbook":
             experiments.approve_playbook(db, required(db, AdPlaybook, int(key)), actor)
+        elif action == "promote_experiment":
+            done = winners.promote(db, settings, client, required(db, AdExperiment, key), actor, today, person=True)
+            if done.get("line"):
+                return done.get("note") or ("The winning line is now a core line and keeps running. The weekly "
+                                            "budget follows it from the next plan.")
+            count = len(done.get("creatives") or {})
+            return (f"The winning ad was added to {count} core {'line' if count == 1 else 'lines'}. "
+                    + ("Studio reviews, places and starts it there." if switches.on(db, "agent_promote") else
+                       "Review it and place it under Ad drafts."))
         elif action == "signal":
             record_signal(db, f["source"][:200], f["signal"][:1500], today)
         else:

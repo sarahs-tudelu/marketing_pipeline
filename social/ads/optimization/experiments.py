@@ -28,6 +28,9 @@ TARGETING_FIELDS = {"audience", "location", "placement", "schedule"}
 LINE_FIELDS = {"placement": "placements", "schedule": "schedule"}
 DIFFERS_IN = {"placement": "where their ads show", "schedule": "the days and hours they run"}
 TEST_FIELDS = STYLE_FIELDS | TARGETING_FIELDS
+# What the ad's words do. On an ads-only platform an experiment tests these or the targeting; its media is the
+# social post's, so format and visual tests run on the social platforms.
+WORDING_FIELDS = {"emphasis", "angle", "hook", "tone", "length", "cta"}
 
 # Ad copy dimensions and what each value asks of the writer. Experiments and the playbook may also
 # use values of their own; the writer then reads the value as written.
@@ -188,7 +191,8 @@ class ExperimentInput(Input):
     tag: str = Field(
         description="The one thing the variant changes: a style tag (format, visual, hook, tone, length, cta, "
         "angle, emphasis), or the targeting of its test line (audience, location, placement, schedule). The arms of "
-        "a placement or schedule test are two test lines that differ only in where or when their ads show."
+        "a placement or schedule test are two test lines that differ only in where or when their ads show. On "
+        "google, chatgpt and reddit, any of these but format and visual."
     )
     value: str = Field(
         min_length=1, max_length=100,
@@ -213,9 +217,10 @@ class ExperimentInput(Input):
     )
     platform: str = Field(
         "", max_length=20,
-        description="Where the experiment runs. Empty runs it on the source post's platform. google, chatgpt or "
-        "reddit run an audience, location, placement or schedule test there, with each arm's ad made from the "
-        "source post for that platform. The source must then be a social post.",
+        description="Where the experiment runs. Empty runs it on the source post's platform. On google, chatgpt or "
+        "reddit, each arm's ad is made from the source post for that platform, and the test changes the ad's "
+        "wording (emphasis, angle, hook, tone, length, cta) or its line's targeting (audience, location, placement, "
+        "schedule). The source must then be a social post.",
     )
     control_line: str = Field(
         "", max_length=36,
@@ -329,9 +334,10 @@ def propose_experiment(db, spec, today, actor, *, settings=None):
     platform = spec.platform or source.platform
     if platform in TARGETED_ONLY:
         name = PAID_ONLY[platform]
-        if spec.tag not in TARGETING_FIELDS:
-            raise ValueError(f"On {name}, an experiment tests who sees the ad, where, or where and when it shows. "
-                             "Test the ad itself on a social platform.")
+        if spec.tag not in TARGETING_FIELDS | WORDING_FIELDS:
+            raise ValueError(f"On {name}, an experiment tests the ad's wording, or who sees it, where, or where and "
+                             "when it shows. Its media is the social post's: test format and visuals on a social "
+                             "platform.")
         if source.ad_only:
             raise ValueError(f"Choose a social post as the source. Each arm's {name} ad is made from it.")
         if not db.get(Account, platform):
@@ -568,8 +574,11 @@ def bind(db, row, control_id, variant_id, actor):
         raise ValueError("Assign two distinct testing lines to a drafted experiment.")
     from social.ads.promotions.creative_sources import carries
 
-    # Arms that share one ad, or that each speak to their own reader, aren't held to the source's facts.
+    # Arms that share one ad, or that each speak to their own reader, aren't held to the source's facts. Ads made
+    # for an ads-only platform are held to each other's.
     matched = not tailored(row) and row.arms["control"] != row.arms["variant"]
+    source = db.get(Post, row.source_id)
+    reference = db.get(Post, row.arms["control"]) if row.platform != source.platform else source
     for arm, key in (("control", control_id), ("variant", variant_id)):
         line, p = db.get(AdLine, key, populate_existing=True), db.get(Post, row.arms[arm])
         if (
@@ -581,7 +590,7 @@ def bind(db, row, control_id, variant_id, actor):
             or not carries(db, line, p)
         ):
             raise ValueError("Use reviewed creatives and dedicated test lines that run their Studio campaign.")
-        if matched and set(p.fact_ids) != set(db.get(Post, row.source_id).fact_ids):
+        if matched and set(p.fact_ids) != set(reference.fact_ids):
             raise ValueError("Both arms must use the same approved facts and message.")
     a, b = db.get(AdLine, control_id), db.get(AdLine, variant_id)
     if a.daily_cents != b.daily_cents or not 0 < a.daily_cents * 14 <= row.cap_cents // 2:
@@ -668,7 +677,7 @@ def propose_playbook(db, row):
     if targeting_test(row):
         raise ValueError(
             "A winning audience, location, placement or schedule is a targeting result, not style guidance. "
-            "Give it a core advertising line so the weekly budget can follow it."
+            "Promote it to core lines, so its line runs as a core line and the weekly budget can follow it."
         )
     existing = db.scalar(select(AdPlaybook).where(AdPlaybook.experiment_id == row.id))
     if existing:

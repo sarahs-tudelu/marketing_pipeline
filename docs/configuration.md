@@ -55,6 +55,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `REDDIT_ADS_CLIENT_ID` | `(unset)` | Reddit Ads Manager developer application ID. |
 | `REDDIT_ADS_CLIENT_SECRET` | `(unset secret)` | Secret for the Reddit Ads developer application. |
 | `REDDIT_ADS_USER_AGENT` | `(unset)` | Descriptive Reddit application user agent including version and Reddit username. |
+| `REDDIT_ADS_PROFILE` | `u/tudelu_ny` | Reddit profile that experiment ads and winning ads are posted as: a `u/` username or a `t2_` ID. Business Manager must list it under the ad account's profiles. |
 | `OPENAI_ADS_API_KEY` | `(unset secret)` | Account-scoped Advertiser API key generated in OpenAI Ads Manager. |
 | `ADS_WRITES_ENABLED` | `false` | Permit provider mutations that pass the saved budget policy and rollout checks. |
 | `META_PROMOTIONS_ENABLED` | `false` | Allow signed-in admins to prepare, start and pause core Meta ads, and enable automatic rules for Facebook or Instagram. |

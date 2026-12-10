@@ -17,7 +17,7 @@ from ..audiences import AUDIENCES, EMPHASES
 from ..data import locked_policy, policy
 from ..models import AdCreative, AdExperiment, AdLine, AdReport
 from ..switches import AGENT_TOOLS, on
-from . import advice, ideas
+from . import advice, ideas, winners
 from .allocation import monday, plan_week
 from .experiments import (
     ExperimentInput,
@@ -75,8 +75,9 @@ TOOLS = [
         description="Reserve two equal test arms with one change: a style tag, or the audience, location, "
         "placement or schedule of the variant's test line. copy_brief tells the ad writer how the variant's copy "
         "carries out that change. For a visual test, generate_visual can commission new media. With platform "
-        "set to google, chatgpt or reddit it tests the audience, location, placement or schedule there, with each "
-        "arm's ad made from the social source post.",
+        "set to google, chatgpt or reddit, each arm's ad is made there from the social source post, and the test "
+        "changes its wording (emphasis, angle, hook, tone, length, cta) or its line's audience, location, "
+        "placement or schedule.",
         input_schema=ExperimentInput.model_json_schema(),
     ),
     *[
@@ -85,6 +86,10 @@ TOOLS = [
             ("request_variants", "Generate and check two ad-only Studio drafts."),
             ("conclude_experiment", "Apply the fixed Bayesian stop rule."),
             ("propose_playbook_change", "Propose a winning style for human review."),
+            ("promote_experiment", "Carry a winning experiment into core lines. A winning audience, location, "
+             "placement or schedule keeps its test line running as a core line, if the core budget has room and no "
+             "core line reaches the same people the same way. A winning ad is added to the platform's core lines "
+             "for its audience, then reviewed, placed and started. Returns what was done, or why not yet."),
         ]
     ],
     tool(
@@ -162,6 +167,7 @@ def performance(db, today):
             "change": {k: v for k, v in e.variant.items() if e.control.get(k) != v},
             "from": {k: e.control.get(k) for k, v in e.variant.items() if e.control.get(k) != v and k != "copy_brief"},
             "result": e.result,
+            "promoted": e.arms.get("promoted") or None,
             "retest_due": e.status in {"winner", "retired"} and today >= e.starts + timedelta(days=90),
         }
         for e in db.scalars(select(AdExperiment).order_by(AdExperiment.starts.desc()).limit(100))
@@ -308,16 +314,24 @@ def dispatch(db, settings, name, args, today, client=None):
         return {"media_job_id": job.id, "status": job.state, "post_id": job.post_id}
     if name == "get_playbook":
         return playbook(db, args["platform"], args.get("audience", ""))
-    if name in {"propose_experiment", "request_variants", "conclude_experiment", "propose_playbook_change"}:
+    if name in {"propose_experiment", "request_variants", "conclude_experiment", "propose_playbook_change",
+                "promote_experiment"}:
         locked_policy(db)
         if allocation_plan(db, today)["data_health"]["status"] != "ok":
             raise ValueError("Resolve reporting issues before making experiment changes.")
     if name == "propose_experiment":
         return {"id": propose_experiment(db, ExperimentInput.model_validate(args), today, "weekly-agent", settings=settings).id}
-    if name in {"request_variants", "conclude_experiment", "propose_playbook_change"}:
+    if name in {"request_variants", "conclude_experiment", "propose_playbook_change", "promote_experiment"}:
         row = db.get(AdExperiment, args["id"])
         if not row:
             raise ValueError("Experiment not found.")
+        if name == "promote_experiment":
+            # Why it wasn't carried over is the agent's to report, so it is returned, not raised.
+            try:
+                return {"status": "promoted"} | winners.promote(db, settings, client, row, "weekly-agent", today)
+            except ValueError as exc:
+                db.rollback()
+                return {"status": "not_promoted", "reason": str(exc)[:600]}
         if name == "request_variants":
             return request_variants(db, settings, row).arms
         if name == "conclude_experiment":

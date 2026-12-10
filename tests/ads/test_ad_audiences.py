@@ -224,7 +224,7 @@ def test_audience_test_writes_each_arm_for_its_own_audience(db, settings, post, 
     test = next(t for t in research.performance(db, now().date())["experiments"] if t["id"] == row.id)
     assert test["tests"] == "audience" and test["from"] == {"audience": "trade", "emphasis": "manufacturing"}
     row.status = "winner"
-    with pytest.raises(ValueError, match="Give it a core advertising line"):
+    with pytest.raises(ValueError, match="Promote it to core lines"):
         experiments.propose_playbook(db, row)
 
 

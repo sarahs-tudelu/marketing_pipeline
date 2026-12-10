@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     reddit_ads_client_id: str = ""
     reddit_ads_client_secret: SecretStr = SecretStr("")
     reddit_ads_user_agent: str = ""
+    # The Reddit profile Studio posts experiment and winning ads as: a u/ username or a t2_ ID.
+    reddit_ads_profile: str = Field("u/tudelu_ny", max_length=100)
     openai_ads_api_key: SecretStr = SecretStr("")
     ads_writes_enabled: bool = False
     meta_promotions_enabled: bool = False

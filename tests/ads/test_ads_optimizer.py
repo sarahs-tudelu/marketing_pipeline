@@ -542,6 +542,7 @@ def test_reserve_limits_and_paid_only_lifecycle(db, settings, portfolio):
         "create_test_line",
         "recommend_targeting",
         "propose_experiment",
+        "promote_experiment",
         "request_variants",
         "conclude_experiment",
         "propose_playbook_change",

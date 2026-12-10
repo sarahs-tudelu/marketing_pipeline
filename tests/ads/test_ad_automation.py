@@ -91,9 +91,9 @@ def actions(db, *prefixes):
 
 def test_switches_keep_todays_behaviour_until_an_administrator_changes_one(db, settings, sample):
     on = {switch.key for switch, enabled in switches.states(db) if enabled}
-    # What the weekly review already did stays on. Nothing a person did is taken over.
+    # What the weekly review already did stays on, and it promotes what wins. Nothing else a person did is taken over.
     assert on == {"agent_experiments", "agent_test_lines", "agent_targeting_advice", "agent_trend_media",
-                  "agent_style_guidance"}
+                  "agent_style_guidance", "agent_promote"}
     assert policy(db).automation is None
     switch = switches.change(db, "line_on", True, "admin")
     db.commit()
@@ -117,10 +117,10 @@ def test_administrators_set_the_switches_on_the_automation_page(db, settings, sa
                       "Ask for a new caption when checks hold one", "Start experiment ads", "Run experiment steps now"):
             assert shown in page, shown
         assert page.count('role="switch"') == len(switches.SWITCHES)
-        assert page.count('aria-checked="true"') == 5
+        assert page.count('aria-checked="true"') == 6
         page = web.post("/forms/ads/switch", data={"csrf": csrf, "tab": "automation", "id": "ad_start",
                                                    "enabled": "true"}).text
-        assert "Start experiment ads: on." in page and page.count('aria-checked="true"') == 6
+        assert "Start experiment ads: on." in page and page.count('aria-checked="true"') == 7
         page = web.post("/forms/ads/switch_all", data={"csrf": csrf, "tab": "automation", "enabled": "false"}).text
         assert "Studio waits for a person at each step." in page and 'aria-checked="true"' not in page
         assert "Automation switch turned on" in web.get("/admin/ads?tab=activity").text
@@ -561,7 +561,8 @@ def test_ads_on_other_platforms_are_left_for_a_person_to_start(db, settings, pla
         db.commit()
         sent = len(api.sent)
         assert autopilot.advance(db, settings, client, today) == [] and len(api.sent) == sent
-        assert waiting(db, row).startswith("Studio starts experiment ads on Meta and LinkedIn only.")
+        assert waiting(db, row).startswith(
+            "Studio starts experiment ads on Meta, LinkedIn, Google Ads, ChatGPT Ads and Reddit only.")
         assert "retry_after" not in row.arms["automation"] and set(api.ads.values()) == {"PAUSED"}
 
 

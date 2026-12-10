@@ -39,6 +39,12 @@ SWITCHES = (
            "batch of an enabled campaign.", True),
     Switch("agent_style_guidance", AGENT, "Propose style guidance",
            "The weekly review proposes a winning experiment's style as guidance for later ads.", True),
+    Switch("agent_promote", AGENT, "Promote winning experiments to core lines",
+           "When an experiment's variant wins, Studio carries it into the core lines the weekly budget follows. A "
+           "winning audience, location, placement or schedule keeps its test line running as a core line, when the "
+           "core budget has room. A winning ad is reviewed, placed and started on the platform's core lines for its "
+           "audience: on Meta, LinkedIn, Google Ads, ChatGPT Ads and Reddit. Within four weeks of the result; "
+           "later, the weekly review or a person promotes it.", True),
     Switch("review_ads", REVIEWS, "Approve ads that pass every check",
            "An ad waiting for a person's review is approved once every automated check passes. It covers ads "
            "checked from the moment this is turned on. Ads a person stopped stay stopped."),
@@ -58,12 +64,13 @@ SWITCHES = (
     Switch("experiment_start", EXPERIMENTS, "Start experiments on their planned lines",
            "An experiment starts once both arms' ads are approved and both of the lines planned for it are on."),
     Switch("ad_delivery", EXPERIMENTS, "Place experiment ads on their lines",
-           "Each arm's ad gets its paid-use review and is created, paused, on its test line. On Meta and "
-           "LinkedIn, where Studio sends the ad's image or video itself. On other platforms, create those ads "
-           "in the platform."),
+           "Each arm's ad gets its paid-use review and is created, paused, on its test line: on Meta, LinkedIn, "
+           "Google Ads, ChatGPT Ads and Reddit, where Studio sends the ad and its media itself. On Google Ads and "
+           "ChatGPT Ads the ad goes into every enabled ad group of the line. On other platforms, create those "
+           "ads in the platform."),
     Switch("ad_start", EXPERIMENTS, "Start experiment ads",
            "Once Studio has placed both arms' ads, it starts them together. From then the lines spend their "
-           "daily budgets until the experiment ends. Meta and LinkedIn."),
+           "daily budgets until the experiment ends. Meta, LinkedIn, Google Ads, ChatGPT Ads and Reddit."),
     Switch("style_guidance", EXPERIMENTS, "Adopt winning style guidance",
            "A winning style becomes guidance for later ads to the audience it was tested with."),
 )
@@ -75,6 +82,7 @@ AGENT_TOOLS = {
     "recommend_targeting": "agent_targeting_advice",
     "queue_trend_draft": "agent_trend_media", "direct_next_campaign": "agent_trend_media",
     "propose_playbook_change": "agent_style_guidance",
+    "promote_experiment": "agent_promote",
 }
 
 

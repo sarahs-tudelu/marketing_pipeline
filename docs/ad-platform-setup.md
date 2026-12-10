@@ -169,9 +169,28 @@ The weekly review creates test lines here too, each a paused copy of a registere
 - **ChatGPT Ads:** a new paused campaign with its own daily spending limit, copying a registered campaign's objective, bidding and targeting, and its ad groups (at most 20) with their bids and context hints. Copy a campaign with a daily spending limit. If ChatGPT Ads refuses an ad group, Studio archives the new campaign. A line reaches one group of customer lists and can replace the apps and sites its ads show on.
 - **Reddit:** a paused ad group with its own daily budget in the copied ad group's campaign, with its bidding, schedule and conversion pixel. When that campaign shares one budget across its ad groups, the line is an ad group in a new campaign of its own with the same objective and funding, because Reddit doesn't let an ad group in a shared-budget campaign hold its own budget. Targeting expansion is turned off on the line. A line reaches one group of communities, interests and custom audiences, can exclude communities and custom audiences, can show in feeds, on conversation pages or both, and runs in whole hours. Copy an ad group from a Standard campaign.
 
-An experiment on these three tests who sees the ad, where, and where and when it shows. The ad itself is tested on the social platforms. Propose it from a social post with **Platform** set under **Experiments**, or let the weekly review do so. Each arm's ad is made from that post for the platform, as **Create ad draft** makes one, and goes through Studio's checks and review. Studio doesn't place these ads: once the split starts, add each arm's reviewed ad to its test line under **Ad drafts**, then create and start it in the line's campaign or ad group in the platform's console from its packet. With **Place experiment ads on their lines** on, Studio reviews each arm's ad for its line and waits until the line holds an ad.
+An experiment on these three starts from the content made for the social platforms. Propose it from a social post with **Platform** set under **Experiments**, or let the weekly review do so. Each arm's ad is made from that post for the platform, as **Create ad draft** makes one, and goes through Studio's checks and review. The experiment tests the ad's wording (emphasis, angle, hook, tone, length or call to action) or who sees it, where, and where and when it shows. The ad's media is the social post's, so test format and visuals on the social platforms.
 
-To create the lines yourself instead, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget, and register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. Create and start the two ads in the platform's console. Studio places a paused ad itself only for a Pinterest image. The weekly review lists the targeting it wants for each line under **Advertising lines**, as described below. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
+With **Place experiment ads on their lines** and **Start experiment ads** on, Studio places and starts the arms' ads itself:
+
+- It creates each arm's ad, paused, in every enabled ad group of its test line (at most 20): standard ad groups in a Google Search campaign, every ad group in a Demand Gen campaign, active chat-card ad groups on ChatGPT Ads, and the line's ad group on Reddit. Once both arms' ads are placed, it starts them together.
+- On Reddit it posts as the profile in `REDDIT_ADS_PROFILE`, `u/tudelu_ny` unless you change it. Business Manager must list that profile under the ad account's **Profiles**.
+- Google Demand Gen ads carry a square Tudelu logo. Studio uses the square logo in the Studio library, uploaded as **This is the square Tudelu logo for ads** or tagged as the Tudelu logo, and adds it to the Google Ads account. **Ads Optimizer → Experiments** shows the logo it uses, or **Upload the square logo** when there is none: a PNG or JPEG of at least 128 × 128 pixels, ideally 1200 × 1200. Search ads don't need one.
+- Each ad group's ad is recorded before it is sent. If a platform doesn't answer, Studio looks for the ad there at the next daily sync and never sends it again blindly.
+- An ad a person already created in the line, from its packet under **Ad drafts**, counts as the arm's ad, and Studio adds no other.
+
+With those switches off, add each arm's reviewed ad to its test line under **Ad drafts** once the split starts, then create and start it in the line's campaign or ad group in the platform's console from its packet.
+
+To create the lines yourself instead, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget, and register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. On X, TikTok and Pinterest, create and start the two ads in the platform's console; Studio places a paused ad itself only for a Pinterest image. On Google Ads, ChatGPT Ads and Reddit, Studio places and starts them as described above. The weekly review lists the targeting it wants for each line under **Advertising lines**, as described below. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
+
+## Promoting winning experiments to core lines
+
+When an experiment's variant wins, **Promote to core lines** under **Experiments** carries it into the lines the weekly budget follows. With **Promote winning experiments to core lines** on (Automation → Weekly review agent), Studio does this itself as soon as the result is in, and up to four weeks after; the weekly review can promote a winner later.
+
+- **A winning audience, location, placement or schedule.** The winning arm's test line becomes a core line and keeps running with its ad, so the weekly allocation funds it on its qualified leads. It needs room for its daily budget in the core pool and in its platform's share, and no core line on the platform may reach the same people the same way. If the daily limits already paused the line, Studio turns it back on.
+- **A winning ad.** The variant's ad is added to the platform's active core lines whose audience it was written for, beside the ads they run. Studio reviews it for paid use, places it and starts it: on Facebook, Instagram and LinkedIn as a paused ad it then starts, and on Google Ads, ChatGPT Ads and Reddit in every enabled ad group of the line. A winning style is also proposed as guidance for later ads.
+
+Only a variant that won is promoted. When the control wins, the core lines already run what it tested.
 
 ## Targeting the weekly review recommends
 
@@ -194,22 +213,23 @@ Open **Ads Optimizer → Automation**. Each switch allows one kind of action. Of
 | Recommend targeting to set up | The weekly review lists an audience or a test line for you to create, where Studio can't create it | On |
 | Commission media from trends | The weekly review orders new paid-only media from a trend and directs a campaign's next batch | On |
 | Propose style guidance | The weekly review proposes a winning style as guidance | On |
+| Promote winning experiments to core lines | A winning audience, location, placement or schedule keeps its test line running as a core line, within the core budget and the approval threshold; a winning ad is reviewed, placed and started on the platform's core lines for its audience. Within four weeks of the result; the weekly review can promote one later | On |
 | Approve ads that pass every check | An ad waiting for a person's review is approved once every automated check passes | Off |
 | Approve social posts that pass every check | A social post waiting for a person's review is approved and scheduled once every automated check passes | Off |
 | Ask for a new caption when checks hold one | A caption the checks hold is written again to answer them, up to twice for one post | Off |
 | Write a proposed experiment's ads | Each arm's ad is drafted and checked as soon as an experiment is proposed | Off |
 | Turn on test lines Studio created | A paused test line planned for an experiment is turned on while it holds no ads | Off |
 | Start experiments on their planned lines | The experiment starts once both arms' ads are approved and both planned lines are on | Off |
-| Place experiment ads on their lines | Each arm's ad gets its paid-use review and is created paused on its line, on Meta and LinkedIn | Off |
-| Start experiment ads | Both arms' ads are started together, on Meta and LinkedIn, once they are on their lines. From then the lines spend | Off |
+| Place experiment ads on their lines | Each arm's ad gets its paid-use review and is created paused on its line, on Meta, LinkedIn, Google Ads, ChatGPT Ads and Reddit | Off |
+| Start experiment ads | Both arms' ads are started together, on Meta, LinkedIn, Google Ads, ChatGPT Ads and Reddit, once they are on their lines. From then the lines spend | Off |
 | Adopt winning style guidance | A winning style becomes guidance for later ads to that audience | Off |
 
-The first five are the weekly review's own abilities, so they start on. Everything a person did until now starts off.
+The first six are the weekly review's own abilities, so they start on. Everything a person did until now starts off.
 
 - The two approval switches cover what is checked after the switch is turned on, so turning one on doesn't release a backlog. A post or ad a person stopped stays stopped.
 - Studio takes the experiment steps every five minutes. A step an ad platform or a check refuses is shown on the experiment under **Experiments** and tried again after six hours. **Run experiment steps now** tries at once.
 - Studio leaves a test line off when the platform saved different targeting than Studio sent. Check it and turn it on yourself.
 - Budgets have no switch. In the Managed rollout Studio already applies weekly changes up to the approval threshold under **Monthly budget**. Raise the threshold to approve fewer changes by hand.
-- With every switch on, an experiment runs from proposal to running ads without a person on Facebook, Instagram and LinkedIn.
-- A winning audience, location, placement or schedule is a targeting result. Give it a core line yourself so the weekly budget can follow it.
+- With every switch on, an experiment runs from proposal to running ads without a person on Facebook, Instagram, LinkedIn, Google Ads, ChatGPT Ads and Reddit, and its winner is promoted to core lines.
+- Studio moves a winning test line into the core budget on its own only in the Managed rollout and when the line's weekly amount is within the approval threshold. Otherwise choose **Promote to core lines** under **Experiments**.
 - Convention flights, automatic promotion and the **Automatic posts** switch under **Connections** keep their own controls.

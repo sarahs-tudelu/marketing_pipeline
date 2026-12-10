@@ -14,6 +14,7 @@ from .models import AdAudit, AdCreative, AdDecision, AdExperiment, AdLine
 from .optimization import research
 from .optimization.allocation import agent_selected, apply_budget, monday, plan_week
 from .optimization.trends import trends
+from .platforms import PAID_ONLY
 from .promotions import creative, linkedin
 from .providers import AdsAPI
 from .reporting import ad_results
@@ -145,7 +146,10 @@ def run_daily(db, settings, client, today):
     # What each registered line targets, and the audiences its ad account holds.
     for (network, account), lines in targeting.accounts(db).items():
         attempt(f"targeting {network} {account}", lambda: targeting.sync_account(db, settings, lines, client))
-    for row in db.scalars(select(AdCreative).join(AdLine).where(AdLine.deleted_at.is_(None), AdCreative.remote_id != "")).all():
+    # Studio's own ads on the ads-only platforms are also read while an unanswered request is unsettled.
+    unsettled = AdCreative.status.in_(["sending", "uncertain"]) & AdLine.platform.in_(list(PAID_ONLY))
+    for row in db.scalars(select(AdCreative).join(AdLine).where(
+            AdLine.deleted_at.is_(None), (AdCreative.remote_id != "") | unsettled)).all():
 
         def observe():
             line = db.get(AdLine, row.line_id)
@@ -154,7 +158,9 @@ def run_daily(db, settings, client, today):
         attempt("creative " + row.id, observe)
     if settings.ads_crm_feed_url:
         attempt("CRM", lambda: crm.sync_feed(db, settings, client))
+    from .optimization import winners
     from .optimization.experiments import conclude
+    from .switches import ACTOR, on
 
     for split in db.scalars(select(AdExperiment).where(AdExperiment.status == "running")).all():
         try:
@@ -162,6 +168,13 @@ def run_daily(db, settings, client, today):
             db.commit()
         except ValueError:
             db.rollback()  # The split has not accumulated a complete stopping window.
+            continue
+        if split.status == "winner" and on(db, "agent_promote"):
+            # Before the limits below pause the winning test line, so it carries on as a core line.
+            try:
+                winners.promote(db, settings, client, split, ACTOR, today)
+            except ValueError:
+                db.rollback()  # The experiment step says why, and Studio tries again later.
     if settings.ads_predicthq_token.get_secret_value():
         attempt("events", lambda: discover(db, settings, client, today))
     if settings.ads_official_sources != "{}" and settings.ai_mode == "live":

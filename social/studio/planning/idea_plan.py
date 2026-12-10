@@ -426,7 +426,9 @@ def logo_assets(assets, *, live=False):
         and not (live and a.demo_only)
         and "rendition" not in a.tags
     ]
-    return sorted(found, key=lambda a: (not a.tags.get("brand_logo"), -a.created_at.timestamp()))
+    # The square logo uploaded for ads ends a video only when no other logo is tagged.
+    return sorted(found, key=lambda a: (bool(a.tags.get("ad_logo")), not a.tags.get("brand_logo"),
+                                        -a.created_at.timestamp()))
 
 
 def clip_seconds_preview(plan, video_model="veo3.1"):
