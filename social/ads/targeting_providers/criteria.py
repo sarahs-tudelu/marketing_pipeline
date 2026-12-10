@@ -15,7 +15,7 @@ NAMES = {
     "google": "Google Ads", "microsoft": "Microsoft Advertising", "reddit": "Reddit", "chatgpt": "ChatGPT Ads",
 }
 NETWORKS = tuple(NAMES)  # Networks whose lines' targeting and accounts' audiences Studio reads
-CREATES = ("meta", "linkedin", "x", "tiktok", "pinterest")  # Networks Studio creates test lines on
+CREATES = ("meta", "linkedin", "x", "tiktok", "pinterest", "google", "chatgpt", "reddit")  # Networks Studio creates test lines on
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 ACCOUNT_KINDS = ("saved", "custom")  # Audiences an ad account holds, as opposed to catalogue options
 WEEKLY_LINES = 6  # Three experiments can start in a week, each with two arms.
@@ -165,12 +165,20 @@ PLACEMENT_OPTIONS = {
                "PLACEMENT_PANGLE": "Pangle (partner apps)", "PLACEMENT_GLOBAL_APP_BUNDLE": "TikTok's partner app bundle"},
     "pinterest": {"ALL": "Pinterest home feed, search and related Pins", "BROWSE": "Pinterest home feed and related Pins",
                   "SEARCH": "Pinterest search results"},
+    "google": {"google_search": "Google Search only", "search_partners": "Google Search and search partners",
+               "display_network": "Google Search, search partners and the Google Display Network"},
+    "reddit": {"FEED": "Reddit feeds", "COMMENTS_PAGE": "Reddit conversation pages"},
+    "chatgpt": {"ios_app": "the ChatGPT iPhone app", "android_app": "the ChatGPT Android app", "web": "ChatGPT on the web",
+                "desktop_web": "ChatGPT on desktop browsers", "ios_web": "ChatGPT in iPhone browsers",
+                "android_web": "ChatGPT in Android browsers"},
 }
-ONE_PLACEMENT = {"linkedin", "pinterest"}  # A line there has one placement setting.
-HOURS = ("tiktok",)  # Networks where Studio sets the days and hours a test line runs
+ONE_PLACEMENT = {"linkedin", "pinterest", "google"}  # A line there has one placement setting.
+HOURS = ("tiktok", "google", "reddit")  # Networks where Studio sets the days and hours a test line runs
 
 
 def placement_options(platform):
+    if platform == "youtube":
+        return {}  # Studio doesn't create YouTube Video lines.
     return PLACEMENT_OPTIONS.get(platform if network_of(platform) == "meta" else network_of(platform), {})
 
 
@@ -293,7 +301,7 @@ def known(db, network, ids, account=""):
     from ..models import AdTarget
 
     ids = {str(i) for i in ids if i not in (None, "")}
-    if not ids:
+    if not ids or db is None:  # Reading a line back, with only the platform to ask
         return {}
     return dict(db.execute(select(AdTarget.remote_id, AdTarget.name).where(
         AdTarget.network == network, AdTarget.account.in_(["", account]), AdTarget.remote_id.in_(ids))).all())

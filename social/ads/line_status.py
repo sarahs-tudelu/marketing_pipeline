@@ -9,7 +9,7 @@ from ..models import Account, Control
 from . import limits
 from .data import audit, locked_policy, require_registered
 from .models import AdLine
-from .providers import AdsAPI, SocialAdsAPI
+from .providers import AdsAPI
 
 OFF_UNCONFIRMED = "The ad platform didn't confirm the line is off. Check it in the ad account."
 ON_UNCONFIRMED = "The ad platform didn't confirm the line is on. Check it in the ad account."
@@ -28,7 +28,8 @@ def access(db, settings, state, line):
 
 def can_resume(line):
     """Whether Studio knows how to turn this line's platform object back on."""
-    return line.network in {"meta", "linkedin", "x", "tiktok", "pinterest"} and line.daily_cents > 0
+    return (line.network in {"meta", "linkedin", "x", "tiktok", "pinterest", "google", "chatgpt", "reddit"}
+            and line.platform != "youtube" and line.daily_cents > 0)
 
 
 def can_switch(line):
@@ -106,7 +107,7 @@ def turn_on(db, settings, client, key, actor, today):
         audit(db, actor, "line_on", key, {"daily_cents": line.daily_cents, "found_on": True})
         db.commit()
         return False
-    if not can_resume(line) or not isinstance(api, SocialAdsAPI):
+    if not can_resume(line):
         raise ValueError("Studio can't turn this platform's lines on. Turn the line on in the ad platform, then "
                          "choose Turn on here so Studio records it.")
     if api.budget(line, include_paused=True) != line.daily_cents:

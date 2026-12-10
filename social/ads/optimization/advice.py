@@ -1,10 +1,9 @@
 """Targeting the weekly review wants tried that Studio can't set up itself.
 
 Studio reads what every platform's lines target and the audiences their ad accounts hold. It creates
-test lines on Meta, LinkedIn, X, TikTok and Pinterest from targeting those platforms list. It can't create a custom audience
-anywhere (a customer or company list, website visitors, a lookalike), and it can't create a line or set
-targeting on the other platforms. For those the review writes down what to set
-up and why. An administrator sets it up on the ad platform and says so under Advertising lines, and
+test lines on Meta, LinkedIn, X, TikTok, Pinterest, Google Ads, ChatGPT Ads and Reddit from targeting those platforms list. It can't create a custom
+audience anywhere (a customer or company list, website visitors, a lookalike), and it can't create a line
+on Microsoft Advertising or YouTube. For those the review writes down what to set up and why. An administrator sets it up on the ad platform and says so under Advertising lines, and
 the next review finds it ready to test.
 """
 

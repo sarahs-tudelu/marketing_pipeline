@@ -201,8 +201,8 @@ def test_turn_on_records_a_line_someone_turned_on_in_its_platform(db, settings, 
         assert line_status.turn_on(db, settings, client, line.id, "admin", today) is False
         assert line.active and len(api.sent) == sent
         assert db.scalars(select(AdAudit).order_by(AdAudit.id.desc())).first().details["found_on"]
-    # Studio can't resume a Google Ads campaign. It records one a person resumed there.
-    search = register(db, LineInput(campaign_ids=line.campaign_ids, platform="google", account="1234567890", report_id="7",
+    # Studio can't resume a Microsoft Advertising campaign. It records one a person resumed there.
+    search = register(db, LineInput(campaign_ids=line.campaign_ids, platform="microsoft", account="120", report_id="7",
                                     budget_id="7", daily_cents=2000, currency="USD"), "admin")
     search.active = False
     db.commit()

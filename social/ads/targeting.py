@@ -4,8 +4,9 @@ platform's targeting options, and create paused test lines for experiments.
 Studio reads targeting on every platform in NETWORKS: who a line reaches, where, where its ads appear and
 when they run. It creates test lines on those in CREATES. A new line copies a registered line's campaign,
 bidding and placements and replaces only who it reaches or where. On X it is a new paused campaign holding
-one line item; elsewhere it is a paused ad set, campaign or ad group with its own daily budget. It is read
-back and registered inactive. A person turns it on, while it holds no ads, before it can carry an arm.
+one line item; on Google and ChatGPT a new paused campaign holding copies of the campaign's ad groups;
+elsewhere a paused ad set, campaign or ad group with its own daily budget. It is read back and registered
+inactive. A person turns it on, while it holds no ads, before it can carry an arm.
 """
 
 import hashlib
@@ -22,7 +23,13 @@ from .models import AdAccountSync, AdExperiment, AdLine, AdLineRequest, AdTarget
 from .promotions import linkedin
 from .providers import AdsAPI
 from .switches import on
-from .targeting_providers.chatgpt import chatgpt_account, chatgpt_search
+from .targeting_providers.chatgpt import (
+    chatgpt_account,
+    chatgpt_build,
+    chatgpt_holds_ads,
+    chatgpt_search,
+    chatgpt_stored,
+)
 from .targeting_providers.criteria import (
     ACCOUNT_KINDS,
     CREATES,
@@ -39,6 +46,7 @@ from .targeting_providers.criteria import (
     placement_options,
 )
 from .targeting_providers.google import google_account, google_search
+from .targeting_providers.google_lines import google_build, google_holds_ads, google_stored
 from .targeting_providers.linkedin import (
     criteria_urns,
     linkedin_account,
@@ -66,7 +74,13 @@ from .targeting_providers.pinterest import (
     pinterest_search,
     pinterest_stored,
 )
-from .targeting_providers.reddit import reddit_account, reddit_search
+from .targeting_providers.reddit import (
+    reddit_account,
+    reddit_build,
+    reddit_holds_ads,
+    reddit_search,
+    reddit_stored,
+)
 from .targeting_providers.tiktok import (
     tiktok_account,
     tiktok_build,
@@ -87,9 +101,12 @@ SEARCHES = {
     "microsoft": microsoft_search, "reddit": reddit_search, "chatgpt": chatgpt_search,
 }
 # How Studio builds a test line on each network beyond Meta and LinkedIn, reads it back, and checks it holds no ads.
-BUILDERS = {"x": x_build, "tiktok": tiktok_build, "pinterest": pinterest_build}
-READ_BACK = {"x": x_stored, "tiktok": tiktok_stored, "pinterest": pinterest_stored}
-HOLDS_ADS = {"x": x_holds_ads, "tiktok": tiktok_holds_ads, "pinterest": pinterest_holds_ads}
+BUILDERS = {"x": x_build, "tiktok": tiktok_build, "pinterest": pinterest_build, "google": google_build,
+            "chatgpt": chatgpt_build, "reddit": reddit_build}
+READ_BACK = {"x": x_stored, "tiktok": tiktok_stored, "pinterest": pinterest_stored, "google": google_stored,
+             "chatgpt": chatgpt_stored, "reddit": reddit_stored}
+HOLDS_ADS = {"x": x_holds_ads, "tiktok": tiktok_holds_ads, "pinterest": pinterest_holds_ads,
+             "google": google_holds_ads, "chatgpt": chatgpt_holds_ads, "reddit": reddit_holds_ads}
 
 
 def remember(db, network, kind, remote_id, name, *, account="", detail="", size=None, spec=None, usable=True,
@@ -178,9 +195,9 @@ def overview(db, settings, platform, today):
                                              AdTarget.account.in_({line.account for line in lines}))
                       .order_by(AdTarget.kind, AdTarget.name)).all()
     blocked = writable(db, settings, state, lines[0].platform, today) if lines else "No line is registered here."
-    if network not in CREATES:
-        blocked = (f"Studio reads targeting on {NAMES[network]} but doesn't create lines there. Use "
-                   "recommend_targeting to ask an administrator for the test line.")
+    if network not in CREATES or platform == "youtube":
+        blocked = (f"Studio reads targeting on {NAMES[network] if platform != 'youtube' else 'YouTube'} but doesn't "
+                   "create lines there. Use recommend_targeting to ask an administrator for the test line.")
     elif not on(db, "agent_test_lines", state):
         blocked = "Administrators have turned off creating test lines."
     return {
@@ -244,7 +261,7 @@ def create_line(db, settings, client, spec, actor, today):
     """Create one paused test line on its ad platform and register it, inactive, for a person to turn on."""
     state = locked_policy(db)
     model = db.get(AdLine, spec.like_line)
-    if not model or model.deleted_at is not None or model.network not in CREATES:
+    if not model or model.deleted_at is not None or model.network not in CREATES or model.platform == "youtube":
         names = [NAMES[n] for n in CREATES]
         raise ValueError(f"Copy a registered line on {', '.join(names[:-1])} or {names[-1]}.")
     if issue := writable(db, settings, state, model.platform, today):

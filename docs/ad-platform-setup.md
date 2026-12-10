@@ -92,7 +92,7 @@ To disconnect a line, choose **Delete line** beside it in **Ads Optimizer → Ad
 Each registered line shows **On** or **Off** under its pool, with **Turn off** or **Turn on** beside it.
 
 - **Turn off** pauses the line on its platform: the ad set, campaign, ad group or line item it is registered with. Its ads stop spending. Its ads, budget and targeting are kept. It works on every platform Studio can set a budget on, which leaves out YouTube Video campaigns.
-- **Turn on** resumes the line at the same daily budget, and the ads it holds spend again. It works on Facebook, Instagram, LinkedIn, X, TikTok and Pinterest. On the other platforms, turn the line on in its console, then choose **Turn on** in Studio: Studio reads the line and records it as on. It does the same for any line someone already turned on in its platform.
+- **Turn on** resumes the line at the same daily budget, and the ads it holds spend again. It works on Facebook, Instagram, LinkedIn, X, TikTok, Pinterest, Google Ads, ChatGPT Ads and Reddit. On Microsoft Advertising, turn the line on in its console, then choose **Turn on** in Studio: Studio reads the line and records it as on. It does the same for any line someone already turned on in its platform.
 - Both need `ADS_WRITES_ENABLED=true` and ad changes not stopped. They don't need the Managed rollout: a person chose the change. Studio records the request before sending it and reads the line back afterwards. If the platform doesn't confirm, the line keeps its previous state in Studio and the page tells you to check the ad account.
 - Studio refuses to turn a line on when its budget in the ad account differs from Studio's, when the platform is paused in Studio, or when the line's experiment or event has ended, because the daily limit check would turn it off again.
 
@@ -114,13 +114,13 @@ Once a day, and from **Advertising lines → Read targeting and audiences from t
 | Reddit | Ad group | Places, communities, interests, keywords, custom audiences, feed or conversation placement, devices, dates and day-and-hour schedule | `adsread` |
 | ChatGPT Ads | Campaign | Places, customer lists, apps and sites, dates | The advertiser API key |
 
-A part the platform won't share, such as custom audiences without the access above, is named under **Audiences in your ad accounts**. Everything else is still read. Studio creates test lines on Meta, LinkedIn, X, TikTok and Pinterest. On the ads-only platforms, and wherever a test needs targeting Studio can't set, the weekly review recommends the targeting to set up, as described below.
+A part the platform won't share, such as custom audiences without the access above, is named under **Audiences in your ad accounts**. Everything else is still read. Studio creates test lines on Meta, LinkedIn, X, TikTok, Pinterest, Google Ads, ChatGPT Ads and Reddit. On Microsoft Advertising and YouTube, and wherever a test needs targeting Studio can't set, the weekly review recommends the targeting to set up, as described below.
 
 ## What experiments need on each platform
 
 An experiment changes one thing: who sees the ad (audience), where they are (location), where on the platform the ad shows (placement), when it runs (days and hours), or what it says (wording, emphasis, format or media). Wording needs nothing on the platform beyond what placing ads needs. The others are a line's targeting, so each arm runs on its own test line.
 
-For a placement or days-and-hours test, the two lines reach the same people in the same places and differ only in that setting. Studio checks this against what each platform reports for its line, and records both when the split starts. The weekly review can create such lines on the platforms below: placements on all five, days and hours on TikTok only. Meta allows a day-and-hour schedule only with a lifetime budget, and X, LinkedIn and Pinterest have none, so a schedule test elsewhere needs two lines you create and register.
+For a placement or days-and-hours test, the two lines reach the same people in the same places and differ only in that setting. Studio checks this against what each platform reports for its line, and records both when the split starts. The weekly review can create such lines on the platforms below: placements on all of them, and days and hours on TikTok, Google Ads and Reddit. Meta allows a day-and-hour schedule only with a lifetime budget, and X, LinkedIn, Pinterest and ChatGPT Ads have none, so a schedule test elsewhere needs two lines you create and register.
 
 ### In Studio
 
@@ -161,11 +161,21 @@ With ad writes on and the Managed rollout, the weekly review creates the test li
 
 A new line can also replace the copied line's placements: Meta positions within the line's own app (Facebook or Instagram), LinkedIn with or without its Audience Network, X timelines, search, profiles, replies or publisher network, TikTok or its partner apps, and Pinterest browse or search. On TikTok it can also replace the days and hours the line runs, in the ad account's time zone.
 
+### Google Ads, ChatGPT Ads and Reddit
+
+The weekly review creates test lines here too, each a paused copy of a registered line with who, where, where its ads show or when they run replaced. The connections Studio already uses to read results and change budgets are enough.
+
+- **Google Ads:** a new paused campaign with its own daily budget, copying a registered **Search** or **Demand Gen** campaign: its bidding (a portfolio strategy is shared, not copied), networks, location options, enabled ad groups (at most 20) with their keywords, audiences and bids, and its negative keyword lists. Google creates all of it in one request, or none of it. Audiences given to a line narrow who sees its ads rather than only being observed. On Demand Gen, Studio changes only where a line runs and when; ask for an audience line there through a recommendation. A line's placement is Google Search only, with search partners, or with search partners and the Display Network, on Search campaigns. Its days and hours become the campaign's ad schedule, at most six spans a day. Age and gender bid adjustments and device bid adjustments aren't copied; the line says so. Video campaigns (YouTube) aren't copied.
+- **ChatGPT Ads:** a new paused campaign with its own daily spending limit, copying a registered campaign's objective, bidding and targeting, and its ad groups (at most 20) with their bids and context hints. Copy a campaign with a daily spending limit. If ChatGPT Ads refuses an ad group, Studio archives the new campaign. A line reaches one group of customer lists and can replace the apps and sites its ads show on.
+- **Reddit:** a paused ad group with its own daily budget in the copied ad group's campaign, with its bidding, schedule and conversion pixel. When that campaign shares one budget across its ad groups, the line is an ad group in a new campaign of its own with the same objective and funding, because Reddit doesn't let an ad group in a shared-budget campaign hold its own budget. Targeting expansion is turned off on the line. A line reaches one group of communities, interests and custom audiences, can exclude communities and custom audiences, can show in feeds, on conversation pages or both, and runs in whole hours. Copy an ad group from a Standard campaign.
+
+On these three Studio doesn't place the experiment's ads: open each arm's reviewed ad and create it in the line's campaign or ad group in the platform's console.
+
 To create the lines yourself instead, create an ad group (on X, a line item with its own campaign) with the targeting you want to test, both with the same daily budget, and register each one in the **Test** pool with its audience and location. Studio then writes each arm's ad for its line. Create and start the two ads in the platform's console. Studio places a paused ad itself only for a Pinterest image. The weekly review lists the targeting it wants for each line under **Advertising lines**, as described below. The connection needs the same write access as budget changes: `ads.read` and `ads.write` on X, a TikTok Business API token for the advertiser with its creative identity ID, and a Pinterest token with ads scopes.
 
 ## Targeting the weekly review recommends
 
-Studio sets targeting only where the platform lets it and only from what the platform lists. It can't create a custom audience on any platform: a customer or company list, website visitors, people who engaged, or a lookalike. It creates lines only on Meta, LinkedIn, X, TikTok and Pinterest, only in the Managed rollout with ad writes on, and only from targeting the platform lists. When the weekly review wants one of these tried, it writes down what to set up and why. Open **Ads Optimizer → Advertising lines → Targeting the weekly review recommends**.
+Studio sets targeting only where the platform lets it and only from what the platform lists. It can't create a custom audience on any platform: a customer or company list, website visitors, people who engaged, or a lookalike. It creates lines only on Meta, LinkedIn, X, TikTok, Pinterest, Google Ads, ChatGPT Ads and Reddit, only in the Managed rollout with ad writes on, and only from targeting the platform lists. When the weekly review wants one of these tried, it writes down what to set up and why. Open **Ads Optimizer → Advertising lines → Targeting the weekly review recommends**.
 
 - **Audience to create.** Create the audience in the ad account under exactly the name shown, from the source shown. Studio finds it by name the next time it reads the ad account (daily, or **Read targeting and audiences from the ad platforms**) and marks it **In the ad account**. The next weekly review then builds a test line from it. If Studio can't read the account's audiences, choose **I've created it**.
 - **Test line to create.** Create the ad set, campaign, ad group or line item with the targeting and daily budget shown, copying the campaign, bidding and placements of the line named. Register it under **Register an advertising line** in the **Test** pool with the audience and location shown, then choose it on the recommendation and select **This is the line**. A test needs two lines, so the review usually asks for both arms.
@@ -180,7 +190,7 @@ Open **Ads Optimizer → Automation**. Each switch allows one kind of action. Of
 | Switch | What Studio does when it is on | Starts |
 | --- | --- | --- |
 | Plan experiments | The weekly review proposes experiments and has both arms' ads written and checked | On |
-| Create test lines | The weekly review creates paused test lines on Meta, LinkedIn, X, TikTok and Pinterest | On |
+| Create test lines | The weekly review creates paused test lines on Meta, LinkedIn, X, TikTok, Pinterest, Google Ads, ChatGPT Ads and Reddit | On |
 | Recommend targeting to set up | The weekly review lists an audience or a test line for you to create, where Studio can't create it | On |
 | Commission media from trends | The weekly review orders new paid-only media from a trend and directs a campaign's next batch | On |
 | Propose style guidance | The weekly review proposes a winning style as guidance | On |

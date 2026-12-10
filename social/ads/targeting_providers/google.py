@@ -250,6 +250,27 @@ def account_audiences(api):
     return found, problems
 
 
+def google_line(db, api, report_id):
+    """One campaign's targeting as Google reports it, and the places Studio learned the names of."""
+    rows = gaql(api, f"SELECT {CAMPAIGN} FROM campaign WHERE campaign.id = {int(report_id)}")
+    if not rows:
+        raise ValueError("Google didn't return it.")
+    campaign = rows[0] | {"_dates": campaign_dates(api, report_id)}
+    criteria = gaql(api, f"SELECT {CRITERION.format('campaign_criterion')}{CAMPAIGN_CRITERIA} FROM campaign_criterion "
+                         f"WHERE campaign.id = {int(report_id)} AND campaign_criterion.status != 'REMOVED'")
+    grouped = gaql(api, f"SELECT ad_group.id, {CRITERION.format('ad_group_criterion')}{GROUP_CRITERIA} "
+                        f"FROM ad_group_criterion WHERE campaign.id = {int(report_id)} "
+                        "AND ad_group_criterion.status != 'REMOVED' AND ad_group.status != 'REMOVED'")
+    groups = defaultdict(dict)
+    for row in grouped:
+        group = row.get("adGroup") or {}
+        groups[group.get("id")].update(group)
+    channels = demand_gen_channels(api, report_id) if (
+        (campaign.get("campaign") or {}).get("advertisingChannelType") == "DEMAND_GEN") else []
+    names, learned = place_names(db, api, criteria + grouped)
+    return google_described(campaign, criteria + grouped, list(groups.values()), names, channels), learned
+
+
 def google_account(db, api, lines):
     found = {"lines": {}, "audiences": {}, "options": [], "problems": []}
     audiences, found["problems"] = account_audiences(api)
@@ -257,27 +278,11 @@ def google_account(db, api, lines):
         found["audiences"]["custom"] = audiences
     for line in lines:
         try:
-            rows = gaql(api, f"SELECT {CAMPAIGN} FROM campaign WHERE campaign.id = {int(line.report_id)}")
-            if not rows:
-                raise ValueError("Google didn't return it.")
-            campaign = rows[0] | {"_dates": campaign_dates(api, line.report_id)}
-            criteria = gaql(api, f"SELECT {CRITERION.format('campaign_criterion')}{CAMPAIGN_CRITERIA} FROM campaign_criterion "
-                                 f"WHERE campaign.id = {int(line.report_id)} AND campaign_criterion.status != 'REMOVED'")
-            grouped = gaql(api, f"SELECT ad_group.id, {CRITERION.format('ad_group_criterion')}{GROUP_CRITERIA} "
-                                f"FROM ad_group_criterion WHERE campaign.id = {int(line.report_id)} "
-                                "AND ad_group_criterion.status != 'REMOVED' AND ad_group.status != 'REMOVED'")
+            found["lines"][line.id], learned = google_line(db, api, line.report_id)
         except (ValueError, TypeError, KeyError) as exc:
             found["problems"].append(f"Campaign {line.report_id}: {exc}")
             continue
-        groups = defaultdict(dict)
-        for row in grouped:
-            group = row.get("adGroup") or {}
-            groups[group.get("id")].update(group)
-        channels = demand_gen_channels(api, line.report_id) if (
-            (campaign.get("campaign") or {}).get("advertisingChannelType") == "DEMAND_GEN") else []
-        names, learned = place_names(db, api, criteria + grouped)
         found["options"] += learned
-        found["lines"][line.id] = google_described(campaign, criteria + grouped, list(groups.values()), names, channels)
     return found
 
 

@@ -93,6 +93,23 @@ class GoogleAds(CampaignAPI):
         if settings.google_ads_login_customer_id:
             self.headers["login-customer-id"] = settings.google_ads_login_customer_id
 
+    def rejection(self, method, url, response):
+        """Google's own reasons, which say which field or setting it refused."""
+        try:
+            error = response.json().get("error") or {}
+        except (ValueError, AttributeError):
+            error = {}
+        reasons = [" ".join(str(e.get("message") or "").split())[:200]
+                   for detail in error.get("details") or [] if isinstance(detail, dict)
+                   for e in (detail.get("errors") or [])[:3] if isinstance(e, dict)]
+        reasons = [r for r in reasons if r] or ([" ".join(str(error.get("message")).split())[:200]]
+                                                if error.get("message") else [])
+        return CampaignRejected(f"{self.line.platform} ads rejected the request (HTTP {response.status_code})"
+                                + (": " + "; ".join(reasons) if reasons else "."))
+
+    def check_currency(self):
+        self.campaign()  # Checks the account, the campaign and that it reports in US dollars
+
     def query(self, fields, where=""):
         query = f"SELECT {fields} FROM campaign WHERE campaign.id = {self.line.report_id} {where}"
         data = self.request("POST", self.base + "/googleAds:search", json={"query": query})
@@ -159,14 +176,17 @@ class GoogleAds(CampaignAPI):
             raise ValueError("Select a dedicated Google Ads daily campaign budget.")
         return budget
 
-    def budget(self, line, *, include_paused=False):
+    def budget(self, line, *, include_paused=False, require_active=False):
         row = self.campaign()
         budget = self.daily(row)
-        return (
-            cents(budget["amountMicros"], True)
-            if include_paused or row["campaign"]["status"] == "ENABLED"
-            else 0
-        )
+        on = row["campaign"]["status"] == "ENABLED"
+        return cents(budget["amountMicros"], True) if on or (include_paused and not require_active) else 0
+
+    def resume(self, line):
+        """Turn a paused campaign on, at the budget it has."""
+        row = self.campaign()
+        self.request("POST", self.base + "/campaigns:mutate", json={"operations": [
+            {"update": {"resourceName": row["campaign"]["resourceName"], "status": "ENABLED"}, "updateMask": "status"}]})
 
     def set_budget(self, line, amount):
         if line.platform == "youtube":
@@ -188,6 +208,16 @@ class GoogleAds(CampaignAPI):
 
 class ChatGPTAds(CampaignAPI):
     base = "https://api.ads.openai.com/v1"
+
+    def rejection(self, method, url, response):
+        """ChatGPT Ads' own reason, which names the field it refused."""
+        try:
+            error = response.json().get("error") or {}
+        except (ValueError, AttributeError):
+            error = {}
+        reason = " ".join(str(error.get("message") or "").split())[:300] if isinstance(error, dict) else ""
+        return CampaignRejected(f"chatgpt ads rejected the request (HTTP {response.status_code})"
+                                + (f": {reason}" if reason else "."))
 
     def campaign(self):
         account = self.request("GET", self.base + "/ad_account")
@@ -224,12 +254,18 @@ class ChatGPTAds(CampaignAPI):
             )
         return rows
 
-    def budget(self, line, *, include_paused=False):
+    def check_currency(self):
+        self.campaign()
+
+    def budget(self, line, *, include_paused=False, require_active=False):
         row = self.campaign()
         amount = row["budget"].get("daily_spend_limit_micros")
         if amount is None:
             raise ValueError("Select a ChatGPT campaign with a daily spending limit.")
-        return cents(amount, True) if include_paused or row["status"] == "active" else 0
+        return cents(amount, True) if row["status"] == "active" or (include_paused and not require_active) else 0
+
+    def resume(self, line):
+        self.request("POST", f"{self.base}/campaigns/{line.budget_id}/activate")
 
     def set_budget(self, line, amount):
         row = self.campaign()
@@ -388,11 +424,18 @@ class RedditAds(CampaignAPI):
             )
         return rows
 
-    def budget(self, line, *, include_paused=False, require_group_budget=False):
+    def check_currency(self):
+        self.group()
+
+    def budget(self, line, *, include_paused=False, require_active=False, require_group_budget=False):
         group = self.group()
         amount, _ = self.daily_spend(group, self.parent_campaign(group), require_group_budget=require_group_budget)
         # Line switches pause the registered group, including when its parent supplies the budget.
-        return amount if include_paused or group["configured_status"] == "ACTIVE" else 0
+        on = group["configured_status"] == "ACTIVE"
+        return amount if on or (include_paused and not require_active) else 0
+
+    def resume(self, line):
+        self.request("PATCH", self.base + "/ad_groups/" + line.budget_id, json={"data": {"configured_status": "ACTIVE"}})
 
     @staticmethod
     def daily_spend(group, campaign, *, require_group_budget=False):
