@@ -236,6 +236,8 @@ The first six are the weekly review's own abilities, so they start on. Everythin
 
 ## Website outcomes
 
+For GTM triggers, consent, platform settings and testing, see [Set up Tudelu website conversions](conversion-tags.md).
+
 Use **Analytics** to see the results of both posts and ads. **Ads > Overview** limits the same table to paid placements and uses the ads date range. The table uses the UTC completion date. It records separate actions, so one customer can request a quote and later buy. These counts do not change platform metrics or budget decisions.
 
 ### Release setup
