@@ -1,71 +1,105 @@
-# Set up Tudelu website conversions
+# Set up Tudelu website conversions in GTM-TZN3BPFQ
 
-Use [**GTM-TZN3BPFQ**](https://tagmanager.google.com/#/container/accounts/6406209871/containers/287623457/workspaces/2/tags) for the new tags after [the website change](https://github.com/tudelu-system/tudelu-frontend/pull/3505) is deployed. The public website shares one data layer with **GTM-5FRTR999** and **GTM-KF7R9678**. The latter is also accessible from Tudelu's Google Ads Data Manager. Check existing Google destinations **AW-693480068** and **AW-18612100152** and LinkedIn Insight partner **10548204** before adding any tags. Install each base pixel once and send each event once per destination.
+Open the [Tudelu web workspace](https://tagmanager.google.com/#/container/accounts/6406209871/containers/287623457/workspaces/2). Check **GTM-TZN3BPFQ** in the banner. [Website PR 3505](https://github.com/tudelu-system/tudelu-frontend/pull/3505) switches the public website to this single container. The website release and GTM publication are separate steps.
 
-## Check ad clicks and website visits separately
+The initial draft contains **seven custom-event triggers, five data layer variables, one consent template and one listener tag**. The listener reads decisions from Google Consent Mode and calls the website. It does not collect consent or send a pixel. Add the consent manager and the advertising tags you want before the switch. Leave the other containers and historical reporting intact.
 
-Studio imports **Website clicks** from ad reports. For Reddit and ChatGPT, the current integrations import total ad clicks without a separate website click field. The campaign table shows those totals for context. A missing breakdown does not establish whether a website tag works. A click can happen even if the page never loads.
+## 1. Preserve the destinations you need
 
-To measure arrivals, configure the relevant website pixels in the container. Installing an empty container sends no platform events.
+The website change removes the embedded loaders for **GTM-5FRTR999**, **GTM-KF7R9678**, direct Google Ads and GA4 configuration, and LinkedIn Insight including its fallback image. Check each destination in its owner account. Anything you leave out can stop collecting on release.
 
-1. Check the live website in GTM Preview after release. Use the consent settings below. Limit page events to eligible public pages on `tudelu.com` and `www.tudelu.com`. The site redirects www to the bare domain. For URL rules such as `/design/studio/new`, match the final hostname and path. Avoid sending query strings as custom event fields.
-2. For [ChatGPT Ads](https://ads.openai.com/settings/conversions), select the existing **Tudelu website clicks** source. Install its [Web Pixel](https://developers.openai.com/ads/measurement-pixel) and initialize it before the event tag. On a consented landing page send `oaiq("measure", "page_viewed", {type: "contents"})` once. Verify **Page Viewed** in the event stream. Keep `oppref` intact on landing. Page views are separate from leads and sales.
-3. In Reddit Events Manager, finish **Set up your pixel** with the Google Tag Manager option. Use the account's pixel, enable PageVisit once and check Event testing. For Meta, first confirm the website dataset and ad account in Events Manager, then check the Pixel's PageView event in Test Events. Avoid creating a duplicate dataset if one is already managed by a different business.
-4. For LinkedIn, check **Signals manager > Insight Tag** for recent data, then check each conversion's associated ad sets. For other platforms, use the matching web pixel from the accounts below and verify receipt in that platform's diagnostics.
-5. Test both denial and consent. If consent arrives after page load, use the consent manager's update event to fire eligible tags once. Check that refreshing consent cannot send the same page event twice. Publish the verified workspace version and confirm that the live container includes the tags.
-
-## 1. Choose the events
-
-In [Google Tag Manager](https://tagmanager.google.com/), open the public website workspace. Under **Triggers > New > Custom Event**, make one trigger per row. Paste the exact event name without a regular expression. Use the built-in hostname variable to limit firing to `^(www\.)?tudelu\.com$`. A conversion tag must also pass the consent checks below.
-
-| Custom event | What has happened | Recommended use |
-| --- | --- | --- |
-| `tudelu_plan_quote` | The website produced a quote tied to a plan-derived canopy group. A plan upload or a review request alone does not count. | Quote lead |
-| `tudelu_project_inquiry` | The contact form returned an accepted lead ID for a direct contact or project inquiry. | Inquiry lead |
-| `tudelu_consultation` | The website saved a booking or accepted a request for a time. | Consultation lead, including requests awaiting scheduling |
-| `tudelu_shop_purchase` | The customer order API verified full payment for a USD storefront order containing a Shop Designs item. | Purchase, once per order |
-| `tudelu_email_click` | A visitor clicked the public info mailbox link. | Optional secondary metric only |
-
-Do not also count `accepted_lead`, `contact_submit`, `lead_submit`, a thank-you page, or a button click for the same inquiry. Do not count an invoice URL, order preparation or payment start as a purchase. Do not count an email click as an email received. To confirm a received email with a Studio reference, paste the UUID from the subject in **Studio > Analytics > Confirm a received email**.
-
-## 2. Connect consent and values
-
-1. In **Variables > New > Data Layer Variable**, create version 2 variables named `event_id`, `transaction_id`, `value`, `amount_cents`, and `currency`. Use the same spelling for each Data Layer Variable Name. The two IDs are opaque. Map the one the platform requests. Reuse the same event ID if you add a server event for that action later.
-2. Only purchase tags use money. A $129.95 sale has `value` 129.95, `amount_cents` 12995 and `currency` USD. The total includes other items in a mixed cart. Use dollars unless the destination requires cents. Never forward contact text, customer information, full page URLs with private queries, drawings, or authentication parameters as event fields.
-3. Configure the site's consent manager to default to denied, set GTM consent before advertising tags run, and update it when the visitor changes choices. Require both `ad_storage` and `ad_user_data` plus any vendor-specific consent on new advertising tags. Do not assume the existing base scripts already enforce those choices. Check all containers and any scripts outside GTM.
-4. The website has a separate consent callback. Your consent manager must call it with the **actual current decisions** when the site reports `tudelu:lead-ads-ready`, on initialization if already available, and again for every change, including withdrawal. Setting Google consent alone does not call this function. Wire this example to the consent manager's real decision fields. Do not hard-code a grant.
-
-```js
-function syncTudeluConsent(storageAllowed, userDataAllowed) {
-  window.tudeluSetLeadAdsConsent?.({
-    adStorage: storageAllowed === true ? "granted" : "denied",
-    adUserData: userDataAllowed === true ? "granted" : "denied",
-  });
-}
-```
-
-The website emits these events for eligible consented visitors even if the URL has no Studio tags. Only a tagged Studio visit can enter the post or creative report. Keep that distinction when comparing the platforms' attributed numbers with Studio's tracked clicks.
-
-## 3. Connect the ad accounts
-
-In GTM choose **Tags > New**, enter the account's pixel or conversion settings, and attach the matching trigger from step 1. When a platform supports only a single Lead event, attach the three lead triggers to one tag, firing once per event. Retain the three separate actions in Studio. Choose the relevant conversion in each campaign after verifying delivery.
-
-| Destination | Setup |
+| Previous destination | Decision before release |
 | --- | --- |
-| [Google Ads and YouTube](https://support.google.com/tagmanager/answer/6105160?hl=en) | In Goals > Conversions > Summary create manual website actions for each of the three lead types and Purchase. Select Use Google Tag Manager. Copy each conversion ID and label into a Google Ads Conversion Tracking tag. Use the account's ID, verifying the existing Google tag matches it. Map transaction_id. For leads choose One and for purchases choose Every with dynamic value and currency. Check Conversion Linker coverage. Avoid importing a second copy of the same action from GA4. |
-| [Facebook and Instagram](https://www.facebook.com/business/tools/meta-pixel) | In Events Manager > Data sources select the web dataset connected to the ad account. Use its Meta Pixel in GTM. Map the three lead triggers to Lead and the sale to Purchase with value, currency and event ID. If you need separate custom conversions, send a fixed parameter such as lead_type with plan_quote, project_inquiry or consultation and filter on it. Avoid URL rules for these actions. Check Test Events. |
-| [LinkedIn](https://www.linkedin.com/help/lms/answer/a417886) | In Campaign Manager > Measurement > Conversion tracking create event-specific website conversions. Copy each conversion ID into the corresponding LinkedIn Insight Tag 2.0 event tag with partner 10548204, after verifying account ownership. Check that the existing base Insight Tag fires once. Associate the conversions with the intended campaigns. |
-| [Reddit](https://business.reddithelp.com/s/article/share-conversions-with-gtm) | In Events Manager connect the Reddit Pixel to the web container. Choose event setup in GTM. Use Lead and Purchase. Pass the purchase value and currency, and map the conversion identifier if offered. Check Event Testing. |
-| [ChatGPT Ads](https://developers.openai.com/ads/measurement-pixel) | In Conversions > Data Source create or select the Web Pixel. Use the supplied web snippet once and preserve oppref through redirects. Set up lead_created and order_created conversion events and attach them to campaigns. Use the examples below. |
-| [TikTok](https://ads.tiktok.com/resources/help/article/how-to-create-tiktok-event-tags-with-google-tag-manager) | In Events Manager select the web Pixel and GTM integration. Use Lead and Purchase with value, currency and event ID. Check Test Events. Avoid duplicate legacy SubmitForm or CompletePayment tags. |
-| [Pinterest](https://help.pinterest.com/en/business/article/google-tag-manager-and-pinterest-tag) | In Business > Conversions select the Pinterest tag and GTM connection. Use Lead for the lead triggers and Checkout for a completed purchase. Map order ID to transaction_id, plus value and currency. Verify in Event history. |
-| [X](https://business.x.com/en/help/troubleshooting/faqs-about-pixels) | Under Tools > Events Manager choose the X Pixel. Create separate website events for leads and purchase. Use the generated event IDs or snippets in GTM after the base pixel, and check them with X Pixel Helper. |
+| Google Ads | Confirm which account owns the campaigns and conversion actions. The previous setup referenced `AW-18612100152` and `AW-693480068`. Use only approved destinations. A GTM ID cannot substitute for an Ads conversion ID or label. |
+| Google Analytics | Confirm the web stream previously identified as `G-G4WYWQFMQ8` in GA4 Admin > Data streams. Restore it in GTM if wanted, including any custom events you still use. |
+| LinkedIn | Check partner ID `10548204` in Campaign Manager. The old website quote rule used a broad URL match. Preserve historical data and switch campaign associations to a tested event-specific conversion. |
+| Other vendors | Reuse existing pixels attached to the correct advertiser. Check for integrations added directly by an ad platform, site builder or second tag manager before adding another base tag. |
 
-### ChatGPT Ads example
+## 2. Connect consent first
 
-Use separate Custom HTML tags after the base pixel has initialized. These examples assume the GTM variable names in step 2. The [OpenAI event reference](https://developers.openai.com/ads/supported-events) uses minor units. Keep the consultation request under leads because it can be awaiting scheduling.
+1. In **Tags > New**, select the template for your consent management platform (CMP). If no CMP is in use, choose and configure one that supports Google Consent Mode v2. Connect the correct site configuration. Set its trigger to **Consent Initialization - All Pages**. Keep the advertising and analytics defaults denied. Have it restore saved decisions and send updates for each choice, including withdrawal. Leave marketing tags off until this works.
+2. Leave **Tudelu - Sync consent to website** on **Tudelu - Consent bridge** only, once per page. The website queues denied defaults before Google starts. On `tudelu_consent_ready` the listener checks `ad_storage` and `ad_user_data` and subscribes to changes. When both are granted it calls `window.tudeluSetLeadAdsConsent`. Withdrawing either after a grant clears pending attribution and stops new website outcomes. Avoid adding a second callback or a hard-coded grant.
+3. In every advertising base and event tag, open **Advanced Settings > Consent Settings**. Require both `ad_storage` and `ad_user_data`, plus any applicable vendor or personalization consent. Apply the CMP's vendor-specific opt-out controls to already loaded scripts. GTM firing rules alone cannot unload a library. Verify withdrawal in the browser. For GA4, use the visitor's **analytics** choice and the CMP's analytics-ready event, so analytics-only visitors can be counted separately.
+4. Keep private query strings, URLs with tokens, names, contact fields, form contents, drawings, and server credentials out of tag fields. Disable unnecessary automatic form capture, automatic event detection and advanced matching. Use explicit success events. If an integration creates an **All Pages** base or extra event tags, review and replace those triggers before publishing.
 
-For the three lead triggers use this tag.
+[Google consent setup](https://developers.google.com/tag-platform/security/guides/consent) · [Tag Assistant consent checks](https://developers.google.com/tag-platform/security/guides/consent-debugging) · [Consent APIs](https://developers.google.com/tag-platform/tag-manager/templates/api)
+
+## 3. Reuse the prepared GTM triggers
+
+In **Tags > New**, choose a tag type, set the destination ID, then open **Triggering**. Pick the existing named trigger. If navigation is collapsed, select **Show more** to see Triggers and Variables. All seven triggers use an exact event name and the Page Hostname filter `^(www\.)?tudelu\.com$`. The www site redirects to the bare domain.
+
+| Existing trigger | Data layer event | When to use it |
+| --- | --- | --- |
+| Tudelu - Consent bridge | `tudelu_consent_ready` | The listener only. Advertising permission is still unknown at startup. |
+| Tudelu - Base pixels | `tudelu_ads_ready` | Initialize each vendor and count one eligible landing per browser document after both grants. This event does not repeat on client-side navigation. |
+| Tudelu - Plan quote | `tudelu_plan_quote` | Lead when a plan-derived canopy group produces a quote. Uploads and review requests alone do not count. |
+| Tudelu - Project inquiry | `tudelu_project_inquiry` | Lead after a successful direct contact or project inquiry returns an accepted lead ID. |
+| Tudelu - Consultation | `tudelu_consultation` | Lead after a saved booking or accepted time request. Some requests still await scheduling. |
+| Tudelu - Shop purchase | `tudelu_shop_purchase` | Purchase after server verification of a fully paid USD Shop Designs order. The total includes other items in a mixed cart. |
+| Tudelu - Email click | `tudelu_email_click` | Optional secondary metric for a click on the public info email link. Keep it out of lead and purchase goals. |
+
+Use **Once per page** on base tags and **Once per event** on conversion tags. For a single Lead event attach the three lead triggers to the same tag as alternatives. For three distinct actions use one trigger per action. Avoid counting both versions. Exclude `accepted_lead`, `contact_submit`, submit buttons, URL visits, checkout starts and invoice views from these same goals.
+
+| Existing GTM variable | Map it to |
+| --- | --- |
+| `{{event_id}}` | The unique event or deduplication ID where supported. Reuse it for a server copy of the same event. |
+| `{{transaction_id}}` | The order or transaction identifier. Purchases use an opaque receipt. |
+| `{{value}}`, `{{currency}}` | Purchase amount in dollars and currency, e.g. 129.95 and USD. |
+| `{{amount_cents}}` | Purchase amount in minor units, e.g. 12995 for the same sale in ChatGPT Ads. |
+
+The five variables use version 2 and the same data layer keys as their names. Money is cleared on nonpurchase outcomes. A vendor's fixed conversion label or event code identifies what to count. The website's event ID identifies a single occurrence.
+
+## 4. Set up the destinations
+
+### Google Ads and YouTube
+
+1. In **Google Ads > Goals > Conversions > Summary**, create manual website actions for the three lead types and a purchase. Use **One** for leads and **Every** with variable value for purchases. Select **Use Google Tag Manager** and copy each conversion ID and label.
+2. In GTM add one **Google tag** for the approved Ads destination on **Tudelu - Base pixels**. Check Conversion Linker coverage and add it on that trigger if required. Check any existing linked destinations before creating another Google tag.
+3. Add a **Google Ads Conversion Tracking** tag per action. Enter the ID and label and map `{{transaction_id}}`. On purchases map `{{value}}` and `{{currency}}`. Assign only the matching trigger. YouTube campaigns managed in the same account share these conversions.
+4. Check Tag Assistant and the conversion diagnostics. Avoid a second primary GA4 import of the same goal. A visit to `/design/studio/new` alone does not verify a quote.
+
+[Google Ads conversions in GTM](https://support.google.com/tagmanager/answer/6105160?hl=en)
+
+### Google Analytics 4, if retained
+
+1. Use the verified stream ID in a Google tag or link it to an existing Google tag. Use analytics consent for the analytics destination. Check that only one page view is sent, including after delayed consent.
+2. Add GA4 Event tags for `generate_lead` and `purchase` with their matching triggers and purchase fields. Check **DebugView**. Recreate other useful events such as `resource_download` individually. The website helper now only pushes to the data layer.
+
+[GA4 setup](https://support.google.com/tagmanager/answer/9442095) · [GA4 event tags](https://support.google.com/tagmanager/answer/13034206)
+
+### Facebook and Instagram
+
+1. In **Meta Events Manager > Data sources**, select the web dataset and check the ad account connection. If needed, use **Connect data > Web** to create the business's pixel. Use one dataset for both placements when they share that advertiser.
+2. Put the Meta Pixel base code in a GTM Custom HTML tag or use a trusted integration. Fire it on **Base pixels** and check whether the supplied code already sends `PageView`. Send it only once.
+3. Add `Lead` on the three lead triggers and `Purchase` on the payment trigger with value, currency and event ID. Distinguish lead types with a fixed type parameter if needed. Verify in **Test Events**.
+
+[Meta Pixel events](https://developers.facebook.com/docs/meta-pixel/implementation/conversion-tracking/)
+
+### LinkedIn
+
+1. In **Campaign Manager > Signals Manager**, confirm the Insight Tag partner ID. In GTM add **LinkedIn Insight Tag 2.0** with that partner ID on **Base pixels**.
+2. Under **Measurement > Conversion tracking**, create event-specific Insight Tag conversions. Copy the numeric conversion ID for each. Create a separate GTM event tag with the matching partner ID, conversion ID and exact success trigger.
+3. Verify the base and event requests, then associate the conversions with the intended campaigns or ad sets. Remove the broad website-visit rule from lead optimization after the replacement is verified. Keep past results available.
+
+[LinkedIn event-specific conversions in GTM](https://www.linkedin.com/help/lms/answer/a417886)
+
+### Reddit
+
+1. In **Events Manager**, select the Reddit Pixel and choose Google Tag Manager setup. Use the existing pixel ID. In GTM send `PageVisit` once on **Base pixels**.
+2. Add `Lead` and `Purchase` on their matching triggers. Map value, currency and the conversion identifier where supported.
+3. In **Event Testing**, use a test ID where available. Verify the payload and remove the test ID before publishing.
+
+[Reddit GTM setup](https://business.reddithelp.com/articles/Knowledge/capi-pixel-gtm) · [Event testing](https://business.reddithelp.com/s/article/verify-events-in-the-events-manager)
+
+### ChatGPT Ads
+
+1. In [Conversions](https://ads.openai.com/settings/conversions) select the **Tudelu website clicks** Web Pixel source. Copy the current browser snippet into a GTM Custom HTML tag on **Base pixels**. Preserve `oppref` through redirects. Initialize the pixel once. If the snippet omits a page measurement, add `oaiq("measure", "page_viewed", {type: "contents"})` after initialization inside the script.
+2. Create separate Custom HTML tags for the lead and purchase calls below. Fire only after the base initializes. Keep consultations under leads because they can be requests awaiting confirmation.
+3. Check the event stream for **Page Viewed**, lead and purchase separately. Choose the desired conversion in the campaign once validated.
+
+[Measurement Pixel](https://developers.openai.com/ads/measurement-pixel) · [Event names and amounts](https://developers.openai.com/ads/supported-events)
+
+Use this tag on all three lead triggers.
 
 ```html
 <script>
@@ -74,7 +108,7 @@ For the three lead triggers use this tag.
 </script>
 ```
 
-For the verified purchase trigger use this tag.
+Use this tag only on **Shop purchase**.
 
 ```html
 <script>
@@ -84,9 +118,48 @@ For the verified purchase trigger use this tag.
 </script>
 ```
 
-## 4. Verify before publishing
+### TikTok
 
-1. Follow [the website release steps](ad-platform-setup.md#website-outcomes) for Studio reporting. The frontend release is required for the new events. The shared server token belongs on the two servers only. Never put it in GTM.
-2. Connect GTM Preview to the public website. Start with consent denied. Confirm that no new conversion tag fires. Grant consent, then check the data layer and Tags Fired for a successful action. Check each destination's diagnostics. Test events can count in reporting. Use test destinations or pause the live conversion tags during QA.
-3. Verify a rejected form, a review-only quote, a cancelled payment and a repeated receipt produce no extra conversions. Check that a private invoice or quote link loads no advertising tags. For an order, compare the verified total and currency to the receipt. A redirect or late settlement may need a return to a public page in the same tab. Closing that tab first can lose the event.
-4. Use **Submit > Publish** after the checks pass. Keep email clicks out of bidding goals. Compare each platform separately. The same sale can be attributed by more than one platform.
+1. In **Events Manager > Web**, select the account's pixel or connect a web data source. Choose GTM setup. Configure one TikTok base pixel on **Base pixels**. Check for an automatic page view.
+2. Use TikTok event tags for `Lead` and `Purchase` with the lead and sale triggers. Include value and currency only on purchases. Map the event ID where available.
+3. Check **Test Events**. Avoid parallel legacy `SubmitForm` or `CompletePayment` tags for those same actions.
+
+[TikTok Pixel and GTM](https://ads.tiktok.com/resources/help/article/how-to-set-up-tiktok-pixel-in-google-tag-manager) · [Updated event names](https://ads.tiktok.com/resources/help/article/how-to-adopt-tiktoks-updated-standard-events)
+
+### Pinterest
+
+1. In **Business > Conversions**, select the Pinterest tag ID and GTM connection. Configure the Pinterest base tag on **Base pixels**. Confirm one page visit.
+2. Add `Lead` and `Checkout` tags. Pinterest Checkout means completed payment. Use **Shop purchase**, mapping order ID, value and currency.
+3. Verify the events in **Event history** or Pinterest Tag Helper.
+
+[Pinterest GTM setup](https://help.pinterest.com/en-gb/business/article/google-tag-manager-and-pinterest-tag) · [Event definitions](https://help.pinterest.com/en/business/article/track-conversions-with-pinterest-tag)
+
+### X
+
+1. In **X Ads > Tools > Events Manager**, select or create the X Pixel. Install its base code in GTM on **Base pixels**.
+2. Create lead and purchase events in X. Paste each generated event ID or snippet into its own GTM event tag. Fire after the base on the matching success trigger. Pass purchase amount and currency when supported.
+3. Check **X Pixel Helper** and the event status in Events Manager.
+
+[X website conversions](https://business.x.com/en/advertising/campaign-types/website-conversions) · [Pixel Helper](https://business.x.com/en/help/troubleshooting/faqs-about-pixels)
+
+### Microsoft Advertising
+
+1. In **Conversions > UET tags**, select the site's UET tag ID. Use the Microsoft Advertising UET tag in GTM to send one page load on **Base pixels**.
+2. Create an event conversion goal per action and a matching UET custom event tag. Use the exact website event name as the event action on both sides, for example `tudelu_plan_quote`. Match the corresponding trigger.
+3. For the purchase goal choose variable revenue and map `{{value}}` to revenue and `{{currency}}` to currency. Check with UET Tag Helper and the goal status.
+
+[UET installation](https://help.ads.microsoft.com/apex/index/3/en/56688) · [Variable revenue](https://help.ads.microsoft.com/apex/index/3/en/56687)
+
+## 5. Coordinate release and verification
+
+1. Prepare the consent manager and chosen destinations in the draft. Review **Workspace Changes** and keep a rollback version. Do not import another container or enable automatic publishing by an integration.
+2. Follow the [Studio release steps](ad-platform-setup.md#release-setup) for the server token and reporting. The website release must include the new container before GTM Preview can test the new events on the public domain. Coordinate Preview and publication with deployment to minimize the gap. The owner handles release.
+3. Use **Preview** and connect to the final public URL. Test with vendor test modes or test destinations. Preview can still send real conversion events. Check that only GTM-TZN3BPFQ loads, denied choices suppress ad pixels, both grants send one landing, repeated consent sends no duplicate, and withdrawal blocks later outcomes.
+4. Check one accepted inquiry, quote, consultation and verified test sale. Inspect values and transaction IDs in both GTM and the platform. Failed forms, upload-only quotes, cancelled payments and repeat receipts must produce no additional conversions. Check private links with synthetic tokens only. A late payment may need a return to a public page in the same tab before the event can be verified.
+5. After validation, remove test IDs, review all changes and use **Submit > Publish**. Confirm live receipt in each destination before moving campaign goals. Recheck a real tagged landing and the correct report dates. If measurement breaks, inspect the container version and website release together.
+
+## How the numbers relate to Studio
+
+Studio imports ad clicks from platform reports. Reddit and ChatGPT currently supply total clicks to Studio without a separate website-click breakdown. A pixel measures arrivals and later actions. It cannot recreate a missing click breakdown. The same purchase can receive credit from several advertisers.
+
+Eligible website actions can reach GTM without Studio attribution. For a post or paid creative to receive credit in Studio, preserve its `td_post` or Studio campaign parameters and complete the server setup. An email link click is only intent. Confirm a received email with the subject reference under **Studio > Analytics > Confirm a received email**.
