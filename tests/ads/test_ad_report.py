@@ -129,6 +129,30 @@ def test_ad_report_page_shows_charts_and_tables_and_prints(db, settings, promote
     assert 'formaction="/admin/ads" name="tab" value="report"' in downloads
 
 
+def test_campaign_table_separates_total_ad_clicks_from_website_clicks(db, settings):
+    yesterday = now().date() - timedelta(days=1)
+    for platform, account, remote, clicks, website in (
+        ("reddit", "a2_a", "105", 57, None),
+        ("chatgpt", "adacct_a", "cmpn_a", 1, None),
+        ("linkedin", "123", "456", 44, 0),
+    ):
+        line = register(db, LineInput(campaign_ids=[], platform=platform, account=account, report_id=remote,
+                                      budget_id=remote, daily_cents=1000, currency="USD"), "admin")
+        db.flush()
+        replace_days(db, line, yesterday, yesterday, [
+            dict(day=yesterday, spend=1000, impressions=2000, clicks=clicks, conversions=0, website_clicks=website)
+        ])
+    db.commit()
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/admin/ads", params={"tab": "campaigns"}).text
+    networks = page.split('id="ads-networks"', 1)[1].split("</section>", 1)[0]
+    assert "Not reported<small>57 total ad clicks</small>" in networks
+    assert "Not reported<small>1 total ad click</small>" in networks
+    assert "44 total ad clicks" not in networks
+    assert "of 44 clicks in all" in networks
+    assert "Website tags measure visits and conversions separately" in networks
+
+
 def test_line_alerts_watch_the_website_click_rate(db):
     day = date(2026, 12, 9)
 

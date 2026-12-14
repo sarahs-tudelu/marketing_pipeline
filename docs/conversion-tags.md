@@ -1,6 +1,18 @@
 # Set up Tudelu website conversions
 
-Use the public website container **GTM-KF7R9678**. The site already loads Google Ads **AW-693480068**, LinkedIn Insight partner **10548204**, and another GTM container **GTM-5FRTR999**. Both containers see the same data layer. Check both for existing conversion tags before adding any. Keep one tag per destination and action. Never install a second base pixel for the same account.
+Use [**GTM-TZN3BPFQ**](https://tagmanager.google.com/#/container/accounts/6406209871/containers/287623457/workspaces/2/tags) for the new tags after [the website change](https://github.com/tudelu-system/tudelu-frontend/pull/3505) is deployed. The public website shares one data layer with **GTM-5FRTR999** and **GTM-KF7R9678**. The latter is also accessible from Tudelu's Google Ads Data Manager. Check existing Google destinations **AW-693480068** and **AW-18612100152** and LinkedIn Insight partner **10548204** before adding any tags. Install each base pixel once and send each event once per destination.
+
+## Check ad clicks and website visits separately
+
+Studio imports **Website clicks** from ad reports. For Reddit and ChatGPT, the current integrations import total ad clicks without a separate website click field. The campaign table shows those totals for context. A missing breakdown does not establish whether a website tag works. A click can happen even if the page never loads.
+
+To measure arrivals, configure the relevant website pixels in the container. Installing an empty container sends no platform events.
+
+1. Check the live website in GTM Preview after release. Use the consent settings below. Limit page events to eligible public pages on `tudelu.com` and `www.tudelu.com`. The site redirects www to the bare domain. For URL rules such as `/design/studio/new`, match the final hostname and path. Avoid sending query strings as custom event fields.
+2. For [ChatGPT Ads](https://ads.openai.com/settings/conversions), select the existing **Tudelu website clicks** source. Install its [Web Pixel](https://developers.openai.com/ads/measurement-pixel) and initialize it before the event tag. On a consented landing page send `oaiq("measure", "page_viewed", {type: "contents"})` once. Verify **Page Viewed** in the event stream. Keep `oppref` intact on landing. Page views are separate from leads and sales.
+3. In Reddit Events Manager, finish **Set up your pixel** with the Google Tag Manager option. Use the account's pixel, enable PageVisit once and check Event testing. For Meta, first confirm the website dataset and ad account in Events Manager, then check the Pixel's PageView event in Test Events. Avoid creating a duplicate dataset if one is already managed by a different business.
+4. For LinkedIn, check **Signals manager > Insight Tag** for recent data, then check each conversion's associated ad sets. For other platforms, use the matching web pixel from the accounts below and verify receipt in that platform's diagnostics.
+5. Test both denial and consent. If consent arrives after page load, use the consent manager's update event to fire eligible tags once. Check that refreshing consent cannot send the same page event twice. Publish the verified workspace version and confirm that the live container includes the tags.
 
 ## 1. Choose the events
 
@@ -20,7 +32,7 @@ Do not also count `accepted_lead`, `contact_submit`, `lead_submit`, a thank-you 
 
 1. In **Variables > New > Data Layer Variable**, create version 2 variables named `event_id`, `transaction_id`, `value`, `amount_cents`, and `currency`. Use the same spelling for each Data Layer Variable Name. The two IDs are opaque. Map the one the platform requests. Reuse the same event ID if you add a server event for that action later.
 2. Only purchase tags use money. A $129.95 sale has `value` 129.95, `amount_cents` 12995 and `currency` USD. The total includes other items in a mixed cart. Use dollars unless the destination requires cents. Never forward contact text, customer information, full page URLs with private queries, drawings, or authentication parameters as event fields.
-3. Configure the site's consent manager to default to denied, set GTM consent before advertising tags run, and update it when the visitor changes choices. Require both `ad_storage` and `ad_user_data` plus any vendor-specific consent on new advertising tags. Do not assume the existing base scripts already enforce those choices. Check both containers and any scripts outside GTM.
+3. Configure the site's consent manager to default to denied, set GTM consent before advertising tags run, and update it when the visitor changes choices. Require both `ad_storage` and `ad_user_data` plus any vendor-specific consent on new advertising tags. Do not assume the existing base scripts already enforce those choices. Check all containers and any scripts outside GTM.
 4. The website has a separate consent callback. Your consent manager must call it with the **actual current decisions** when the site reports `tudelu:lead-ads-ready`, on initialization if already available, and again for every change, including withdrawal. Setting Google consent alone does not call this function. Wire this example to the consent manager's real decision fields. Do not hard-code a grant.
 
 ```js

@@ -67,7 +67,7 @@
 
 <section id="ads-report-performance" aria-labelledby="ads-report-performance-title">
   <div class="section-head"><h2 id="ads-report-performance-title">How the ads did</h2></div>
-  <p class="ads-lead">Website clicks are clicks that opened the website, and they're how Studio measures how well an ad does: Tudelu's campaigns on every platform are set up for them. Clicks count every kind of click on an ad, such as a like, a comment or opening the profile, so they're shown only for context.</p>
+  <p class="ads-lead">Studio uses each ad platform's website click figures to compare performance. An ad click can be counted before the page loads. Check the website's analytics for visits and each platform's event manager for conversions.</p>
   {% if rp.platforms %}
   <div class="chart-grid">
     <div class="report-bars"><h3>Website clicks by platform</h3>
@@ -116,7 +116,7 @@
 <section id="ads-report-notes" aria-labelledby="ads-report-notes-title">
   <h2 id="ads-report-notes-title">About these figures</h2>
   <ul class="ads-list">
-    <li><b>Website clicks</b> are counted by each platform the moment someone opens the website from an ad: outbound clicks on Facebook and Instagram, landing page clicks on LinkedIn, link clicks on X, outbound clicks on Pinterest, clicks on TikTok and Microsoft ads, and clicks on Google and YouTube ads other than calls and directions. Reddit and ChatGPT don't report them. <a href="/admin/ads?tab=guide#ads-clicks">More about each platform</a>.</li>
+    <li><b>Website clicks</b> are counted by each platform the moment someone opens the website from an ad: outbound clicks on Facebook and Instagram, landing page clicks on LinkedIn, link clicks on X, outbound clicks on Pinterest, clicks on TikTok and Microsoft ads, and clicks on Google and YouTube ads other than calls and directions. Studio imports total ad clicks for Reddit and ChatGPT and leaves the separate website count unreported. Installing a pixel affects website measurement, which is separate from these ad reports. <a href="/admin/ads?tab=guide#ads-clicks">More about each platform</a>.</li>
     <li><b>Spend</b>, impressions, clicks and qualified leads by platform add up the registered advertising lines, as on Overview and Ad campaigns. The ads and their results come from every ad in the connected ad accounts, as on Promotions{% if h.outside_spend %}: a further {{ money(h.outside_spend) }} went to ads outside the registered lines{% endif %}.</li>
     <li><b>Qualified leads</b> are Tudelu CRM leads Sales counts as qualified, attributed by the ads' tracking links and counted on the date of the paid touch.{% if rp.crm_through %} The CRM is imported through {{ day(rp.crm_through) }}{% if rp.crm_through < rp.end %}, so later days aren't counted yet{% endif %}.{% endif %} Leads touched in the last {{ p.lag_days }} days may still qualify.</li>
     {% if h.failed or h.behind %}<li><b>Some ad accounts aren't read through {{ day(rp.end) }}</b>, so their ads' figures may be incomplete. <a href="/admin/ads?tab=promotions#ads-missing">See which</a>.</li>{% endif %}

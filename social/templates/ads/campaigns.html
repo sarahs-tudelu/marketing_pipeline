@@ -8,7 +8,7 @@
 {% macro line_state(line) %}{{ line.pool|title }}{% if line.deleted_at %} · Deleted from Studio{% elif not line.active %} · Paused{% endif %}{% endmacro %}
 {% macro count(value) %}{{ value|chart_value('count') }}{% endmacro %}
 {# Website clicks measure how well ads do; clicks of every kind stay as context. #}
-{% macro website_cells(r) %}{% if r.website_clicks is none %}<td class="num muted">Not reported</td><td class="num muted">—</td>{% else %}<td class="num">{{ r.website_clicks|compact }}<small>{{ pct(r.website_click_rate, 2) }} of impressions</small><small>of {{ r.clicks|compact }} clicks in all</small></td><td class="num">{{ money(r.cost_per_website_click) if r.website_clicks else 'None yet' }}</td>{% endif %}{% endmacro %}
+{% macro website_cells(r) %}{% if r.website_clicks is none %}<td class="num muted">Not reported{% if r.clicks %}<small>{{ "{:,}".format(r.clicks) }} total ad click{{ 's' if r.clicks != 1 }}</small>{% endif %}</td><td class="num muted">—</td>{% else %}<td class="num">{{ r.website_clicks|compact }}<small>{{ pct(r.website_click_rate, 2) }} of impressions</small><small>of {{ r.clicks|compact }} clicks in all</small></td><td class="num">{{ money(r.cost_per_website_click) if r.website_clicks else 'None yet' }}</td>{% endif %}{% endmacro %}
 {% macro website_cell(r) %}{% if r.website_clicks is none %}<td class="num muted">Not reported</td>{% else %}<td class="num">{{ r.website_clicks|compact }}<small>{{ (money(r.cost_per_website_click) ~ ' each') if r.website_clicks else 'None yet' }}</small><small>{{ pct(r.website_click_rate, 2) }} of impressions</small></td>{% endif %}{% endmacro %}
 {% macro lead_cells(r) %}{% if d.crm_through %}<td class="num">{{ r.leads }}<small>of {{ r.crm_leads }} CRM lead{{ 's' if r.crm_leads != 1 }}</small></td><td class="num">{{ money(r.cpl) }}</td>{% else %}<td colspan="2" class="muted">Awaiting CRM import</td>{% endif %}{% endmacro %}
 <div class="dash-toolbar">
@@ -77,7 +77,11 @@
   <p class="ads-lead">Last {{ period_name }}, every advertising line on each network. Website clicks show how well each network's ads bring people to the website. A network whose share of qualified leads is larger than its share of spend brings in leads more cheaply than average.</p>
   {% if ins.networks %}<div class="ads-table"><table class="usage-table network-table"><thead><tr><th>Network</th><th class="num">Spend</th><th>Share of spend</th><th class="num">Website clicks</th><th class="num">Cost per website click</th><th class="num">Qualified leads</th><th>Share of leads</th><th class="num">Cost per lead</th></tr></thead><tbody>
   {% for n in ins.networks %}<tr><td><span class="network-name"><span class="key k-{{ n.network }}" aria-hidden="true"></span>{{ n.label }}</span></td><td class="num">{{ money(n.spend) }}</td><td><span class="num">{{ pct(n.spend_share) }}</span>{{ charts.share_bar(n.spend_share, n.network) }}</td>{{ website_cells(n) }}<td class="num">{{ n.leads }}</td><td><span class="num">{{ pct(n.lead_share) }}</span>{{ charts.share_bar(n.lead_share, n.network) }}</td><td class="num">{{ money(n.cpl) if n.cpl is not none else 'No leads yet' }}</td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
+  </tbody></table></div>
+  {% if ins.networks|selectattr("website_clicks", "none")|list %}
+  <p class="muted">"Not reported" means Studio has no separate website click count for that network. Total ad clicks still count toward CTR. Website tags measure visits and conversions separately. <a href="/admin/ads?tab=guide#ads-clicks">How Studio counts clicks</a></p>
+  {% endif %}
+  {% else %}<p class="chart-empty">Networks appear once registered lines report spend.</p>{% endif %}
 </section>
 
 <section id="ads-targeting" aria-labelledby="ads-targeting-title">
