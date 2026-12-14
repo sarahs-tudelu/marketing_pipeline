@@ -233,3 +233,22 @@ The first six are the weekly review's own abilities, so they start on. Everythin
 - With every switch on, an experiment runs from proposal to running ads without a person on Facebook, Instagram, LinkedIn, Google Ads, ChatGPT Ads and Reddit, and its winner is promoted to core lines.
 - Studio moves a winning test line into the core budget on its own only in the Managed rollout and when the line's weekly amount is within the approval threshold. Otherwise choose **Promote to core lines** under **Experiments**.
 - Convention flights, automatic promotion and the **Automatic posts** switch under **Connections** keep their own controls.
+
+## Website outcomes
+
+Use **Analytics** to see the results of both posts and ads. **Ads > Overview** limits the same table to paid placements and uses the ads date range. The table uses the UTC completion date. It records separate actions, so one customer can request a quote and later buy. These counts do not change platform metrics or budget decisions.
+
+### Release setup
+
+1. Include migration `e3170eac189d` in the normal Studio release. Set the same dedicated random `WEBSITE_EVENTS_TOKEN` of at least 32 characters on the Studio web service and the tudelu.com Next.js server. Keep it out of client code, tag managers and URLs. The website server needs HTTPS access to `https://social.tudelu.com/api/website/outcomes` through the regular ingress rules.
+2. Release the website changes for `/api/website-outcomes` and the form, quote and checkout handlers. The consent manager must call `window.tudeluSetLeadAdsConsent` on initialization and changes, including after `tudelu:lead-ads-ready`. Both `adStorage` and `adUserData` must be granted. Revoking either clears the tab's pending data.
+3. Studio adds `td_post=<platform>.<post UUID>` to supported published Tudelu links. For a manually placed link, copy **Website link for this post** from the published post. Existing posts are unchanged. Studio's paid destinations use `utm_source=<platform>&utm_medium=paid_social&utm_campaign=<line UUID>&utm_content=<creative UUID>`. Preserve the query on redirects. Paid tags take priority. A boost that reuses only the original post URL can be attributed only to that post.
+4. Verify with a consented tagged visit. Complete the action and check the matching report period. Replaying a successful receipt should leave its count unchanged. Check that a failed form, incomplete quote, cancelled payment and an untagged new tab produce no new results.
+
+### What counts
+
+- The website associates the latest eligible link with completed actions for up to 30 days in the same browser tab. A tagged visit is evidence of a link being opened. A shared URL can also be opened by another person. Studio does not match users across devices.
+- Count a plan quote after an issued receipt matches a plan-derived project group. Exclude review-only requests. Count a project inquiry after a successful contact receipt and a consultation after a saved booking or accepted time request. These are website success signals.
+- A click on the team's email link opens a draft with a reference. When the message arrives, use **Analytics > Confirm a received email** and enter just the UUID after **Tudelu ref**. Confirmation time is the recorded time. Each reference works once. Unreferenced messages cannot be matched.
+- Count a storefront order containing a Shop Designs item once the customer order API confirms full payment in USD. Revenue is the entire order total, including other items. A payment that redirects away or settles later can be recovered on a subsequent consented visit in that tab. Closing the tab before verification can lose that result. Refunds after recording do not automatically adjust totals.
+- Studio stores a receipt digest, visit ID, source, timestamps and any paid total. The site never sends form text, customer details, drawings, payment tokens or private URLs to Studio.

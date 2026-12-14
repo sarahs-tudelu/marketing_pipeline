@@ -101,6 +101,20 @@ class AdLead(Base):
     creative_id: Mapped[str | None] = mapped_column(String(36))
 
 
+class WebsiteOutcome(Base):
+    """A consented visit and a single receipt from tudelu.com, independent of platform totals."""
+
+    __tablename__ = "website_outcomes"
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    receipt: Mapped[str] = mapped_column(String(64), primary_key=True)
+    click_id: Mapped[str] = mapped_column(String(36), index=True)
+    clicked_at: Mapped[datetime]
+    completed_at: Mapped[datetime] = mapped_column(index=True)
+    post_id: Mapped[str] = mapped_column(ForeignKey("posts.id"))
+    creative_id: Mapped[str | None] = mapped_column(ForeignKey("ad_creatives.id"))
+    amount_cents: Mapped[int | None]
+
+
 class AdDecision(Base):
     __tablename__ = "ad_decisions"
     __table_args__ = (UniqueConstraint("week", "line_id"),)

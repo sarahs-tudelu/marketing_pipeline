@@ -2,7 +2,7 @@ import hashlib
 import math
 import re
 from datetime import timedelta
-from urllib.parse import urljoin
+from urllib.parse import unquote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from sqlalchemy import func, select
@@ -45,6 +45,26 @@ URL_RE = re.compile(r"https?://[^\s<>]+")
 TESTIMONIAL_RE = re.compile(
     r"testimonial|review|customer\s+(?:says|said|loves)|[\u201c\u201d\"]|\b[1-5][ -]star\b", re.I
 )
+
+
+def post_link(post, url):
+    """Decorate the reviewed website URL only. Paid tags on a boosted post take precedence."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if parts.scheme != "https" or parts.netloc.lower() not in {"tudelu.com", "www.tudelu.com"}:
+        return url
+    # Keep the original encoding of unrelated parameters, including signed page filters.
+    params = [v for v in parts.query.split("&") if v and unquote_plus(v.partition("=")[0]) != "td_post"]
+    params.append(urlencode({"td_post": f"{post.platform}.{post.id}"}))
+    return urlunsplit(parts._replace(query="&".join(params)))
+
+
+def delivery_caption(post, caption):
+    if post.ad_only or not post.id or post.platform == "tiktok":
+        return caption
+    return URL_RE.sub(lambda match: post_link(post, match.group()), caption)
 
 
 def weighted_length(text, platform):
@@ -251,7 +271,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     check("media_urls", media_urls)
 
     def length():
-        size = weighted_length(post.caption, post.platform)
+        size = weighted_length(delivery_caption(post, post.caption), post.platform)
         if not post.ad_only:
             return size <= profile.max_length, {"length": size, "limit": profile.max_length}
         # Ad text has its own limits where the ad format is shorter, and a headline only where the
@@ -265,7 +285,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     check("length", length)
     if profile.title_length and not post.ad_only:
         # The video's title is the caption's first paragraph.
-        check("title", lambda: (not (reasons := title_problems(post.caption, profile.title_length)),
+        check("title", lambda: (not (reasons := title_problems(delivery_caption(post, post.caption), profile.title_length)),
                                 {"reasons": reasons, "limit": profile.title_length}))
     if post.ad_only and post.platform in PAID_ONLY:
         check("console_ad_format", lambda: (not (errors := console.format_errors(post, facts, assets)), {"errors": errors}))

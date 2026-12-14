@@ -72,6 +72,7 @@ For DigitalOcean, the ignored `.env` is generated from `deploy/droplet.env.examp
 | `ADS_PREDICTHQ_TOKEN` | `(unset secret)` | Related configuration in the group above. |
 | `ADS_CRM_FEED_URL` | `(unset)` | Related configuration in the group above. |
 | `ADS_CRM_FEED_TOKEN` | `(unset secret)` | Related configuration in the group above. |
+| `WEBSITE_EVENTS_TOKEN` | `(unset secret)` | Shared with the tudelu.com server to authenticate website outcomes. Use a dedicated random value of at least 32 characters. |
 | `ADS_AGENT_MODEL` | `"claude-opus-5-5"` | Related configuration in the group above. |
 | `ADS_WEB_DOMAINS` | `"constructiondive.com,agc.org,aia.org"` | Related configuration in the group above. |
 | `ADS_OFFICIAL_SOURCES` | `"{}"` | Related configuration in the group above. |

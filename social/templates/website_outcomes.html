@@ -1,0 +1,42 @@
+{% macro amounts(row) %}
+  <td class="num">{{ row.plan_quote }}</td>
+  <td class="num">{{ row.project_inquiry }}</td>
+  <td class="num">{{ row.consultation }}</td>
+  <td class="num">{{ row.email }}</td>
+  <td class="num">{{ row.shop_purchase }}</td>
+  <td class="num">${{ "{:,.2f}".format(row.amount_cents / 100) }}</td>
+  <td class="num">{{ row.email_click }}</td>
+{% endmacro %}
+<section id="website-outcomes" aria-labelledby="website-title">
+  <h2 id="website-title">What visitors did on tudelu.com</h2>
+  <p>Actions completed {{ website.start }} to {{ website.end }} UTC after a tracked {{ 'ad' if view == 'ads' else 'post or ad' }} click. Email clicks count attempts to open a mail app separately from received emails.</p>
+  {% if settings.website_events_token.get_secret_value()|length < 32 %}
+    <p class="muted">Website reporting is off. Configure WEBSITE_EVENTS_TOKEN on both services to receive new results.</p>
+  {% endif %}
+  {% if view == 'analytics' and not request.state.editor %}
+    <details>
+      <summary>Confirm a received email</summary>
+      <form method="post" action="/forms/website/confirm-email">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Paste just the code after "Tudelu ref" in the received email subject
+          <input name="reference" required maxlength="36" minlength="36" autocomplete="off">
+        </label>
+        <button type="submit">Confirm receipt</button>
+      </form>
+    </details>
+  {% endif %}
+  {% if website.rows %}
+    <div class="table-scroll"><table class="usage-table">
+      <thead><tr><th>Source</th><th class="num">Plan quotes</th><th class="num">Project inquiries</th>
+        <th class="num">Consultations</th><th class="num">Emails received</th><th class="num">Shop Designs orders</th>
+        <th class="num">Sales (USD)</th><th class="num">Email clicks</th></tr></thead>
+      <tbody>{% for row in website.rows %}
+        <tr><td><a href="/posts/{{ row.post.id }}">{{ row.post.campaign }}</a>
+          <small>{{ row.platform|ad_platform }} &middot; {% if row.creative %}Ad {{ row.creative.remote_id }}{% else %}Post {{ row.post.remote_id }}{% endif %}
+          {% if row.source_id %} &middot; <a href="/posts/{{ row.source_id }}">Source post</a>{% endif %}</small></td>
+          {{ amounts(row) }}</tr>
+      {% endfor %}</tbody>
+      <tfoot><tr><th>Total</th>{{ amounts(website.totals) }}</tr></tfoot>
+    </table></div>
+  {% else %}<p class="muted">No website actions recorded for this period.</p>{% endif %}
+</section>

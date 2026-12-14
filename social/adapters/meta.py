@@ -66,7 +66,7 @@ class Instagram(BaseAdapter):
             if len(assets) > 1:
                 payload["is_carousel_item"] = True
             else:
-                payload.update(caption=self.post.caption, is_ai_generated=self.post.ai_disclosure)
+                payload.update(caption=self.caption, is_ai_generated=self.post.ai_disclosure)
             result, _ = self.request(
                 f"container-{i}",
                 "POST",
@@ -96,7 +96,7 @@ class Instagram(BaseAdapter):
                 json={
                     "media_type": "CAROUSEL",
                     "children": ",".join(containers),
-                    "caption": self.post.caption,
+                    "caption": self.caption,
                     "is_ai_generated": self.post.ai_disclosure,
                 },
                 fake={"id": f"dry-carousel-{self.post.id}"},
@@ -177,7 +177,7 @@ class Facebook(BaseAdapter):
                 "publish",
                 "POST",
                 f"{self.base}/{target}/photos",
-                json={"url": url, "message": self.post.caption, "published": True},
+                json={"url": url, "message": self.caption, "published": True},
                 fake={"id": "dry-photo", "post_id": f"dry-facebook-{self.post.id}"},
                 irreversible=True,
             )
@@ -241,7 +241,7 @@ class Facebook(BaseAdapter):
                 "video_id": video_id,
                 "upload_phase": "finish",
                 "video_state": "PUBLISHED",
-                "description": self.post.caption,
+                "description": self.caption,
                 "is_ai_generated": "true" if self.post.ai_disclosure else "false",
             },
             fake={"success": True},

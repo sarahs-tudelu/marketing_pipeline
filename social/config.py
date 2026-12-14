@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     ads_predicthq_token: SecretStr = SecretStr("")
     ads_crm_feed_url: str = ""
     ads_crm_feed_token: SecretStr = SecretStr("")
+    website_events_token: SecretStr = SecretStr("")
     ads_agent_model: str = "claude-opus-5-5"
     ads_web_domains: str = "constructiondive.com,agc.org,aia.org"
     ads_official_sources: str = "{}"  # Terms-reviewed official URL to source owner.

@@ -52,11 +52,11 @@ class Pinterest(BaseAdapter):
             media_source = {"source_type": "image_url", "url": url}
         body = {
             "board_id": self.s.pinterest_board_id or "DRY_BOARD",
-            "description": self.post.caption,
+            "description": self.caption,
             "media_source": media_source,
         }
         # The Pin opens the first approved link in the caption; the gate already checked it.
-        if links := URL_RE.findall(self.post.caption):
+        if links := URL_RE.findall(self.caption):
             body["link"] = links[0]
         result, headers = self.request(
             "publish",

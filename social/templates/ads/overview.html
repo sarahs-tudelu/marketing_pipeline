@@ -38,6 +38,8 @@
   {% endfor %}
 </div>
 
+{% include "website_outcomes.html" %}
+
 <section id="ads-performance" aria-labelledby="ads-performance-title">
   <div class="section-head"><div><h2 id="ads-performance-title">Performance by platform</h2>
     <details class="inline-help"><summary>Reading this chart</summary><p>One line for each ad platform, from every advertising line on it: core, testing and event lines together. Choose the figure to compare above the chart. Point at the chart, or select it and use the arrow keys, to read each day; <b>Show as table</b> lists every value. Rates and costs are 7-day rolling: each day covers the 7 days ending on it. <b>Website clicks</b> are clicks that opened the website, as each platform records them, and they're how Studio measures how well ads do; a gap means the platform didn't report them that day. <b>Clicks</b> count every kind of click on an ad, such as a like, a comment, opening the profile or the website. See <a href="/admin/ads?tab=guide#ads-clicks">what each platform counts</a>. Leads touched in the last {{ p.lag_days }} days may still reach a qualified stage in the CRM, so those days are shaded and read low until they mature. Results for each promoted post are on <a href="/admin/ads?tab=promotions#ads-content">Promotions</a>.</p></details></div></div>

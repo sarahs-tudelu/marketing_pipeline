@@ -7,6 +7,7 @@ import httpx
 from sqlalchemy import select
 
 from ..models import RequestRecord
+from ..publishing.gate import URL_RE, delivery_caption
 from .base import PublishError
 
 
@@ -61,6 +62,8 @@ def change(selected, post, action, caption):
     headers = selected.headers()
     deleting = action == "delete"
     method, payload = "DELETE" if deleting else "POST", None
+    if not deleting:
+        caption = delivery_caption(post, caption)
     if kind in {"page_post", "video"}:
         if not deleting:
             payload = {"description" if kind == "video" else "message": caption}
@@ -73,6 +76,8 @@ def change(selected, post, action, caption):
         url = selected.base + "/pins/" + remote
         if not deleting:
             method, payload = "PATCH", {"description": caption}
+            if links := URL_RE.findall(caption):
+                payload["link"] = links[0]
     elif kind == "x":
         url = selected.base + "/tweets"
         if deleting:

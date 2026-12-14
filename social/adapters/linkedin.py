@@ -137,7 +137,7 @@ class LinkedIn(BaseAdapter):
             f"{self.base}/posts",
             json={
                 "author": self.owner,
-                "commentary": self.post.caption,
+                "commentary": self.caption,
                 "visibility": "PUBLIC",
                 "distribution": {
                     "feedDistribution": "MAIN_FEED",

@@ -8,6 +8,9 @@
 {%- endmacro %}
 <section id="manage-publication" aria-labelledby="manage-title">
   <h2 id="manage-title">Manage published post</h2>
+  {% if tracked_link %}<details><summary>Website link for this post</summary>
+    <label>Use this link when adding a website destination on {{ platform }}<input readonly value="{{ tracked_link }}"></label>
+  </details>{% endif %}
   {% if error_message and manage_open %}<div class="banner danger-bg" role="alert">{{ error_message }}</div>{% endif %}
   {% if post.dry_run %}<p class="muted">This is a simulated post. Changes apply only in Studio.</p>
   {% elif post.live_url %}<p><a href="{{ post.live_url }}" target="_blank" rel="noopener noreferrer">Open the original on {{ platform }}</a></p>{% endif %}

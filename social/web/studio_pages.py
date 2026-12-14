@@ -25,6 +25,7 @@ from social.assets.rights import RIGHTS, rights_label
 from social.publishing.availability import LABELS
 from social.publishing.delivery_privacy import requires_simulation
 from social.publishing.retries import block_reason, original_post
+from social.reporting import website
 from social.reporting.analytics import dashboard as performance_dashboard
 from social.reporting.analytics import report
 from social.reporting.usage import dashboard as usage_dashboard
@@ -65,6 +66,7 @@ from ..models import (
     Transition,
 )
 from ..publishing import caption_editing, published, reposts
+from ..publishing.gate import URL_RE, post_link
 from ..storage import load_assets
 from .post_views import published_groups
 
@@ -146,6 +148,11 @@ def post_context(db, settings, post, *, editor):
         context.update(published.context(db, settings, post))
         context["availability"] = db.get(PostAvailability, post.id)
         if not post.dry_run:
+            links = URL_RE.findall(post.caption)
+            destination = links[0] if links else "https://tudelu.com/"
+            tagged = post_link(post, destination)
+            if tagged != destination:
+                context["tracked_link"] = tagged
             context["repost_existing"] = reposts.existing(db, post)
             context["availability_history"] = db.scalars(
                 select(AvailabilityCheck)
@@ -318,6 +325,9 @@ def page_context(
             line=request.query_params.get("line"), filters=request.query_params,
         )
         context["ads_queue"] = context["ads"]["queue"]
+        if tab == "overview":
+            period = context["ads"]["insights"]
+            context["website"] = website.report(db, period["start"], period["end"], paid=True)
         if tab == "activity":
             context["alerts"] = recent_alerts(db, paid=True)
         if request.query_params.get("crm_stages") == "1":
@@ -462,6 +472,8 @@ def page_context(
         days = request.query_params.get("days", "")
         context["analytics"] = report(db, settings)
         context["performance"] = performance_dashboard(db, int(days) if days.isdigit() else 30)
+        period = context["performance"]
+        context["website"] = website.report(db, period["start"], period["end"])
     elif view == "usage":
         days = request.query_params.get("days", "30")
         context["usage"] = usage_dashboard(db, settings, int(days) if days.isdigit() else 30)

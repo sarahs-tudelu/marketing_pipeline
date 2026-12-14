@@ -45,7 +45,7 @@ class YouTube(BaseAdapter):
 
         asset = self.assets()[0]
         data = self.store.read(asset.storage_key)
-        title, description = title_and_body(self.post.caption)
+        title, description = title_and_body(self.caption)
         snippet = {"title": title, "description": description}
         if self.s.youtube_category_id:
             snippet["categoryId"] = self.s.youtube_category_id

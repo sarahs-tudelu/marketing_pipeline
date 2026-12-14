@@ -78,7 +78,7 @@ class X(BaseAdapter):
             "POST",
             f"{self.base}/tweets",
             json={
-                "text": self.post.caption,
+                "text": self.caption,
                 "media": {"media_ids": ids},
                 "made_with_ai": self.post.ai_disclosure,
             },

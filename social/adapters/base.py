@@ -10,7 +10,7 @@ import httpx
 from sqlalchemy import select
 
 from social.publishing.delivery_privacy import requires_simulation
-from social.publishing.gate import check_disclosure, media_errors, weighted_length
+from social.publishing.gate import check_disclosure, delivery_caption, media_errors, weighted_length
 
 from ..config import profiles
 from ..connections import account_connected
@@ -147,11 +147,15 @@ class BaseAdapter:
     def assets(self):
         return load_assets(self.db, self.post.asset_ids)
 
+    @property
+    def caption(self):
+        return delivery_caption(self.post, self.post.caption)
+
     def validate_payload(self, post):
         profile = profiles(self.s)[self.platform]
         assets = self.assets()
         errors = media_errors(assets, profile, self.platform)
-        if not post.caption or weighted_length(post.caption, self.platform) > profile.max_length:
+        if not post.caption or weighted_length(self.caption, self.platform) > profile.max_length:
             errors.append("Invalid caption")
         disclosure_ok, disclosure = check_disclosure(post, assets, live=not self.dry, settings=self.s)
         if not disclosure_ok:

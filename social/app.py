@@ -24,6 +24,7 @@ from .monitoring import event, setup_logging
 from .publishing import lifecycle
 from .publishing.lifecycle import PostConflict
 from .publishing.pipeline import bootstrap
+from .reporting import website
 from .reporting.charts import chart_value, spark
 from .reporting.usage import PERIODS as USAGE_PERIODS
 from .reporting.usage import flush as flush_usage
@@ -116,10 +117,15 @@ def create_app(settings=None):
 
     app = FastAPI(title="Tudelu Social Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.settings, app.state.factory = settings, factory
+    app.include_router(website.router)
 
     @app.middleware("http")
     async def auth(request: Request, call_next):
         path = request.url.path
+        if path == website.PATH and request.method == "POST":
+            if not website.authorized(settings, request):
+                return JSONResponse({"detail": "Website authentication required"}, status_code=401)
+            return await call_next(request)
         public_media = path.startswith("/media/") and (
             settings.auth_mode != "crm" or (
                 settings.media_base_url and request.url.hostname == urlsplit(settings.media_base_url).hostname
