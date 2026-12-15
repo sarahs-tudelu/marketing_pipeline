@@ -1,6 +1,7 @@
 """Browser tests for uploading and recovering Studio media."""
 
 import asyncio
+import base64
 import os
 import time
 from urllib.parse import urlsplit
@@ -11,6 +12,103 @@ from itsdangerous import TimestampSigner
 
 from social.app import create_app
 from tests.web.test_studio_ui import serve_studio_request  # noqa: F401
+
+
+def test_drop_tulia_folder_uses_edition_and_keeps_only_direct_media(db, settings, browser_binary, tmp_path):
+    playwright = pytest.importorskip("playwright.async_api")
+    folder = tmp_path / "Widescreen"
+    folder.mkdir()
+    for name in ["01 - Make it a star.mp4", "02 - The hourglass.mp4", "Post copy.txt"]:
+        (folder / name).write_bytes(b"fake file for selection only")
+    (folder / "nested").mkdir()
+    (folder / "nested" / "other.mp4").write_bytes(b"ignore me")
+
+    async def exercise(client):
+        async with playwright.async_playwright() as driver:
+            browser = await driver.chromium.launch(executable_path=browser_binary, headless=True)
+            page = await browser.new_page()
+            await page.route("**/*", lambda route: serve_studio_request(route, client))
+            await page.goto("http://studio.test/admin/assets")
+            session = await page.context.new_cdp_session(page)
+            data = {"items": [], "files": [str(folder)], "dragOperationsMask": 1}
+            for kind in ("dragEnter", "dragOver", "drop"):
+                await session.send("Input.dispatchDragEvent", {"type": kind, "x": 360, "y": 250, "data": data})
+            form = page.locator("form[data-library-upload]")
+            await playwright.expect(form.locator("li")).to_have_count(2)
+            await playwright.expect(form.locator('[name="series_edition"]')).to_have_value("Widescreen")
+            await playwright.expect(form.get_by_label("Usage rights")).to_have_value("")
+            await browser.close()
+
+    with TestClient(create_app(settings), base_url="http://studio.test") as client:
+        asyncio.run(exercise(client))
+
+
+def test_library_drop_many_files_preserves_failed_queue(db, settings, assets, browser_binary, tmp_path):
+    from sqlalchemy import select
+
+    from social.models import Asset
+
+    playwright = pytest.importorskip("playwright.async_api")
+    data = (settings.media_dir / assets[0].storage_key).read_bytes()
+
+    async def exercise(client):
+        async with playwright.async_playwright() as driver:
+            browser = await driver.chromium.launch(executable_path=browser_binary, headless=True)
+            page = await browser.new_page()
+            page.set_default_timeout(5000)
+            errors, requests = [], []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+            async def serve(route):
+                if route.request.method == "POST":
+                    requests.append(route.request.post_data_buffer)
+                await serve_studio_request(route, client)
+
+            async def drop(names):
+                await page.evaluate("""([names, jpeg]) => {
+                    const transfer = new DataTransfer();
+                    const bytes = Uint8Array.from(atob(jpeg), c => c.charCodeAt(0));
+                    for (const name of names) {
+                        const file = new File([name.endsWith('.jpg') ? bytes : 'invalid'], name,
+                                              {type: 'image/jpeg', lastModified: 1});
+                        transfer.items.add(file);
+                    }
+                    for (const type of ['dragover','drop']) {
+                        const event = new DragEvent(type, {dataTransfer: transfer, bubbles: true, cancelable: true});
+                        document.querySelector('#library h2').dispatchEvent(event);
+                        if (!event.defaultPrevented) throw Error('Browser would open the file');
+                    }
+                }""", [names, base64.b64encode(data).decode()])
+
+            await page.route("**/*", serve)
+            await page.goto("http://studio.test/admin/assets")
+            form = page.locator("form[data-library-upload]")
+            await drop(["first.jpg", "bad.txt"])
+            await drop(["first.jpg", "last.jpg"])
+            await playwright.expect(form.locator("li")).to_have_count(3)
+            assert not requests
+            await form.get_by_label("Usage rights").select_option("public")
+            await form.get_by_label("Owner (optional)").fill("Studio fixtures")
+            await form.get_by_role("button", name="Upload 3 files").click()
+            await playwright.expect(form.get_by_role("alert")).to_contain_text("1 of 3 saved. bad.txt")
+            assert len(requests) == 2
+            await playwright.expect(form.locator("li")).to_have_count(2)
+            await form.get_by_role("button", name="Remove bad.txt").click()
+            await playwright.expect(form.get_by_label("Usage rights")).to_have_value("public")
+            await page.set_viewport_size({"width": 390, "height": 844})
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            await page.screenshot(path=str(tmp_path / "library-drop.png"))
+            await form.get_by_role("button", name="Ingest asset").click()
+            await playwright.expect(page.locator(".library-table")).to_contain_text("last.jpg")
+            assert len(requests) == 3 and all(b"Studio fixtures" in body for body in requests)
+            assert not errors
+            await browser.close()
+
+    with TestClient(create_app(settings), base_url="http://studio.test") as client:
+        asyncio.run(exercise(client))
+    saved = db.scalars(select(Asset).where(Asset.owner == "Studio fixtures")).all()
+    assert sorted(a.original_name for a in saved) == ["first.jpg", "last.jpg"]
+    assert all(a.rights == "public" and a.checksum == assets[0].checksum for a in saved)
 
 
 @pytest.mark.parametrize("session_state", ["missing", "expired", "replaced"])

@@ -436,8 +436,13 @@ def page_context(
             context["asset_form"] = {"ad_only": "on", "mode": "recurring"}
         context["editing_campaign"] = editing_campaign
         if not editing_campaign:
+            from social.studio.series import series_status, series_templates
+
             campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.created_at.desc())).all()
             context["media_campaigns"] = campaigns
+            saved_series = {c.brief["series"]["id"] for c in campaigns if c.brief.get("series")}
+            context["add_series"] = set(series_templates()) - saved_series
+            context["series_status"] = {c.id: series_status(db, c) for c in campaigns if c.brief.get("series")}
             # A deletion, retry or cancellation can clear the worker's saved wait before its next tick.
             context["campaign_errors"] = {
                 c.id: (campaign_wait_reason(db, c)

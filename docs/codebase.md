@@ -5,6 +5,7 @@
 | Working on | Start here |
 | --- | --- |
 | Turning an idea into a campaign or media job | [Studio planning](../social/studio/planning/) interprets the brief and creates jobs. |
+| Daily Tulia episodes and construction videos | [Campaign file](../social/resources/tulia.yaml), [episode matching and construction storyboards](../social/studio/series.py), [series tests](../tests/studio/test_video_series.py) and [library drop tests](../tests/web/test_studio_upload_ui.py). |
 | A queued, interrupted or failed media job | [Media worker](../social/studio/media_studio.py) advances job state. [Rendering](../social/studio/job_render.py) builds the output and attaches it to a draft. |
 | Generated images and video | [Generation](../social/studio/generation/) selects references, reviews scenes and prepares Runway requests. |
 | Editing real footage or repairing one part | [Editing](../social/studio/editing/) contains the edit planner, media assembly, clip replacement and soundtrack changes. |

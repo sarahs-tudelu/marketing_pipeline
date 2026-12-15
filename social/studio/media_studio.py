@@ -80,9 +80,48 @@ def activate_planned_jobs(db, settings):
             activated.update(destinations)
 
 
-def replenish_campaigns(db, settings):
+def _queue_batch(db, settings, campaign, brief):
+    """Prepare all destinations and advance the locked campaign in the same transaction."""
     from social.ads.optimization.ideas import direction_current
 
+    from .series import Episode, construction_brief, next_slot, queue_episode
+
+    metadata = {k: campaign.brief[k] for k in ("prompted_by", "prompted_by_label") if k in campaign.brief}
+    series, slot = None, None
+    if campaign.brief.get("series"):
+        series, slot = next_slot(db, campaign, brief)
+        if not slot:
+            campaign.enabled = False
+            return
+        metadata["series_id"] = series.id
+
+    if isinstance(slot, Episode):
+        queue_episode(db, settings, campaign, brief, series, slot, metadata)
+        if campaign.sequence + 1 == len(series.episodes):
+            campaign.enabled = False
+    else:
+        if slot:
+            brief = construction_brief(series, brief, slot)
+            # The storyboard already sets the subject and location. A random use case
+            # or a direction for a finished installation would conflict with its stages.
+            metadata.update(
+                construction_study=slot.title, concept="construction", use_case=slot.setting,
+                direction="Show the storyboard stages in order, from the supported frame to the finished design.",
+            )
+        pending = campaign.brief.get("next_trend_direction")
+        if pending:
+            campaign.brief = {k: v for k, v in campaign.brief.items() if k != "next_trend_direction"}
+            if direction_current(pending, now().date()):
+                brief = brief.model_copy(update={"trend_direction": pending["direction"]})
+                campaign.brief = campaign.brief | {"last_trend_direction": pending}
+                metadata["trend_idea"] = pending
+        for job in queue_jobs(db, settings, brief, campaign=campaign, sequence=campaign.sequence):
+            job.brief = job.brief | metadata
+    campaign.sequence += 1
+    campaign.next_run_at = now() + timedelta(hours=brief.interval_hours)
+
+
+def replenish_campaigns(db, settings):
     from ..automation import can_automate
     from ..campaigns import lock_campaign
     from .media_queue import campaign_wait_reason
@@ -118,21 +157,7 @@ def replenish_campaigns(db, settings):
         try:
             # Roll back a partial batch on error while keeping the campaign locked until its status is saved.
             with db.begin_nested():
-                pending = campaign.brief.get("next_trend_direction")
-                apply_direction = pending and direction_current(pending, now().date())
-                if apply_direction:
-                    brief = brief.model_copy(update={"trend_direction": pending["direction"]})
-                jobs = queue_jobs(db, settings, brief, campaign=campaign, sequence=campaign.sequence)
-                if pending:
-                    campaign.brief = {k: v for k, v in campaign.brief.items() if k != "next_trend_direction"}
-                if apply_direction:
-                    campaign.brief = campaign.brief | {"last_trend_direction": pending}
-                    for job in jobs:
-                        job.brief = job.brief | {"trend_idea": pending}
-            for job in jobs:
-                job.brief = job.brief | {k: campaign.brief[k] for k in ("prompted_by", "prompted_by_label") if k in campaign.brief}
-            campaign.sequence += 1
-            campaign.next_run_at = now() + timedelta(hours=brief.interval_hours)
+                _queue_batch(db, settings, campaign, brief)
             campaign.error = ""
             db.commit()
         except WebsiteContextError as exc:

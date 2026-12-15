@@ -182,8 +182,11 @@
         restore(form);
         return;
       }
-      // Only the read-only session request is made with fetch. Submit the action
-      // once, natively, preserving file uploads and normal redirect navigation.
+      if (form === upload && (form.dataset.libraryUpload === "assets" || fileInput.files.length > 1)) {
+        await uploadFiles(form, title, note);
+        return;
+      }
+      // Keep the regular single-file form and other actions on native navigation.
       HTMLFormElement.prototype.submit.call(form);
     } catch {
       if (pending.get(form) !== state) return;
@@ -265,6 +268,162 @@
       ideaFiles.files = event.dataTransfer.files;
       ideaFiles.dispatchEvent(new Event("change", {bubbles: true}));
     });
+  }
+
+  // The library accepts a drop anywhere on the page. Keep a real file input for
+  // keyboard selection and for the existing single-file form without JavaScript.
+  const upload = document.querySelector("form[data-library-upload]");
+  const fileInput = upload?.elements.namedItem("file");
+  const dropArea = upload?.closest("section");
+  const queue = upload?.querySelector("[data-file-queue]");
+  const details = upload?.querySelector("[data-upload-details]");
+  const dropError = upload?.querySelector("[data-drop-error]");
+
+  // Read only the files directly inside one dropped folder. A Tulia export also
+  // has covers and subtitle folders, so never descend through the whole export.
+  async function folderFiles(folder) {
+    const reader = folder.createReader();
+    const entries = [];
+    while (true) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      entries.push(...batch.filter(item => item.isFile && /\.(jpe?g|png|gif|webp|mp4|mov|webm|mp3|wav|m4a|ogg|flac)$/i.test(item.name)));
+    }
+    return Promise.all(entries.map(item => new Promise((resolve, reject) => item.file(resolve, reject))));
+  }
+
+  function showFiles(files) {
+    dropError.hidden = true;
+    const transfer = new DataTransfer();
+    const list = queue.querySelector("ul");
+    list.replaceChildren();
+    files.forEach((file, index) => {
+      transfer.items.add(file);
+      const row = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = file.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "compact-button";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove " + file.name);
+      remove.addEventListener("click", () => showFiles(files.filter((_, i) => i !== index)));
+      row.append(name, remove);
+      list.append(row);
+    });
+    fileInput.files = transfer.files;
+    queue.hidden = files.length === 0;
+    details.hidden = upload.dataset.libraryUpload === "assets" && !files.length;
+    const folder = upload.querySelector("[data-series-folder]");
+    folder.hidden = !files.some(file => /^\d\d - .+\.mp4$/i.test(file.name)) && !folder.querySelector("select").value;
+    queue.querySelector("[data-file-count]").textContent = files.length + (files.length === 1 ? " file selected" : " files selected");
+    upload.querySelector("[data-batch-note]").hidden = files.length < 2;
+    upload.querySelector("button.primary").textContent = files.length > 1 ? "Upload " + files.length + " files" : "Ingest asset";
+  }
+
+  if (fileInput) {
+    fileInput.multiple = true;
+    showFiles([...fileInput.files]);
+    fileInput.addEventListener("change", () => showFiles([...fileInput.files]));
+    const carriesFiles = (event) => event.dataTransfer?.types.includes("Files");
+    document.addEventListener("dragover", (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      const busy = pending.has(upload) || fileInput.disabled;
+      event.dataTransfer.dropEffect = busy ? "none" : "copy";
+      dropArea.classList.toggle("dragging", !busy);
+    });
+    document.addEventListener("dragleave", (event) => {
+      if (!event.relatedTarget) dropArea.classList.remove("dragging");
+    });
+    document.addEventListener("drop", async (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      dropArea.classList.remove("dragging");
+      if (pending.has(upload) || fileInput.disabled) return;
+      dropArea.scrollIntoView({block: "start"});
+      const items = [...event.dataTransfer.items];
+      const folder = items.map(item => item.webkitGetAsEntry?.()).find(entry => entry?.isDirectory);
+      if (folder) {
+        if (items.length !== 1 || fileInput.files.length) {
+          dropError.textContent = "Drop one folder at a time with an empty selection.";
+          dropError.hidden = false;
+          return;
+        }
+        fileInput.disabled = true;
+        try {
+          const files = await folderFiles(folder);
+          if (!files.length) {
+            dropError.textContent = "No media found in this folder. Drop the folder containing the files, such as Posts or Widescreen.";
+            dropError.hidden = false;
+            return;
+          }
+          if (["Posts", "Widescreen"].includes(folder.name) && files.every(file => /^\d\d - .+\.mp4$/i.test(file.name))) {
+            upload.elements.namedItem("series_edition").value = folder.name;
+          }
+          showFiles(files);
+        } catch {
+          dropError.textContent = "Could not read this folder. Select the files inside it instead.";
+          dropError.hidden = false;
+        } finally {
+          fileInput.disabled = false;
+        }
+        return;
+      }
+      if (!event.dataTransfer.files.length) return;
+      const files = [...fileInput.files];
+      for (const file of event.dataTransfer.files) {
+        if (!files.some(f => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified)) files.push(file);
+      }
+      showFiles(files);
+    });
+  }
+
+  // One request per original keeps the request size bounded even for a whole
+  // series. Never retry a write automatically, including after a lost response.
+  async function uploadFiles(form, title, note) {
+    const files = [...fileInput.files];
+    const body = new FormData(form);
+    const inputs = [...form.querySelectorAll("input:enabled,select:enabled")];
+    inputs.forEach(input => { input.disabled = true; });
+    let saved = 0;
+    try {
+      for (const file of files) {
+        title.textContent = "Uploading " + (saved + 1) + " of " + files.length;
+        note.textContent = file.name;
+        if (!file.size || file.size > Number(form.dataset.fileLimit)) {
+          throw new Error("Choose a nonempty file within the upload limit.");
+        }
+        body.set("file", file);
+        const response = await fetch(form.action, {
+          method: "POST", headers: {Accept: "application/json"}, body, redirect: "error",
+        });
+        const result = await response.json();
+        if (!response.ok || !result.id) throw new Error(result.detail || "Upload could not be confirmed.");
+        saved++;
+      }
+      // A fragment-only change would leave the old table and submitted form in place.
+      fileInput.value = "";
+      if (location.pathname === "/admin/assets" && !location.search) {
+        history.replaceState(history.state, "", "#library");
+        location.reload();
+      } else {
+        location.replace("/admin/assets#library");
+      }
+    } catch (error) {
+      const message = document.createElement("p");
+      message.className = "error session-error";
+      message.setAttribute("role", "alert");
+      const reason = error instanceof TypeError || error instanceof SyntaxError
+        ? "Check the library before retrying. The server did not confirm the upload." : error.message;
+      message.textContent = saved + " of " + files.length + " saved. " + files[saved].name + " — " + reason;
+      restore(form);
+      showFiles(files.slice(saved));
+      form.querySelector("[data-form-status]").append(message);
+      message.scrollIntoView({block: "nearest"});
+    } finally {
+      inputs.forEach(input => { input.disabled = false; });
+    }
   }
 
   // Restore controls when the browser brings a submitted page back from its cache.

@@ -1,0 +1,274 @@
+# Import separately from the evergreen campaigns. All episode notes come from
+# the Tulia playlists, Post copy.txt and Widescreen subtitles, never approved facts.
+defaults:
+  operation: video
+  kind: non_promotional
+  platforms: [instagram, facebook, youtube, linkedin]
+  rights: public
+
+campaigns:
+  - campaign: Tulia Mini · Inside the Design Studio
+    product: design_studio
+    interval_hours: 24
+    website: false
+    prompt: >-
+      Take viewers inside the Tudelü Design Studio with Tulia Mini. Start each episode
+      with the design question or screen detail it shows. Invite viewers to consider
+      what they would try next. Keep design studies distinct from installed projects.
+    series:
+      id: tulia-mini
+      widescreen: [linkedin, x]
+      episodes:
+        - file: 01 - Make it a star.mp4
+          product: canopies
+          angle: Follow the outline of a star from above. Which corner did you spot first? Treat this as a shape study that needs engineering review.
+        - file: 02 - The hourglass.mp4
+          product: canopies
+          angle: Compare the narrow waist of the hourglass with the view from a seat below. The spans need engineering review.
+        - file: 03 - Three corners.mp4
+          product: canopies
+          angle: Look past the triangular roof to the water. Where would you sit?
+        - file: 04 - The sawtooth.mp4
+          product: canopies
+          angle: Trace the sawtooth edge from above. This shape study needs engineering review.
+        - file: 05 - A silver zigzag.mp4
+          product: sunshades
+          angle: Pick out the silver zigzag between the straight white blades.
+        - file: 06 - A stepped roof.mp4
+          product: drive_through
+          angle: Look from the lane at how the stepped roof meets the angled posts.
+        - file: 07 - Clip the corners.mp4
+          product: carports
+          angle: Watch the front corners of the carport change from the driveway.
+        - file: 08 - Twelve blades.mp4
+          product: pergolas
+          angle: Follow the alternating light and wood tones down to the shadows on the terrace.
+        - file: 09 - Around the corner.mp4
+          product: canopies
+          angle: Trace the orange line around the inside corner of the building.
+        - file: 10 - Over the water.mp4
+          product: pergolas
+          angle: Look down through the grid over the water, then look back up through it.
+        - file: 11 - From design to PDF.mp4
+          product: canopies
+          angle: Follow the entrance concept into a preliminary drawing set. Where would you look for the hanger plate?
+        - file: 12 - Find the plate.mp4
+          product: canopies
+          angle: Zoom in on the spot where the rod meets the wall.
+        - file: 13 - Count the plates.mp4
+          product: canopies
+          angle: Compare the hanger plates in the drawing with the parts list.
+        - file: 14 - Behind the finish.mp4
+          product: canopies
+          angle: What sits behind the wall finish? Keep the focus on questions for the project engineer.
+        - file: 15 - Start with a photo.mp4
+          product: canopies
+          angle: Which detail would you carry over from the entrance photo, the dark edge or the warm slats?
+        - file: 16 - A foot on each side.mp4
+          product: canopies
+          angle: Watch the edges of the entrance shift as the canopy gets wider.
+        - file: 17 - What would I save.mp4
+          product: canopies
+          angle: Compare the longer and shorter projections over the same entrance. Leave estimates and savings out of the caption.
+        - file: 18 - Just the drain.mp4
+          product: canopies
+          angle: Switch from the opening of the scupper to its side profile in the drawing.
+        - file: 19 - A pair of drains.mp4
+          product: canopies
+          angle: Follow the drain detail into a sample shopping basket. Leave prices and availability out of the caption.
+        - file: 20 - Turn the gutter.mp4
+          product: canopies
+          angle: Turn the corner with the gutter line, then compare the pieces in the cut preview.
+        - file: 21 - Leave a corner open.mp4
+          product: canopies
+          angle: Look down at the open corner and trace the new outline.
+        - file: 22 - Move it. Undo it..mp4
+          product: design_studio
+          angle: Follow a point across the whiteboard and back. Which outline would you keep?
+        - file: 23 - Which edge.mp4
+          product: canopies
+          angle: Trace the centerline and the outside edge. Where does the measurement start?
+        - file: 24 - Side by side.mp4
+          product: canopies
+          angle: Turn the fascia profiles for a side-by-side look inside.
+        - file: 25 - Open the model.mp4
+          product: design_studio
+          angle: See the same frame from another angle in the model viewer.
+        - file: 26 - Into CAD.mp4
+          product: design_studio
+          angle: Compare a top view and a section of the frame in CAD.
+        - file: 27 - Check the cut list.mp4
+          product: canopies
+          angle: Follow the outside edge of the drawing to its row in the cut list.
+        - file: 28 - Read page two.mp4
+          product: canopies
+          angle: Zoom in on the canopy depth in the plan. What detail is easy to miss?
+        - file: 29 - Change the light.mp4
+          product: pergolas
+          angle: Watch the light fall through fixed louvers while the posts stay put.
+        - file: 30 - Closer together.mp4
+          product: sunshades
+          angle: Compare the gaps in the blade pattern. Which rhythm catches your eye?
+        - file: 31 - Leave the lane clear.mp4
+          product: drive_through
+          angle: Trace a vehicle path past the outer posts. This concept needs on-site clearance verification.
+        - file: 32 - Room for both.mp4
+          product: carports
+          angle: Picture the turn into the carport and the space a door needs to swing open.
+        - file: 33 - Panel joints.mp4
+          product: education
+          angle: Find the joint where adjacent panel edges meet on the elevation. Keep this a drawing study.
+        - file: 34 - The screen pattern.mp4
+          product: education
+          angle: Trace the spacing and rhythm of the slats in the screen study.
+        - file: 35 - Fence height.mp4
+          product: education
+          angle: Look for the ground line at the base of the fence in the drawing.
+        - file: 36 - Slat direction.mp4
+          product: education
+          angle: Follow the direction and spacing of the ceiling slats on the plan.
+        - file: 37 - Twenty feet clear.mp4
+          product: partition_walls
+          angle: Compare the clear opening with the space taken by the guides in this example.
+        - file: 38 - Find the joint plates.mp4
+          product: partition_walls
+          angle: Find the joint where the housings meet in the illustrated guide.
+        - file: 39 - Share a copy.mp4
+          product: design_studio
+          angle: Consider which version of a design you would share for feedback. Avoid privacy promises.
+        - file: 40 - Find my design.mp4
+          product: design_studio
+          angle: Pick up the design where the last session ended. What would you change next?
+        - file: 41 - Check a delivery.mp4
+          product: company
+          angle: Follow the order status example. Avoid tracking or delivery promises.
+        - file: 42 - Remind me later.mp4
+          product: company
+          angle: End with a follow-up question that brings us back to the opening star study. What would you make next?
+  - campaign: How it comes together · Construction sequences
+    product: company
+    interval_hours: 72
+    duration: 15
+    website: true
+    prompt: >-
+      Show how a Tudelü system comes together in a short architectural construction study.
+      Cut between distinct stages of the same design in the same setting. Keep installed
+      parts rigid and the structure consistent. Use clean cuts between stages, with light
+      and camera movement within each shot. End on a finished concept at human scale.
+      No installation tutorial, real project claims, text overlays or people.
+    series:
+      id: construction
+      widescreen: [linkedin, x]
+      builds:
+        - title: A frame by the water
+          product: canopies
+          setting: A lakeside garden terrace with pale limestone paving
+          system: Freestanding black aluminum canopy
+          stages:
+            - Look along a grounded corner post to the connected open frame.
+            - Track the line of a supported roof panel seated inside the frame.
+            - Reveal the completed roof framing a view of water from the terrace.
+        - title: Shade in a zigzag
+          product: sunshades
+          setting: A brick studio facade with tall windows
+          system: Aluminum sunshade on cantilever brackets with fixed diagonal louvers
+          stages:
+            - Follow a bracket from the brick facade to its seated fascia frame.
+            - Look up at the fixed silver diagonals connected inside the frame.
+            - Glide across the shadow pattern beneath the finished sunshade.
+        - title: Turning the courtyard corner
+          product: walkways
+          setting: A campus path around a planted courtyard
+          system: Post-supported covered walkway with a mitered corner
+          stages:
+            - Start at the line of posts carrying the open aluminum frame.
+            - Follow the seated roof panels to the mitered turn.
+            - Look down the completed covered path as it turns by the planting.
+        - title: Above the entrance
+          product: canopies
+          setting: A stone entrance with recessed bronze doors
+          system: Wall-attached canopy suspended by rods above the roof
+          stages:
+            - Start at the high wall anchor and follow a rod down to the outer fascia.
+            - Show the attached frame with roof panels seated between wall and fascia.
+            - Look up from the threshold at the completed canopy, clear below the deck.
+        - title: Warm lines over the terrace
+          product: pergolas
+          setting: A sunlit cafe terrace with a terracotta floor
+          system: Standalone aluminum pergola with fixed Wood Look louvers
+          stages:
+            - Push in on a post meeting the straight aluminum frame.
+            - Follow a fixed Wood Look blade between its seated ends.
+            - Reveal the full open louver roof and its striped shadow over the tables.
+        - title: The edge in the rain
+          product: canopies
+          setting: A gallery doorway set into a pale concrete facade
+          system: Cantilevered aluminum entrance canopy with a panel roof
+          stages:
+            - Start close on the seated bracket and open perimeter frame.
+            - Follow the joined panels to the outer edge of the supported deck.
+            - Show light rain passing the finished fascia from the side of the entrance.
+        - title: An open corner
+          product: carports
+          setting: A residential parking court with a turning path and gravel border
+          system: Freestanding aluminum carport with a clipped front corner
+          stages:
+            - Move past the grounded outer posts and connected frame.
+            - Follow the mitered edge where the roof panels meet the clipped corner.
+            - Show the finished parking bay and the turn alongside it.
+        - title: A line of light
+          product: canopies
+          setting: A small hotel forecourt in blue evening light
+          system: Post-supported canopy with a panel roof and integrated lighting
+          stages:
+            - Frame the connection between the dark front post and perimeter.
+            - Show the finished panel underside with the integrated light detail.
+            - Settle on the full illuminated canopy above the entrance.
+        - title: From profile to path
+          product: walkways
+          setting: A straight pedestrian route between low brick buildings
+          system: Freestanding covered walkway with a white aluminum frame
+          stages:
+            - Open on a post and the extruded frame section it supports.
+            - Track the seams between seated roof panels along the path.
+            - Reveal the complete covered route and repeating posts in perspective.
+        - title: Drawing with shadows
+          product: pergolas
+          setting: A white stone roof terrace in angled afternoon sunlight
+          system: Freestanding aluminum pergola with fixed angled louvers
+          stages:
+            - Look up the post to the connected white perimeter frame.
+            - Track along fixed blades seated at the same angle inside the frame.
+            - Show the finished pergola casting long parallel shadows on the stone.
+        - title: Leave the lane open
+          product: drive_through
+          setting: A quiet service lane beside an unmarked modern facade
+          system: Aluminum drive-through canopy with outside posts and wall attachment
+          stages:
+            - Approach the connected frame from the lane with posts along its outside edge.
+            - Follow the seated deck panels back toward the wall attachment.
+            - Show the whole finished shelter and unobstructed lane from the approach.
+        - title: A rhythm across the windows
+          product: sunshades
+          setting: A long row of windows facing a tree-lined courtyard
+          system: Cantilevered aluminum sunshade with fixed parallel blades
+          stages:
+            - Show the brackets supporting a straight fascia frame above the windows.
+            - Move along the connections where the stationary blades meet the frame.
+            - Reveal the finished open pattern against reflections in the glass.
+        - title: A room takes shape
+          product: partition_walls
+          setting: A flexible meeting room with a continuous oak floor and pale ceiling
+          system: MUTE retractable partition with white housing and guides
+          stages:
+            - Trace the overhead housing across the ceiling of the open room.
+            - Show the housing meeting a side guide above the uninterrupted floor.
+            - Reveal the completed partition with its seamless neutral face deployed.
+        - title: Back to the garden
+          product: pergolas
+          setting: A waterside garden with a stone table under the frame
+          system: Standalone dark aluminum pergola with a connected fixed louver pattern
+          stages:
+            - Begin beside the corner post and its straight mitered frame.
+            - Look upward at the connected stationary louver pattern.
+            - End on the finished pergola reflected in the water, echoing the early shape studies.

@@ -10,7 +10,7 @@ from social.studio.recovery import CAPTION_FAILED, caption_error
 from ..config import PLATFORMS, REAL_MEDIA_ONLY, platform_profile, profiles
 from ..db import now
 from ..facts import Facts, active, caption_fact_ids, content_digest, render
-from ..models import Account, Control, FactSheet, Post, RequestRecord, Transition
+from ..models import Account, Control, FactSheet, MediaJob, Post, RequestRecord, Transition
 from ..monitoring import alert, event
 from ..provider_errors import ProviderError
 from ..providers import Providers
@@ -216,6 +216,15 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         },
         "recent_captions": [p.caption for p in recent],
     }
+    if any(a.tags.get("series_edition") for a in assets):
+        episode = db.scalar(select(MediaJob.brief).where(
+            MediaJob.post_id == post.id, MediaJob.brief["series_episode"].as_string().is_not(None)
+        ))
+        if episode:
+            context["media_kind"] = "design_study"
+            context["style_brief"]["series_direction"] = episode["series_direction"]
+            context["media"][0]["idea"] = episode["prompt"]
+            context["media"][0]["episode"] = episode["series_episode"]
     if post.ad_only:
         from social.ads.optimization.experiments import AD_VOICE, copy_style, writer_brief
         from social.ads.promotions.console import SEARCH

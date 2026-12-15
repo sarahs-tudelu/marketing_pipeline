@@ -2,6 +2,8 @@
 {% set grouped = j.brief.get('media_destinations') if j.state != 'complete' else none %}
 <article class="card" id="job-{{ j.id }}" data-job-id="{{ j.id }}" data-job-retries="{{ j.brief.get('failed_tasks', [])|length }}" data-job-scenes="{{ scene_tasks|length }}">
     <h3>{{ j.brief.campaign }} · {{ 'Shared media' if grouped else j.platform|platform }}</h3>
+    {% if j.brief.get('series_episode') %}<p>{{ j.brief.series_episode }} · {{ j.brief.series_edition }}</p>
+    {% elif j.brief.get('construction_study') %}<p>{{ j.brief.construction_study }}</p>{% endif %}
     {% if grouped %}<p>For {% for platform in grouped %}{{ platform|platform }}{{ ', ' if not loop.last }}{% endfor %}.{% if j.brief.create_posts %} Each platform gets its own caption.{% endif %}</p>{% endif %}
     {% if j.brief.get('revision') %}{% set r = j.brief.replaces %}<p>Editing the media of a <a href="/posts/{{ r.post_id }}{{ post_query }}">held post</a> again with your changes: “{{ j.brief.revision.request }}” Nothing is generated.</p>
     {% elif j.brief.get('repair_routes') %}<p>Repairing the <a href="/posts/{{ j.brief.replaces.post_id }}{{ post_query }}">held post</a>. Each replacement goes through the full review.</p>

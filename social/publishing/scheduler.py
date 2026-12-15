@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 
 from ..config import profiles
 from ..db import now
-from ..models import Account, Control, Post
+from ..models import Account, Control, MediaJob, Post
 from .delivery_privacy import requires_simulation
 from .lifecycle import PostConflict, transition
 
@@ -29,7 +29,21 @@ def in_window(at, profile):
     )
 
 
-def permitted(at, post, others, profile, settings, respect_target=True):
+def companion_posts(db, post):
+    """A Tulia episode and a construction study may share a day, even if one was renamed."""
+    if post.platform not in {"linkedin", "instagram", "facebook", "youtube"}:
+        return set()
+    series_id = MediaJob.brief["series_id"].as_string()
+    series = db.scalar(select(series_id).where(MediaJob.post_id == post.id))
+    companion = {"tulia-mini": "construction", "construction": "tulia-mini"}.get(series)
+    if not companion:
+        return set()
+    return set(db.scalars(select(MediaJob.post_id).where(
+        MediaJob.platform == post.platform, MediaJob.post_id.is_not(None), series_id == companion,
+    )))
+
+
+def permitted(at, post, others, profile, settings, respect_target=True, *, companions=()):
     others = [p for p in others if p.status in COUNTED or (p.status == "deleted" and p.published_at)]
     relevant = [
         p
@@ -48,12 +62,13 @@ def permitted(at, post, others, profile, settings, respect_target=True):
             return False
     tz = ZoneInfo(profile.timezone)
     date = at.replace(tzinfo=timezone.utc).astimezone(tz).date()
-    if (
-        respect_target
-        and sum(t.replace(tzinfo=timezone.utc).astimezone(tz).date() == date for t in moments)
-        >= profile.target_per_day
-    ):
-        return False
+    if respect_target:
+        today = [p for p in relevant if (stamp := p.published_at or p.scheduled_at)
+                 and stamp.replace(tzinfo=timezone.utc).astimezone(tz).date() == date]
+        # Only the soft target admits this pair. All posts count toward spacing and hard caps.
+        paired = companions and len(today) == 1 and today[0].id in companions
+        if len(today) >= profile.target_per_day and not paired:
+            return False
     if post.platform == "tiktok" and sum(p.status == "awaiting_manual" for p in relevant) >= 4:
         return False
     history = [p for p in relevant if at - timedelta(days=7) < (p.published_at or p.scheduled_at) <= at]
@@ -97,8 +112,9 @@ def schedule(db, settings, post, earliest=None):
     profile = profiles(settings)[post.platform]
     candidate = max(earliest or now(), now()).replace(second=0, microsecond=0) + timedelta(minutes=1)
     others = delivery_history(db, post)
+    companions = companion_posts(db, post)
     for _ in range(60 * 24 * 31):
-        if permitted(candidate, post, others, profile, settings):
+        if permitted(candidate, post, others, profile, settings, companions=companions):
             post.scheduled_at = candidate
             transition(db, post, "scheduled", f"Reserved {candidate.isoformat()} UTC; dry_run={post.dry_run}")
             db.commit()

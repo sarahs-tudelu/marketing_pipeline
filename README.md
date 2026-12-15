@@ -60,6 +60,21 @@ Compose runs migrations before the web/worker, binds the UI to host loopback, an
 
 ## Content and facts
 
+### Library uploads and the two video campaigns
+
+Drop files anywhere in **Asset library**, or use the file picker there or on **Add media**. In Chrome you can also drop one folder. Studio selects media directly inside it and skips subfolders and text files. Review the selection and remove individual files before submitting. One set of source, rights, expiry, provenance and tag fields applies to the selection. Split uploads when those details differ. Studio sends one file per request. If a file fails, the remaining queue stays in the form. Check the library before retrying an unconfirmed upload.
+
+In **Campaigns & advanced**, choose **Add Tulia Mini and Construction sequences** to save both campaigns paused against the newest approved non-demo facts. The equivalent CLI command is `tudelu import-campaigns social/resources/tulia.yaml`. Repeating the import preserves each campaign's settings, position and enabled state, including after a rename. The [campaign file](social/resources/tulia.yaml) contains editorial notes and storyboards. Video files stay in the library.
+
+* **Tulia Mini · Inside the Design Studio** uses one numbered episode every 24 hours and stops after queuing episode 42. Drop the original MP4s from **Posts** together and choose **Posts** under **Link to Tulia Mini** for Instagram, Facebook and YouTube Shorts. Repeat with **Widescreen** for LinkedIn. Keep the original playlist filenames, including punctuation. Upload only the MP4s. Choose the correct source and rights for each group and record the generator and prompt for AI media. The campaign uses the original video and sound. **Files to check** lists missing, duplicate or ineligible editions. Correct any issue, then re-enable the campaign to resume at the same episode.
+* **How it comes together · Construction sequences** independently rotates through 14 three-shot studies. Every 72 hours it requests a new 15-second Runway video with sound and the uploaded logo. It uses the same four channels and the usual product references and visual checks. Each cycle incurs generation costs when enabled.
+
+One post from each series can share a local day on these four channels. Spacing, rolling caps, posting windows, account readiness, review and previous-batch waits can still delay a post. Other campaigns keep the usual daily target. Each campaign has its own **Edit campaign** and **Enable campaign** controls. Assign updated approved facts there before the selected version expires. Importing alone neither spends generation credits nor schedules a post.
+
+The [Tulia Mini playlist notes](social/resources/tulia.yaml) were prepared from the text playlists, posting copy and subtitles. They guide captions and do not authorize product claims. Check the spoken and visible pricing examples in episodes 17 and 19, dimensions and Design Studio features against current approved facts. Unverified claims may hold an episode for correction.
+
+### Sources and usage rights
+
 For [automatic Google Drive importing](docs/google-drive.md), configure server credentials and share a folder with the service account, then use **Asset library → Automatic Google Drive imports** to choose the folder, source details and usage rights. The worker imports original media into the configured storage and registers it in the library, tracks unchanged files, resumes paginated scans and preserves earlier asset versions. Imports default to Not public.
 
 Choose **Edit details** beside any library asset to change its name, usage rights, owner, rights expiry, source/model/prompt, tags, logo designation or documented customer permissions. Original bytes and source links are preserved, and each save records before/after values and the editor. Permission/source edits invalidate pending approvals and send affected posts to review, including posts using derived media; live rights checks also follow the original sources. Edits wait if the media is currently being published or used in generation. Unchanged Drive files retain their local edits. Deploy migration `b9d2f5a84136` before running this version.

@@ -13,8 +13,9 @@ from social.studio.media_studio import resume_job
 from social.studio.planning.creative_brief import CreativeBrief
 from social.studio.planning.media_planning import queue_prompt
 from social.studio.recovery import retry_step, task_failed
+from social.studio.series import TULIA
 
-from ..campaigns import campaign_revision, lock_campaign, update_campaign, validate_campaign
+from ..campaigns import campaign_revision, import_campaigns, lock_campaign, update_campaign, validate_campaign
 from ..db import now
 from ..models import MediaCampaign, MediaJob
 from .dependencies import DB, mutation
@@ -23,6 +24,21 @@ from .post_views import queue_location
 
 
 def install(app, settings, page):
+    @app.post("/forms/series-campaigns", dependencies=mutation)
+    def add_series(request: Request, db: DB):
+        try:
+            result = import_campaigns(db, settings, TULIA, account=request.state.prompt_account)
+            if errors := [r["reason"] for r in result["campaigns"] if r["status"] == "failed"]:
+                raise ValueError(" ".join(errors))
+        except ValueError as exc:
+            db.rollback()
+            return page(request, db, "media-studio", error_message=friendly(exc), status_code=400)
+        count = sum(r["status"] == "created" for r in result["campaigns"])
+        request.session["notice"] = (
+            f"Added {count} paused campaign{'s' if count != 1 else ''}. Existing campaigns are unchanged."
+        )
+        return RedirectResponse("/admin/media-studio#recurring", status_code=303)
+
     @app.post("/api/media-jobs", dependencies=mutation)
     def create_media_job(payload: CreativeBrief, request: Request, db: DB):
         jobs = queue_prompt(db, settings, payload, request.state.prompt_account)

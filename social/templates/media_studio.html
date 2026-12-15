@@ -1,4 +1,12 @@
-{% if not editing_campaign %}<details><summary>When to use an advanced brief</summary><p>For recurring campaigns, audio-only library media and full control of every option. For a single post, <a href="/admin/create">New post from an idea</a> is quicker: it reads length, music and a logo end card from your words and shows a plan first.</p></details>{% endif %}
+{% set series = editing_campaign.brief.get('series') if editing_campaign else none %}
+{% set minis = series and series.id == 'tulia-mini' %}
+{% if not editing_campaign %}
+{% if add_series %}<section>
+  <div class="section-head"><h2>Video campaigns</h2><a href="#recurring">View saved campaigns</a></div>
+  <p>Tulia Mini visits the Design Studio daily for 42 episodes. A separate campaign generates a new construction video every three days. Both start paused.</p>
+  <form method="post" action="/forms/series-campaigns"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Add {% if 'tulia-mini' in add_series %}Tulia Mini{% endif %}{{ ' and ' if add_series|length == 2 else '' }}{% if 'construction' in add_series %}Construction sequences{% endif %}</button></form>
+</section>{% else %}<a href="#recurring">View saved campaigns</a>{% endif %}
+<details><summary>When to use an advanced brief</summary><p>For recurring campaigns, audio-only library media and full control of every option. For a single post, <a href="/admin/create">New post from an idea</a> is quicker: it reads length, music and a logo end card from your words and shows a plan first.</p></details>{% endif %}
 <section>
   <h2>{{ 'Edit campaign' if editing_campaign else 'Advanced brief' }}</h2>
   {% if editing_campaign %}<p>{{ editing_campaign.name }} · {{ 'Enabled' if editing_campaign.enabled else 'Paused' }} · Next eligible {{ editing_campaign.next_run_at }} UTC</p>
@@ -11,27 +19,31 @@
     {% endif %}
       <label>Campaign name<input name="campaign" required maxlength="200" value="{{ asset_form.get('campaign', '') }}" placeholder="A fresh perspective on flexible spaces"></label>
     {% if not editing_campaign %}</div>{% endif %}
-    {% with values=asset_form %}{% include 'post_destination.html' %}{% endwith %}
-    <label>Your prompt<textarea name="prompt" rows="4" maxlength="1000" required placeholder="Describe the scene, mood, movement or edit you have in mind.">{{ asset_form.get('prompt', '') }}</textarea></label>
+    {% if not series %}{% with values=asset_form %}{% include 'post_destination.html' %}{% endwith %}{% endif %}
+    <label>{{ 'Caption direction for the finished episodes' if minis else 'Your prompt' }}<textarea name="prompt" rows="4" maxlength="{{ 750 if series and not minis else 1000 }}" required placeholder="Describe the scene, mood, movement or edit you have in mind.">{{ asset_form.get('prompt', '') }}</textarea></label>
     <div class="two">
+      {% if series %}<input type="hidden" name="operation" value="video"><p>{{ 'Original Tulia videos in playlist order, with sound unchanged.' if minis else 'AI construction videos with three planned stages per study.' }} Product tags follow each subject.</p>{% else %}
       <label>Make<select name="operation">
         {% for value, label in [('image','AI image'),('video','AI video from a photo or video reference'),('video_edit','AI re-render of an uploaded video'),('real','Real project: edit your photos and videos'),('audio','Audio from a prompt or audio bite'),('mixed','Varied: real projects and AI inspiration (recurring)')] %}
         {% if not editing_campaign or value != 'audio' %}<option value="{{ value }}" {{ 'selected' if asset_form.get('operation') == value else '' }}>{{ label }}</option>{% endif %}{% endfor %}
-      </select></label>
+      </select></label>{% endif %}
       <label>Content style<select name="kind">
         {% for value, label in [('promotional','Promotional'),('non_promotional','Non-promotional / editorial'),('mixed','Balanced mix (recurring)')] %}
-        <option value="{{ value }}" {{ 'selected' if asset_form.get('kind') == value else '' }}>{{ label }}</option>{% endfor %}
+        {% if not series or value != 'mixed' %}<option value="{{ value }}" {{ 'selected' if asset_form.get('kind') == value else '' }}>{{ label }}</option>{% endif %}{% endfor %}
       </select></label>
     </div>
-    <fieldset><legend>Platforms</legend><small>Each campaign run creates one set of media and a caption for each selected platform.</small>
-      {% for p in platforms %}<label class="checkbox"><input type="checkbox" name="platforms" value="{{ p }}" {{ 'checked' if p in asset_form.get('platforms', ['instagram']) else '' }}>{{ p|platform }}{% if p in real_media_only %}<span class="tag">Real project or varied only</span>{% endif %}</label>{% endfor %}
+    <fieldset><legend>Platforms</legend><small>{% if minis %}LinkedIn and X use Widescreen. Other supported channels use Posts. Each gets its own caption.{% else %}Each campaign run creates one set of media and a caption for each selected platform.{% endif %}</small>
+      {% for p in platforms %}<label class="checkbox"><input type="checkbox" name="platforms" value="{{ p }}" {{ 'checked' if p in asset_form.get('platforms', ['instagram']) else '' }} {{ 'disabled' if series and p in real_media_only else '' }}>{{ p|platform }}{% if p in real_media_only %}<span class="tag">Real project or varied only</span>{% endif %}</label>{% endfor %}
+      {% if series %}<small>Pinterest only accepts real project media from Google Drive and is unavailable for this series.</small>{% else %}
       <small>Pinterest only gets real project posts made from photos and videos imported from Google Drive: one in every batch of a varied campaign, never AI media.</small>
       <small>TikTok and YouTube take video only, so a campaign that includes either makes a video every time. YouTube shows a vertical video as a Short; write 16:9 in the description for a standard landscape video.</small>
+      {% endif %}
     </fieldset>
     <div class="two">
-      <label>Product tag<input name="product" required value="{{ asset_form.get('product', 'company') }}"></label>
+      {% if series %}<input type="hidden" name="product" value="{{ editing_campaign.brief.product }}">{% else %}<label>Product tag<input name="product" required value="{{ asset_form.get('product', 'company') }}"></label>{% endif %}
       <label>Approved facts<select name="facts_id" required>{% for f in facts %}<option value="{{ f.id }}" {{ 'selected' if asset_form.get('facts_id') == f.id else '' }}>{{ f.version }}{{ ' · demo only' if f.document.demo_only else '' }}</option>{% endfor %}</select></label>
     </div>
+    {% if not minis %}
     <label class="checkbox"><input type="checkbox" name="website" {{ 'checked' if asset_form.get('website', 'on') == 'on' else '' }}>Use website text for creative direction</label>
     <details><summary>How prompts and references guide generation</summary><small>Your prompt controls settings, architecture and supported colors and finishes. Company references guide accurate products under the Builder rules, with a shared look across clips. Each generated video clip includes a new scene image followed by animation.</small>
     <p class="muted">The worker writes each Runway prompt from your idea, product references, approved facts and the website context you select. Not public references can be used for Not public output. Approved facts supply the caption claims.</p></details>
@@ -48,8 +60,9 @@
       {% for a in assets if a.media.mime.startswith('audio/') %}<label class="checkbox"><input type="checkbox" name="audio_reference_ids" value="{{ a.id }}" {{ 'checked' if a.id in asset_form.get('audio_reference_ids', []) else '' }}>{{ a.original_name }}</label>{% endfor %}
       {% for id in missing_audio %}<label class="checkbox"><input type="checkbox" name="audio_reference_ids" value="{{ id }}" checked>Unavailable audio {{ id }} · untick to remove</label>{% endfor %}
     </details>
+    {% endif %}
     <div class="two">
-      <label>Finished video duration (seconds)<input type="number" name="duration" min="{{ 3 if editing_campaign and editing_campaign.brief.get('duration', 5)|int < 5 else 5 }}" max="90" value="{{ asset_form.get('duration', '10') }}"></label>
+      {% if not minis %}<label>Finished video duration (seconds)<input type="number" name="duration" min="{{ 9 if series else 3 if editing_campaign and editing_campaign.brief.get('duration', 5)|int < 5 else 5 }}" max="90" value="{{ asset_form.get('duration', '10') }}"></label>{% endif %}
       <label>Recurring interval (hours)<input type="number" name="interval_hours" min="0" step="any" required aria-describedby="campaign-interval-help" value="{{ asset_form.get('interval_hours', '24') }}"></label>
     </div>
     <details><summary>Timing and generation costs</summary><p id="campaign-interval-help" class="muted">Not public campaigns accept any positive interval (0.5 hours = 30 minutes). Once the previous media jobs finish, another batch can start at the next eligible time, even while simulated posts await review or delivery. Public campaigns use 24 to 720 whole hours and wait for the previous posts to finish. An ad batch can start after the previous batch reaches paid review.</p>
@@ -63,14 +76,17 @@
     <button class="primary">Queue idea / save campaign</button>{% endif %}
   </form>
 </section>
-{% if not editing_campaign %}<section><h2>Recurring campaigns</h2>
+{% if not editing_campaign %}<section id="recurring"><h2>Recurring campaigns</h2>
   {% for c in media_campaigns %}<article class="card" id="campaign-{{ c.id }}"><h3>{{ c.name }}</h3>
     {% if c.brief.ad_only %}<span class="tag">Ad creative only</span>{% endif %}
+    {% set plan = series_status.get(c.id) %}
+    {% if plan %}{% include 'series_plan.html' %}{% else %}
     <p>{{ c.brief.prompt }}</p><p>{{ c.brief.platforms|join(', ') }} · {{ {'mixed': 'real projects and AI inspiration', 'real': 'real projects', 'image': 'AI images', 'video': 'AI videos', 'video_edit': 'AI re-renders'}.get(c.brief.operation, c.brief.operation) }} · {{ c.brief.kind|replace('_',' ') }} · every {{ '%g'|format(c.brief.interval_hours) }} hours</p>
-    <p>{{ 'Enabled' if c.enabled else 'Paused' }}{% if c.brief.rights == 'not_public' %} · Not public · Simulated delivery{% endif %} · {{ c.sequence }} batches · next eligible {{ c.next_run_at }} UTC</p>
+    {% endif %}
+    <p>{{ 'Enabled' if c.enabled else 'Paused' }}{% if c.brief.rights == 'not_public' %} · Not public · Simulated delivery{% endif %} · {{ c.sequence }} batches{% if not plan or plan.next %} · next eligible {{ c.next_run_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</p>
     {% if campaign_errors[c.id] %}<p class="error">{{ campaign_errors[c.id] }}</p>{% endif %}
     {% if "admin's requested post idea" in campaign_errors[c.id] %}<a href="/admin/media-queue">View requested work in In progress</a>
     {% elif c.sequence or 'previous batch' in campaign_errors[c.id] %}<a href="/admin/media-queue?campaign_id={{ c.id }}">View unfinished campaign work</a>{% endif %}
-    <div class="actions"><a class="button" href="/admin/media-campaigns/{{ c.id }}/edit">Edit campaign</a><form method="post" action="/forms/media-campaigns/{{ c.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ 'false' if c.enabled else 'true' }}"><button>{{ 'Pause campaign' if c.enabled else 'Enable campaign' }}</button></form></div>
+    {% if not plan or plan.next or c.enabled %}<div class="actions"><a class="button" href="/admin/media-campaigns/{{ c.id }}/edit">Edit campaign</a><form method="post" action="/forms/media-campaigns/{{ c.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ 'false' if c.enabled else 'true' }}"><button>{{ 'Pause campaign' if c.enabled else 'Enable campaign' }}</button></form></div>{% endif %}
   </article>{% else %}<p>No recurring campaigns yet.</p>{% endfor %}
 </section>{% endif %}

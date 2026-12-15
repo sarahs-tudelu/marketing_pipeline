@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 from .config import PLATFORMS
 from .models import FactSheet, MediaCampaign, MediaJob
 from .studio.media_studio import CreativeBrief, check_real_media, validate_sources
+from .studio.series import Series
 
 # The Recurring campaign form's fields. The facts version is chosen for the whole file, and every campaign
 # creates image or video posts on the automatic schedule.
@@ -31,6 +32,7 @@ FIELDS = {
     "duration",
     "website",
     "interval_hours",
+    "series",
 }
 
 
@@ -54,6 +56,8 @@ def validate_campaign(db, settings, brief):
 
 def update_campaign(db, campaign, brief):
     """Update a locked campaign. Existing jobs own their snapshots of the previous brief."""
+    if series := campaign.brief.get("series"):
+        Series.model_validate(series).validate_brief(brief)
     if brief.rights == "not_public" and campaign.brief.get("rights") != "not_public":
         from .publishing.delivery_privacy import restrict_private_posts
         from .publishing.human_review import lock_delivery
@@ -161,7 +165,7 @@ def add_listed_platforms(db, settings, name, values):
     return result
 
 
-def import_campaigns(db, settings, path, *, add_platforms=False):
+def import_campaigns(db, settings, path, *, add_platforms=False, account=None):
     """Save each campaign in the file that passes the form's checks; existing names are left unchanged.
 
     With add_platforms, a saved campaign also gets the platforms its entry lists and it lacks."""
@@ -171,6 +175,21 @@ def import_campaigns(db, settings, path, *, add_platforms=False):
     results = []
     for values in entries:
         name = str(values.get("campaign", "")).strip()
+        series_id = values["series"].get("id") if isinstance(values.get("series"), dict) else None
+        if isinstance(series_id, str):
+            # A renamed series still owns its position. Serialize template imports with
+            # each other so repeated clicks can't create another copy starting at 01.
+            from .publishing.human_review import lock_delivery
+
+            lock_delivery(db)
+            saved_name = db.scalar(select(MediaCampaign.name).where(
+                MediaCampaign.brief[("series", "id")].as_string() == series_id
+            ))
+            if saved_name:
+                name = saved_name
+                existing.add(name)
+            if name in existing:
+                db.rollback()
         if name in existing:
             results.append(add_listed_platforms(db, settings, name, values) if add_platforms
                            else {"campaign": name, "status": "exists"})
@@ -178,13 +197,19 @@ def import_campaigns(db, settings, path, *, add_platforms=False):
         try:
             if unknown := sorted(set(values) - FIELDS):
                 raise ValueError(f"Unknown fields: {', '.join(unknown)}")
+            series = Series.model_validate(values.pop("series")) if "series" in values else None
             brief = CreativeBrief(**values, facts_id=sheet.id, create_posts=True, workflow="automatic")
             validate_campaign(db, settings, brief)
+            if series:
+                series.validate_brief(brief)
         except ValueError as exc:
             db.rollback()
             results.append({"campaign": name, "status": "failed", "reason": _reason(exc)})
             continue
-        campaign = MediaCampaign(name=brief.campaign, brief=brief.model_dump(), enabled=False)
+        saved = brief.model_dump() | (account or {})
+        if series:
+            saved["series"] = series.model_dump()
+        campaign = MediaCampaign(name=brief.campaign, brief=saved, enabled=False)
         db.add(campaign)
         db.commit()
         existing.add(name)

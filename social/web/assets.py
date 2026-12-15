@@ -3,7 +3,7 @@
 import json
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -105,22 +105,30 @@ def install(app, settings, page, templates):
         file = form.get("file")
         values = media_form_values(form)
         try:
+            if len(form.getlist("file")) > 1:
+                raise ValueError("Upload one file per request")
             if not isinstance(file, UploadFile) or not file.filename:
                 raise ValueError("Choose a media file to upload")
             values["filename"] = file.filename
             arguments = media_form_arguments(values)
+            if edition := form.get("series_edition"):
+                from social.studio.series import episode_tags
+
+                values["series_edition"] = edition
+                arguments["tags"] |= episode_tags(file.filename, edition)
             if file.size is not None and file.size > settings.max_upload_bytes:
                 raise ValueError(
                     f"The file exceeds the {settings.max_upload_bytes / 1_000_000:g} MB upload limit"
                 )
             data = await file.read(settings.max_upload_bytes + 1)
-            await run_in_threadpool(ingest, db, settings, data, file.filename, **arguments)
+            asset = await run_in_threadpool(ingest, db, settings, data, file.filename, **arguments)
             db.commit()
         except Exception as exc:
             return upload_failed(request, db, exc, upload_form=values)
         finally:
-            if isinstance(file, UploadFile):
-                await file.close()
+            await form.close()
+        if request.headers.get("accept") == "application/json":
+            return JSONResponse({"id": asset.id}, status_code=201)
         return RedirectResponse("/admin/assets", status_code=303)
 
     @app.post("/forms/assets/delete-files", dependencies=mutation)
@@ -174,6 +182,8 @@ def install(app, settings, page, templates):
         db.rollback()
         status, message = describe_upload_error(exc)
         event("asset_upload_failed", stage="import" if bucket_form else "save", **upload_error_details(exc))
+        if upload_form is not None and request.headers.get("accept") == "application/json":
+            return JSONResponse({"detail": message}, status_code=status)
         try:
             return page(
                 request,

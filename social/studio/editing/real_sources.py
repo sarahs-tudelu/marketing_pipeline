@@ -28,6 +28,7 @@ def real_asset(asset, *, live=False, public=True):
         asset.media.get("mime", "").startswith(("image/", "video/"))
         and _cleared(asset, live=live, public=public)
         and not tags.get("brand_logo")
+        and not tags.get("series_edition")
         and not tags.get("rendition")
         and not tags.get("edit_interval")
     )

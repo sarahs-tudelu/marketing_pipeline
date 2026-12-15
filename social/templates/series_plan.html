@@ -1,0 +1,29 @@
+{% set originals = c.brief.series.id == 'tulia-mini' %}
+<p>{{ 'Original videos in playlist order' if originals else 'AI construction videos' }} · Every {{ '%g'|format(c.brief.interval_hours) }} hours · {{ c.brief.kind|replace('_', ' ') }}</p>
+<p>{% for platform, edition in plan.editions.items() %}{{ platform|platform }} ({{ edition if originals else '16:9' if edition == 'Widescreen' else '9:16' }}){{ ' · ' if not loop.last else '' }}{% endfor %}</p>
+{% if plan.next %}
+<p><strong>Up next · {{ plan.next.title }}</strong></p>
+{% if originals %}
+<p>{{ plan.ready }} of {{ plan.ready + plan.missing|length }} remaining files linked. Drop the numbered MP4s from one folder at a time.</p>
+<div class="actions">{% for edition in plan.editions.values()|unique %}
+  <a class="button" href="/admin/assets?edition={{ edition }}#library-upload">Upload {{ edition }} videos</a>
+{% endfor %}</div>
+{% if plan.missing %}<details><summary>Files to check ({{ plan.missing|length }})</summary>
+  <ul>{% for key, reason in plan.missing.items() %}<li>{{ key[1] }} / {{ key[0] }} · {{ reason }}</li>{% endfor %}</ul>
+</details>{% endif %}
+{% else %}
+<p>{{ c.brief.duration }} seconds each, including the Tudelu logo. Runway generates the scenes and music. The studies repeat in order with fresh renders.</p>
+{% endif %}
+<details><summary>{{ plan.remaining|length }} {{ 'episodes left' if originals else 'construction studies' }}</summary>
+  <p>{{ c.brief.prompt }}</p>
+  {% for item in plan.remaining %}
+    <p><b>{{ item.title }}</b> · {{ item.product|replace('_',' ') }}</p>
+    {% if originals %}<p>{{ item.angle }}</p>
+    {% else %}<p>{{ item.system }} · {{ item.setting }}</p>
+    <ol>{% for stage in item.stages %}<li>{{ stage }}</li>{% endfor %}</ol>{% endif %}
+  {% endfor %}
+</details>
+<p>Approved facts · {{ plan.facts }}
+  {% if not plan.has_facts %}<strong class="error">No current facts. Select an updated version before starting.</strong>
+  {% elif plan.expires %} · Current claims expire by {{ plan.expires.strftime('%Y-%m-%d') }}. Choose updated facts before then.{% endif %}</p>
+{% else %}<p>All {{ plan.total }} episodes have been queued. The series stops here.</p>{% endif %}

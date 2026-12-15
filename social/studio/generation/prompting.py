@@ -192,7 +192,8 @@ def gather_sources(db, settings, job):
         a
         for a in db.scalars(
             select(Asset)
-            .where(Asset.source == "company", Asset.rights == "public", Asset.removed_at.is_(None))
+            .where(Asset.source == "company", Asset.rights == "public", Asset.removed_at.is_(None),
+                   Asset.tags["series_edition"].as_string().is_(None))
             .order_by(Asset.created_at.desc())
             .limit(60)
         ).all()

@@ -228,6 +228,12 @@ pre{overflow:auto;padding:16px;font-family:var(--mono);font-size:12.5px;white-sp
 #idea-media input[type=file]{padding:18px 16px;background:var(--background);border:1.5px dashed var(--input);cursor:pointer}
 #idea-media input[type=file]:hover,#idea-media.dragging input[type=file]{border-color:var(--accent);background:var(--accent-tint)}
 #idea-media.dragging{border-color:var(--accent)}
+#library-upload .library-drop{display:block;margin:0;padding:14px 18px;border:1.5px dashed var(--input);border-radius:var(--radius-md);cursor:pointer;background:var(--background)}
+.library-drop input[type=file]{background:transparent;border:0;padding:6px 0;cursor:pointer}
+#library-upload .library-drop:hover,#library-upload.dragging .library-drop{border-color:var(--accent);background:var(--accent-tint)}
+#library-upload.dragging{outline:2px solid var(--accent)}
+[data-file-queue] ul{list-style:none;padding:0;max-height:230px;overflow:auto}
+[data-file-queue] li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--divider)}
 [data-form-status]>.loading-state{margin-top:12px}
 @media(min-width:1240px){
   .idea-page{max-width:1240px}

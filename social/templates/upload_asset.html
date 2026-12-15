@@ -1,9 +1,27 @@
-<section><h2>Upload original media</h2>
-<p>Original bytes and embedded provenance are preserved. Maximum file size: {{ (settings.max_upload_bytes / 1000000)|round(1) }} MB.</p>
+<section id="library-upload">
+{% if view == 'upload' %}<h2>Upload original media</h2>{% endif %}
 {% if upload_form.get('filename') %}<p role="status">Upload did not complete for <b>{{ upload_form.filename }}</b>. Your entries are preserved; select the file again to retry.</p>{% endif %}
-<form method="post" action="/forms/assets" enctype="multipart/form-data">
+<form method="post" action="/forms/assets" enctype="multipart/form-data" data-library-upload="{{ view }}" data-file-limit="{{ settings.max_upload_bytes }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <label>Media file<input type="file" name="file" accept="image/*,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" required></label>
+  {% if upload_form.get('series_edition') in ['Posts', 'Widescreen'] %}<p><b>Tulia Mini · {{ upload_form.series_edition }}</b> · Drop the numbered MP4s from this folder.</p>{% endif %}
+  <label class="library-drop">Drop photos, videos or audio here
+    <input type="file" name="file" aria-label="Media file" accept="image/*,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" required>
+    <small>Up to {{ (settings.max_upload_bytes / 1000000)|round(1) }} MB per file. Original bytes and embedded provenance are preserved.</small>
+  </label>
+  <p class="error" data-drop-error role="alert" hidden></p>
+  <div data-file-queue hidden>
+    <p aria-live="polite" data-file-count></p>
+    <ul></ul>
+  </div>
+  <div data-upload-details>
+  <p data-batch-note hidden>These details apply to every selected file. Upload files with different rights, sources or prompts separately.</p>
+  <label data-series-folder>Link to Tulia Mini (optional)
+    <select name="series_edition">
+      <option value="">No series</option>
+      {% for edition in ['Posts', 'Widescreen'] %}<option {{ 'selected' if upload_form.get('series_edition') == edition else '' }}>{{ edition }}</option>{% endfor %}
+    </select>
+    <small>Choose the folder these MP4s came from. Upload each edition separately and keep the numbered filenames.</small>
+  </label>
   <label>Source<select name="source">{% for source, label in [('company','Company media (no AI generation or editing)'),('ai_generated','AI-generated'),('ai_edited','AI-edited real media')] %}<option value="{{ source }}" {{ 'selected' if upload_form.get('source', 'company') == source else '' }}>{{ label }}</option>{% endfor %}</select></label>
   <p>For AI media, select AI-generated or AI-edited and provide the model and prompt. This enables visual review and platform AI disclosure.</p>
   {% with values=upload_form %}{% include "rights_fields.html" %}{% endwith %}
@@ -20,4 +38,6 @@
   <label class="checkbox"><input type="checkbox" name="customer_permission" {{ 'checked' if upload_form.get('customer_permission') == 'on' else '' }}>Customer content permission is documented</label>
   <label>Permission evidence reference<input name="permission_reference" value="{{ upload_form.get('permission_reference', '') }}"></label>
   <button class="primary">Ingest asset</button>
+  </div>
+  <div data-form-status></div>
 </form></section>
