@@ -32,7 +32,7 @@ from social.reporting.usage import dashboard as usage_dashboard
 from social.studio.editing.clip_replace import clip_options, needs_runway_music, source_job
 from social.studio.editing.media_changes import options as change_options
 from social.studio.generation.video_rules import music_tracks
-from social.studio.media_queue import campaign_wait_reason, in_progress_count, queue_contents
+from social.studio.media_queue import campaign_destinations, in_progress_count, queue_contents
 from social.studio.planning.idea_plan import (
     FORMATS,
     STYLES,
@@ -97,6 +97,16 @@ def availability_by_post(db, posts):
         return {}
     query = select(PostAvailability).where(PostAvailability.post_id.in_([p.id for p in posts]))
     return {row.post_id: row for row in db.scalars(query)}
+
+
+def last_batch_destinations(db, campaigns):
+    """Read the jobs that were queued, even if the campaign's platform list has since changed."""
+    batches = {c.id: f"{c.id}:{c.sequence - 1}:" for c in campaigns if c.sequence and not c.brief.get("ad_only")}
+    if not batches:
+        return {}
+    keys = [prefix + platform for prefix in batches.values() for platform in PLATFORMS]
+    queued = set(db.scalars(select(MediaJob.batch_key).where(MediaJob.batch_key.in_(keys))))
+    return {key: [p for p in PLATFORMS if prefix + p in queued] for key, prefix in batches.items()}
 
 
 def post_revision(db, post_id):
@@ -440,13 +450,14 @@ def page_context(
 
             campaigns = db.scalars(select(MediaCampaign).order_by(MediaCampaign.created_at.desc())).all()
             context["media_campaigns"] = campaigns
+            context["last_batch_destinations"] = last_batch_destinations(db, campaigns)
             saved_series = {c.brief["series"]["id"] for c in campaigns if c.brief.get("series")}
             context["add_series"] = set(series_templates()) - saved_series
             context["series_status"] = {c.id: series_status(db, c) for c in campaigns if c.brief.get("series")}
-            # A deletion, retry or cancellation can clear the worker's saved wait before its next tick.
+            # Reconnecting or clearing a single platform can release the next batch.
             context["campaign_errors"] = {
-                c.id: (campaign_wait_reason(db, c)
-                       if "previous batch" in c.error or "admin's requested post idea" in c.error else c.error)
+                c.id: (campaign_destinations(db, settings, c)[1]
+                       if "previous batch" in c.error or c.error.startswith("Waiting for ") else c.error)
                 for c in campaigns
             }
         selected = (asset_form or {}).get("reference_ids", [])

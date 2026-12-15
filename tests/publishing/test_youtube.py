@@ -537,7 +537,7 @@ def test_import_adds_a_listed_platform_to_a_saved_campaign_once_it_is_live(db, s
     db.commit()
     # Without the option a saved campaign is left exactly as it is.
     assert run(["instagram", "youtube"]) == {"campaign": "Shade", "status": "exists"}
-    # A platform that isn't live yet would make the campaign wait for it, so it is left out and reported.
+    # The optional import only adds live platforms and reports any it leaves out.
     waiting = run(["instagram", "youtube"], add_platforms=True)
     assert waiting["status"] == "exists" and "youtube" in waiting["not_added"]
     assert saved().brief["platforms"] == ["instagram"]

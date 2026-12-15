@@ -17,6 +17,20 @@ from .publishing.pipeline import bootstrap, generate, publish_due
 from .storage import watch_folder
 
 
+def unavailable_campaign_posts(db, settings, active):
+    """Keep live campaign drafts pending if a connection was lost during rendering."""
+    from .campaigns import platform_ready
+
+    pending = db.execute(
+        select(Post.id, Post.platform).join(MediaJob, MediaJob.post_id == Post.id).where(
+            Post.status.in_(active), Post.ad_only.is_(False), Post.simulation_only.is_(False),
+            MediaJob.campaign_id.is_not(None), MediaJob.brief["execution_mode"].as_string() == "live",
+        )
+    ).all()
+    unavailable = {p for p in {row.platform for row in pending} if not platform_ready(db, settings, p)}
+    return [row.id for row in pending if row.platform in unavailable]
+
+
 def advance_queue(db, settings):
     from .models import Account
     from .publishing.gate import run_gate
@@ -44,9 +58,14 @@ def advance_queue(db, settings):
     )
     has_media_job = select(MediaJob.id).where(MediaJob.post_id == Post.id).exists()
     requested.update(db.scalars(select(Post.id).where(studio_draft, ~has_media_job)))
-    query = select(Post).where(Post.status.in_(active), Post.ad_only.is_(False) | studio_draft)
+    # Paused accounts must not fill the entire tick limit ahead of active destinations.
+    query = select(Post).join(Account, Account.platform == Post.platform).where(
+        Account.paused.is_(False), Post.status.in_(active), Post.ad_only.is_(False) | studio_draft,
+    )
     if not can_automate(db, settings):
         query = query.where(Post.id.in_(requested))
+    if unavailable := unavailable_campaign_posts(db, settings, active):
+        query = query.where(Post.id.not_in(unavailable))
     posts = db.scalars(query.order_by(case((Post.id.in_(requested), 0), else_=1), Post.created_at).limit(10)).all()
     for post in posts:
         explicit = post.id in requested

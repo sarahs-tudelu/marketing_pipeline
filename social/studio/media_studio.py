@@ -9,7 +9,7 @@ from social.studio.editing.edit_schema import NoMatchingMedia
 
 from ..config import REAL_MEDIA_ONLY, profiles
 from ..db import now
-from ..models import Account, Asset, Control, MediaCampaign, MediaJob
+from ..models import Asset, Control, MediaCampaign, MediaJob
 from ..provider_errors import ProviderError
 from ..storage import ingest
 from ..website_context import WebsiteContextError
@@ -124,7 +124,7 @@ def _queue_batch(db, settings, campaign, brief):
 def replenish_campaigns(db, settings):
     from ..automation import can_automate
     from ..campaigns import lock_campaign
-    from .media_queue import campaign_wait_reason
+    from .media_queue import campaign_destinations
 
     if not can_automate(db, settings) or settings.ai_mode != "live":
         return
@@ -139,21 +139,12 @@ def replenish_campaigns(db, settings):
             db.commit()
             continue
         brief = CreativeBrief.model_validate(campaign.brief, context={"stored": True})
-        if reason := campaign_wait_reason(db, campaign):
+        platforms, reason = campaign_destinations(db, settings, campaign)
+        if not platforms:
             campaign.error = reason
             db.commit()
             continue
-        from ..adapters import ADAPTERS
-
-        accounts = [db.get(Account, p) for p in brief.platforms]
-        if any(a is None or a.paused for a in accounts) or (not brief.ad_only and any(
-            not settings.wants_live(a.platform, a) or ADAPTERS[a.platform](settings, db, None).dry
-            for a in accounts
-        )):
-            campaign.error = ("Waiting for selected platforms to be unpaused." if brief.ad_only
-                              else "Waiting for selected platforms to be live, connected and unpaused.")
-            db.commit()
-            continue
+        brief = brief.model_copy(update={"platforms": platforms})
         try:
             # Roll back a partial batch on error while keeping the campaign locked until its status is saved.
             with db.begin_nested():

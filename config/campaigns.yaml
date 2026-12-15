@@ -6,16 +6,16 @@
 # campaign keeps its brief and facts version; to change one, import it under a new name and pause the old
 # one. The exception is a platform added to an entry here: `tudelu import-campaigns --add-platforms` gives
 # the saved campaign each listed platform it lacks, once that platform is live and connected, and changes
-# nothing else. Enable each campaign in Campaigns & advanced when it
-# should start. A campaign spends only when AI_MODE=live, Automatic posts is on and every platform it lists
-# is live, connected and unpaused, so remove a platform here before importing if it won't be live soon.
-# Every batch shares one piece of media across the listed platforms and writes a caption for each.
+# nothing else. Enable each campaign in Campaigns & advanced when it should start. With AI_MODE=live
+# and Automatic posts on, a batch can start with one eligible platform. Each live, connected, unpaused
+# account joins the next batch once its previous work clears. Eligible platforms share the media and
+# get a separate caption each.
 #
 # Together they cover the content mix: real proof, broad inspiration, non-promotional planning help, an
 # interior product in motion, outdoor living and commercial entrances for architects and contractors.
 # At these intervals they stay within each platform's target of one post a day: about 6-7 a week on LinkedIn,
 # Instagram, Facebook and YouTube, and 3-4 on X, TikTok and Pinterest. Caps, windows and the promotional
-# ratio still apply, and a campaign waits while its previous batch is unpublished.
+# ratio still apply. Each platform waits for its own previous post to finish.
 #
 # YouTube takes video only. In the short campaigns it shares the vertical video the other platforms get,
 # which YouTube shows as a Short. The four YouTube campaigns at the end make longer 16:9 videos for the

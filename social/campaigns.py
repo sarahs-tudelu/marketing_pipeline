@@ -8,9 +8,12 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from .config import PLATFORMS
+from .db import now
 from .models import FactSheet, MediaCampaign, MediaJob
+from .monitoring import event
 from .studio.media_studio import CreativeBrief, check_real_media, validate_sources
 from .studio.series import Series
 
@@ -119,20 +122,29 @@ def load_campaigns(path):
 
 
 def platform_ready(db, settings, platform):
-    """Live, connected and unpaused: what a campaign needs from every platform it lists before it runs."""
+    """Check one publishing account locally. A broken grant only excludes its own destination."""
     from .adapters import ADAPTERS
+    from .connections import saved_pinterest_scope_error
     from .models import Account
 
     account = db.get(Account, platform)
-    return bool(account and not account.paused and settings.wants_live(platform, account)
-                and not ADAPTERS[platform](settings, db, None).dry)
+    if (not account or account.paused or account.auth_error or not settings.wants_live(platform, account)
+            or (account.expires_at and account.expires_at <= now())):
+        return False
+    try:
+        return not saved_pinterest_scope_error(settings, account) and not ADAPTERS[platform](settings, db, None).dry
+    except SQLAlchemyError:
+        raise
+    except Exception as exc:
+        # An adapter can fail while opening credentials. Never log token material.
+        event("campaign_connection_unavailable", platform=platform, error=type(exc).__name__)
+        return False
 
 
 def add_listed_platforms(db, settings, name, values):
     """Give a saved campaign the platforms its file entry lists and it lacks. Nothing else in it changes.
 
-    A campaign waits until every platform it lists is live, so a platform that isn't ready yet is left out
-    and reported; run the import again once it is connected."""
+    The opt-in import adds only ready social accounts to an existing campaign. Run it again after connecting."""
     campaign_id = db.scalar(select(MediaCampaign.id).where(MediaCampaign.name == name).order_by(MediaCampaign.id))
     campaign = lock_campaign(db, campaign_id)
     listed = values.get("platforms")

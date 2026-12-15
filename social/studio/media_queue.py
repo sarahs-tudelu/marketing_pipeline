@@ -92,40 +92,50 @@ def campaign_attempts(campaign_id):
     return MediaJob.id.in_(select(attempts.c.id))
 
 
-def batch_wait_reason(db, campaign_id, platforms=None):
+def _batch_waits(db, campaign_id, platforms=None, *, ready=None):
     query = current_attempts(MediaJob.platform, MediaJob.state, Post.status, MediaJob.brief["media_destinations"]).where(
         campaign_attempts(campaign_id), unfinished(),
         (MediaJob.state != "complete") | Post.ad_only.is_not(True) | Post.status.not_in(["approved", "awaiting_review"])
     )
     if platforms:
-        # Skip only stopped renderers on other destinations. Jobs still running under an older
-        # campaign configuration, and posts awaiting a delivery decision, keep their usual gates.
+        # A stopped renderer from a platform removed by an edit may still own other destinations.
         query = query.where(MediaJob.platform.in_(platforms) | MediaJob.state.not_in(["failed", "uncertain"])
                             | MediaJob.brief["media_destinations"].as_string().is_not(None))
     campaign = db.get(MediaCampaign, campaign_id)
     if campaign and campaign.brief.get("rights") == "not_public":
         # Review and delivery of a simulation can continue independently of the next media batch.
         query = query.where((MediaJob.state != "complete") | Post.simulation_only.is_(False))
-    blocker = db.execute(query.where(MediaJob.state != "waiting_media").order_by(MediaJob.created_at, MediaJob.id).limit(1)).first()
-    if not blocker:
-        return ""
-    platform, state, post_status, destinations = blocker
-    name = _platform_names([platform])
-    if state != "complete":
-        if destinations:
-            return f"The shared media job for {_platform_names(list(destinations))} in the previous batch is {state}."
-        return f"The {name} media job in the previous batch is {state}."
-    if post_status == "failed":
-        return f"The {name} post in the previous batch failed. Retry it or close the failed attempt."
-    return f"The {name} post in the previous batch is {post_status.replace('_', ' ')}."
+    query = query.where(MediaJob.state != "waiting_media").order_by(MediaJob.created_at, MediaJob.id)
+    for platform, state, post_status, destinations in db.execute(query):
+        name = _platform_names([platform])
+        if state != "complete":
+            # A renderer owns every waiting member until the shared media is finished.
+            targets = set(destinations or [platform])
+            if platforms and targets.isdisjoint(platforms):
+                # Preserve the generation lock across a change to the saved audience.
+                targets = set(platforms)
+            elif ready and not targets.isdisjoint(ready) and campaign.brief.get("rights") == "not_public":
+                # Keep the existing single-generation limit for simulated campaigns.
+                targets = set(ready)
+            if destinations:
+                yield targets, f"The shared media job for {_platform_names(list(destinations))} in the previous batch is {state}."
+            else:
+                yield targets, f"The {name} media job in the previous batch is {state}."
+        elif post_status == "failed":
+            yield {platform}, f"The {name} post in the previous batch failed. Retry it or close the failed attempt."
+        else:
+            # Once bound, the owner's post is independent of its other destinations.
+            yield {platform}, f"The {name} post in the previous batch is {post_status.replace('_', ' ')}."
 
 
-def campaign_wait_reason(db, campaign):
+def batch_wait_reason(db, campaign_id, platforms=None):
+    return next((reason for _, reason in _batch_waits(db, campaign_id, platforms)), "")
+
+
+def _campaign_waits(db, campaign, *, ready=None):
     platforms = campaign.brief["platforms"]
-    reason = batch_wait_reason(db, campaign.id, platforms)
-    if reason:
-        return reason
-    idea = db.execute(
+    yield from _batch_waits(db, campaign.id, platforms, ready=ready)
+    ideas = db.execute(
         current_attempts(MediaJob.platform, MediaJob.state, MediaJob.brief["media_owner_id"].as_string().label("owner_id"))
         .where(
             MediaJob.platform.in_(platforms),
@@ -133,14 +143,43 @@ def campaign_wait_reason(db, campaign):
             MediaJob.state != "complete",
         )
         .order_by(MediaJob.created_at, MediaJob.id)
-        .limit(1)
-    ).first()
-    if idea:
+    )
+    for idea in ideas:
         if idea.owner_id and (owner := db.get(MediaJob, idea.owner_id)):
             destinations = _platform_names(list(owner.brief["media_destinations"]))
-            return f"Waiting for the admin's requested post idea on {destinations} ({owner.state})."
-        return f"Waiting for the admin's requested post idea on {_platform_names([idea.platform])} ({idea.state})."
-    return ""
+            yield {idea.platform}, f"Waiting for the admin's requested post idea on {destinations} ({owner.state})."
+        else:
+            yield {idea.platform}, f"Waiting for the admin's requested post idea on {_platform_names([idea.platform])} ({idea.state})."
+
+
+def campaign_wait_reason(db, campaign):
+    return next((reason for _, reason in _campaign_waits(db, campaign)), "")
+
+
+def campaign_destinations(db, settings, campaign):
+    """Restrict only this occurrence. Keep the saved selection and one clock for all destinations."""
+    from ..campaigns import platform_ready
+    from ..models import Account
+
+    platforms = campaign.brief["platforms"]
+    if campaign.brief.get("ad_only"):
+        # Paid creative goes to review and has no organic connection requirement.
+        reason = campaign_wait_reason(db, campaign)
+        if not reason and any(not (account := db.get(Account, p)) or account.paused for p in platforms):
+            reason = "Waiting for selected platforms to be unpaused."
+        return ([] if reason else platforms), reason
+
+    ready = [p for p in platforms if platform_ready(db, settings, p)]
+    if not ready:
+        return [], campaign_wait_reason(db, campaign) or "Waiting for a live, connected and unpaused platform."
+    waiting = set()
+    first_reason = ""
+    for targets, reason in _campaign_waits(db, campaign, ready=ready):
+        if not targets.isdisjoint(ready):
+            waiting.update(targets)
+            first_reason = first_reason or reason
+    eligible = [p for p in ready if p not in waiting]
+    return eligible, "" if eligible else first_reason
 
 
 def recent_media_jobs(db, campaign_id=None, *, include_review=True):

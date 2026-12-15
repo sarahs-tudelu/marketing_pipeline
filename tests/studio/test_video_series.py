@@ -13,7 +13,7 @@ from social.app import create_app
 from social.campaigns import import_campaigns
 from social.db import now
 from social.facts import load_facts, save_facts
-from social.models import Asset, MediaCampaign, MediaJob, Post
+from social.models import Account, Asset, MediaCampaign, MediaJob, Post
 from social.providers import Providers
 from social.publishing.pipeline import generate
 from social.publishing.scheduler import companion_posts, permitted, schedule
@@ -139,6 +139,43 @@ def test_tulia_uses_exact_editions_and_stops_after_last(db, settings, campaigns,
     assert len(db.scalars(select(Post)).all()) == 8
 
 
+@pytest.mark.parametrize("edition", ["Posts", "Widescreen"])
+def test_tulia_only_needs_the_connected_editions_and_resumes_in_sequence(
+    db, settings, campaigns, monkeypatch, edition,
+):
+    mini, _ = campaigns
+    series = Series.model_validate(mini.brief["series"])
+    enable(db, settings, monkeypatch, mini)
+    platforms = mini.brief["platforms"]
+    for p in platforms:
+        db.get(Account, p).paused = True
+    db.commit()
+    replenish_campaigns(db, settings)
+    assert mini.sequence == 0 and mini.enabled and "Waiting" in mini.error
+
+    selected = {p for p in platforms if series.edition(p) == edition}
+    for p in selected:
+        db.get(Account, p).paused = False
+    first = original(db, series.episodes[0], edition)
+    db.commit()
+    replenish_campaigns(db, settings)
+    posts = db.scalars(select(Post)).all()
+    assert {p.platform for p in posts} == selected and all(p.asset_ids == [first.id] for p in posts)
+    assert mini.sequence == 1 and mini.enabled and not mini.error
+    for post in posts:
+        post.status = "published"
+    for p in platforms:
+        db.get(Account, p).paused = False
+    second = {key: original(db, series.episodes[1], key) for key in ("Posts", "Widescreen")}
+    mini.next_run_at = now()
+    db.commit()
+    replenish_campaigns(db, settings)
+    drafts = db.scalars(select(Post).where(Post.status == "draft")).all()
+    assert mini.sequence == 2 and len(drafts) == 4
+    for post in drafts:
+        assert post.asset_ids == [second[series.edition(post.platform)].id]
+
+
 @pytest.mark.parametrize("problem", ["missing", "duplicate", "expired", "not_public", "demo_only", "removed", "facts"])
 def test_unavailable_episode_never_skips_or_partially_posts(db, settings, campaigns, monkeypatch, problem):
     mini, _ = campaigns
@@ -183,6 +220,20 @@ def test_construction_runs_independently_and_rotates(db, settings, campaigns, mo
     assert series_status(db, builds)["next"].title == "Shade in a zigzag"
     builds.sequence = 14
     assert series_status(db, builds)["next"].title == "A frame by the water"
+
+
+def test_construction_chooses_render_shape_from_working_accounts(db, settings, campaigns, monkeypatch, house_logo):
+    _, builds = campaigns
+    builds.brief = builds.brief | {"website": False}
+    enable(db, settings, monkeypatch, builds)
+    settings.runway_api_key = SecretStr("fixture")
+    settings.live_platforms = "linkedin"
+    replenish_campaigns(db, settings)
+    [job] = db.scalars(select(MediaJob)).all()
+    assert job.platform == "linkedin" and job.state == "queued"
+    assert requested_shapes(job.brief["prompt"])["linkedin"] == "landscape"
+    assert "Instagram" not in job.brief["prompt"] and "media_destinations" not in job.brief
+    assert builds.sequence == 1 and len(builds.brief["platforms"]) == 4
 
 
 def test_all_construction_storyboards_fit_the_builder(db, settings, house_logo):
