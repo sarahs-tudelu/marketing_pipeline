@@ -1,4 +1,7 @@
-{% with upload_form={'series_edition': request.query_params.get('edition', '')} %}{% include "upload_asset.html" %}{% endwith %}
+{% with upload_form={'series_edition': request.query_params.get('edition', '')},
+        rights_field_label='Usage rights for uploads', owner_field_label='File owner (optional)' %}
+  {% include "upload_asset.html" %}
+{% endwith %}
 {% include "drive_import.html" %}
 {% set lib = library %}{% set f = lib.filters %}{% set deleted_view = f.source == 'deleted' %}
 {% set check = lib.check %}

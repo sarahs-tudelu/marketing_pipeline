@@ -313,6 +313,7 @@
     });
     fileInput.files = transfer.files;
     queue.hidden = files.length === 0;
+    if (files.length) upload.querySelector("[data-edition-hint]")?.remove();
     details.hidden = upload.dataset.libraryUpload === "assets" && !files.length;
     const folder = upload.querySelector("[data-series-folder]");
     folder.hidden = !files.some(file => /^\d\d - .+\.mp4$/i.test(file.name)) && !folder.querySelector("select").value;

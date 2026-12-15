@@ -28,7 +28,8 @@ def test_drop_tulia_folder_uses_edition_and_keeps_only_direct_media(db, settings
             browser = await driver.chromium.launch(executable_path=browser_binary, headless=True)
             page = await browser.new_page()
             await page.route("**/*", lambda route: serve_studio_request(route, client))
-            await page.goto("http://studio.test/admin/assets")
+            await page.goto("http://studio.test/admin/assets?edition=Posts")
+            await playwright.expect(page.get_by_text("Tulia Mini · Posts")).to_be_visible()
             session = await page.context.new_cdp_session(page)
             data = {"items": [], "files": [str(folder)], "dragOperationsMask": 1}
             for kind in ("dragEnter", "dragOver", "drop"):
@@ -36,7 +37,8 @@ def test_drop_tulia_folder_uses_edition_and_keeps_only_direct_media(db, settings
             form = page.locator("form[data-library-upload]")
             await playwright.expect(form.locator("li")).to_have_count(2)
             await playwright.expect(form.locator('[name="series_edition"]')).to_have_value("Widescreen")
-            await playwright.expect(form.get_by_label("Usage rights")).to_have_value("")
+            await playwright.expect(page.get_by_text("Tulia Mini · Posts")).to_have_count(0)
+            await playwright.expect(page.get_by_label("Usage rights for uploads", exact=True)).to_have_value("")
             await browser.close()
 
     with TestClient(create_app(settings), base_url="http://studio.test") as client:
@@ -88,7 +90,7 @@ def test_library_drop_many_files_preserves_failed_queue(db, settings, assets, br
             await playwright.expect(form.locator("li")).to_have_count(3)
             assert not requests
             await form.get_by_label("Usage rights").select_option("public")
-            await form.get_by_label("Owner (optional)").fill("Studio fixtures")
+            await page.get_by_label("File owner (optional)", exact=True).fill("Studio fixtures")
             await form.get_by_role("button", name="Upload 3 files").click()
             await playwright.expect(form.get_by_role("alert")).to_contain_text("1 of 3 saved. bad.txt")
             assert len(requests) == 2

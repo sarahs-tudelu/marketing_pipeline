@@ -3,7 +3,7 @@
 {% if upload_form.get('filename') %}<p role="status">Upload did not complete for <b>{{ upload_form.filename }}</b>. Your entries are preserved; select the file again to retry.</p>{% endif %}
 <form method="post" action="/forms/assets" enctype="multipart/form-data" data-library-upload="{{ view }}" data-file-limit="{{ settings.max_upload_bytes }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  {% if upload_form.get('series_edition') in ['Posts', 'Widescreen'] %}<p><b>Tulia Mini · {{ upload_form.series_edition }}</b> · Drop the numbered MP4s from this folder.</p>{% endif %}
+  {% if upload_form.get('series_edition') in ['Posts', 'Widescreen'] %}<p data-edition-hint><b>Tulia Mini · {{ upload_form.series_edition }}</b> · Drop the numbered MP4s from this folder.</p>{% endif %}
   <label class="library-drop">Drop photos, videos or audio here
     <input type="file" name="file" aria-label="Media file" accept="image/*,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/flac" required>
     <small>Up to {{ (settings.max_upload_bytes / 1000000)|round(1) }} MB per file. Original bytes and embedded provenance are preserved.</small>
