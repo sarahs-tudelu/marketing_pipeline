@@ -142,7 +142,9 @@ def review_audio(db, settings, assets, context, facts, at, providers):
         return False, details | {"reason": "Some audio is unclear or incompletely understood; clarify or replace the soundtrack."}
     if not any(r["track_count"] for r in records):
         return True, details | {"reason": "No audio streams are present in the supplied media."}
-    allowed_products = {"company", context["product"]}
+    from .assets.provenance import fact_products
+
+    allowed_products = fact_products(context["product"], assets)
     for asset in assets:
         family = asset.tags.get("product_family") or asset.tags.get("product")
         allowed_products.update(family if isinstance(family, list) else [family] if isinstance(family, str) else [])

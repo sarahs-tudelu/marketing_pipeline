@@ -1,0 +1,90 @@
+# Verified software capabilities for the Tulia Mini demonstrations. Episode numbers are
+# references to the supplied text track and playlist, never evidence for a claim on their own.
+revision: tulia-2026-12-15
+reviewed_on: '2026-12-15'
+sources:
+  frontend: tudelu-frontend@8346499893f5add4385a7f92e67935a326732be6
+  backend: tudelu-backend@0dd93887a056bb8a836083bfa535032d25104449
+  studio: src/modules/public/ProjectDirectorStudio/
+  builder: apps/canopy-designer/src/
+claims:
+  TM01:
+    text: In Tudelü Design Studio, you can tell Tulia what you want to design and explore suggested designs.
+    limits: Tulia Mini is the demonstration series. Suggestions are concepts for review, without guarantees of feasibility or engineering approval.
+    episodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16]
+    evidence: [frontend:src/modules/public/TudeluAI/TudeluAIWelcome.tsx, studio:DesignExplorationCards.test.tsx]
+  TM02:
+    text: You can attach reference images and plans to a Design Studio conversation.
+    limits: References give design context. Never infer verified site measurements, clearances or engineering from an image.
+    episodes: [15, 16, 31, 32]
+    evidence: [studio:ProjectComposer.files.test.tsx, frontend:src/modules/public/TudeluAI/TudeluAIWelcome.tsx]
+  TM03:
+    text: Design Studio supports exploring custom outlines, including stepped and recessed shapes, for supported canopy designs.
+    limits: An example outline does not establish fabrication, structural feasibility or support for every shape.
+    episodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    evidence: [builder:masterDesign/cantileverCustomFootprints.native.test.js, studio:ProjectWhiteboard.test.tsx]
+  TM04:
+    text: In Design Studio’s Whiteboard, you can drag points, edit dimensions, undo changes and submit a sketch to the chat.
+    limits: These controls edit a design sketch. Measurements shown are examples, without site verification.
+    episodes: [22, 23, 28]
+    evidence: [builder:ui/whiteboard/canvas.js, builder:ui/whiteboard/index.js, builder:ui/whiteboard/dimensions.test.js, studio:ProjectWhiteboard.test.tsx]
+  TM05:
+    text: Design Studio can show different fascia profiles for compatible designs.
+    limits: No promise that a particular profile or height is available on every system.
+    episodes: [24]
+    evidence: [builder:masterDesign/fasciaHeights.native.test.js]
+  TM06:
+    text: In supported Design Studio layouts, you can explore different fixed louver angles and spacing.
+    limits: Configuration changes in the model only. Do not imply motorized movement, positioning on site, shading results or universal compatibility.
+    episodes: [29, 30]
+    evidence: [builder:masterDesign/masterDesignCapabilityRegistry.base.roof-louvers.js]
+  TM07:
+    text: Design Studio can provide a PDF of the shop drawings for a supported design.
+    limits: Treat drawings as preliminary for review. No sheet counts, stamped designs, compliance, engineering sign-off or readiness for construction.
+    episodes: [11, 12, 14, 18, 28, 33, 34, 35, 36, 37, 38]
+    evidence: [studio:ProjectInspector.output-row.tsx, studio:useProjectShopDrawingLifecycle.export-deadline.test.tsx]
+  TM08:
+    text: Design Studio can generate a bill of materials for a supported design.
+    limits: A project-specific parts list does not establish stock, final quantities, cost or fabrication approval.
+    episodes: [13, 18, 19]
+    evidence: [studio:ProjectConceptViewer.tsx, studio:DesignBillOfMaterials.tsx]
+  TM09:
+    text: Design Studio can show an estimate based on the selected design and available pricing.
+    limits: No quoted amounts, price comparisons, savings, fees, shipping, taxes, availability or guaranteed totals.
+    episodes: [17, 19]
+    evidence: [studio:freeDesignPricing.test.ts, studio:CustomMaterialEstimate.test.tsx]
+  TM10:
+    text: Design Studio can export a supported 3D model as a GLB file.
+    limits: No guarantee of compatibility with a particular external application.
+    episodes: [25]
+    evidence: [studio:ProjectConceptViewer.exports.test.tsx]
+  TM11:
+    text: Design Studio offers a DXF download for supported CAD exports.
+    limits: No guarantee of a particular view, third-party compatibility, completeness or engineering approval.
+    episodes: [26]
+    evidence: [studio:ProjectInspector.cad-downloads.test.tsx]
+  TM12:
+    text: You can download a saved cut list as a CSV file for supported designs in Design Studio.
+    limits: The file belongs to the selected design revision. Do not promise production readiness or universal availability.
+    episodes: [20, 21, 27]
+    evidence: [studio:ProjectConceptViewer.tsx, studio:cutListArtifact.contract.test.ts]
+  TM13:
+    text: Design Studio can create a link to share a saved design.
+    limits: Use only when sharing is available. Do not promise particular recipient permissions, privacy or synchronization.
+    episodes: [39]
+    evidence: [studio:ProjectChatShareButton.test.tsx, backend:src/ai/ai-builder-chats/design-share.project.spec.ts]
+  TM14:
+    text: You can ask the website assistant to find your saved assistant projects in My Work.
+    limits: Applies to the owner’s saved website assistant projects. Studio chat history is separate.
+    episodes: [40]
+    evidence: [frontend:apps/canopy-designer/server/crm/savedAssistant.js]
+  TM15:
+    text: Tudelü order information can include order status and, when available, carrier and tracking details.
+    limits: No promise of live tracking, automatic updates, access to another customer’s orders or a delivery date.
+    episodes: [41]
+    evidence: [backend:src/fulfillment/order/order-customer.projection.ts]
+  TM16:
+    text: For signed-in users, the website assistant can refer to their saved Tudelü reminders.
+    limits: Reading saved reminders only. No promise to create, send or deliver a reminder at a particular time or through a particular channel.
+    episodes: [42]
+    evidence: [frontend:apps/canopy-designer/server/crm/savedAssistant.js]

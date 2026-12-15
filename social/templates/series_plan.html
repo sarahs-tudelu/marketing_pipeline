@@ -4,6 +4,14 @@
 {% if plan.next %}
 <p><strong>Up next · {{ plan.next.title }}</strong></p>
 {% if originals %}
+<p>Studio fits the recording to each platform, keeps the original narration and adds the Tudelu logo before review.</p>
+{% if not plan.tulia_facts %}
+<form method="post" action="/forms/media-campaigns/{{ c.id }}/tulia-facts">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="facts_id" value="{{ c.brief.facts_id }}">
+  <button>Add verified Tulia facts</button>
+  <small>Creates a new version for future episodes. Existing posts and expiry dates stay unchanged.</small>
+</form>
+{% endif %}
 <p>{{ plan.ready }} of {{ plan.ready + plan.missing|length }} remaining files linked. Drop the numbered MP4s from one folder at a time.</p>
 <div class="actions">{% for edition in plan.editions.values()|unique %}
   <a class="button" href="/admin/assets?edition={{ edition }}#library-upload">Upload {{ edition }} videos</a>
@@ -25,5 +33,5 @@
 </details>
 <p>Approved facts · {{ plan.facts }}
   {% if not plan.has_facts %}<strong class="error">No current facts. Select an updated version before starting.</strong>
-  {% elif plan.expires %} · Current claims expire by {{ plan.expires.strftime('%Y-%m-%d') }}. Choose updated facts before then.{% endif %}</p>
+  {% elif plan.expires %} · Next claim expiry on {{ plan.expires.strftime('%Y-%m-%d') }}. Review dated facts before then.{% endif %}</p>
 {% else %}<p>All {{ plan.total }} episodes have been queued. The series stops here.</p>{% endif %}

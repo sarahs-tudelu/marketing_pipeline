@@ -32,6 +32,7 @@ def media_form_values(form):
             "key",
             "brand_logo",
             "ad_logo",
+            "screen_recording",
             MUSIC_TAG,
         )
     }
@@ -46,6 +47,10 @@ def media_form_arguments(values):
         raise ValueError('Tags must be a JSON object, for example {"product": "company"}.') from None
     if not isinstance(tags, dict):
         raise ValueError("Tags must be a JSON object")
+    if values.get("screen_recording") == "on":
+        if values["source"] == "ai_generated":
+            raise ValueError("Only captured software demonstrations can be marked as screen recordings.")
+        tags["capture_type"] = "screen_recording"
     if values.get("brand_logo") == "on":
         # Marks the official logo used for video end cards.
         tags = tags | {"brand_logo": True}

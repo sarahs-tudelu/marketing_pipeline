@@ -20,8 +20,10 @@
       <option value="">No series</option>
       {% for edition in ['Posts', 'Widescreen'] %}<option {{ 'selected' if upload_form.get('series_edition') == edition else '' }}>{{ edition }}</option>{% endfor %}
     </select>
-    <small>Choose the folder these MP4s came from. Upload each edition separately and keep the numbered filenames.</small>
+    <small>Upload each edition separately with the numbered filenames. Tulia Mini recordings are recognized automatically.</small>
   </label>
+  <label class="checkbox"><input type="checkbox" name="screen_recording" {{ 'checked' if upload_form.get('screen_recording') }}>Screen recording of a software demo</label>
+  <small>For recorded interfaces, including demos of AI software. Select AI-edited below if AI changed the footage.</small>
   <label>Source<select name="source">{% for source, label in [('company','Company media (no AI generation or editing)'),('ai_generated','AI-generated'),('ai_edited','AI-edited real media')] %}<option value="{{ source }}" {{ 'selected' if upload_form.get('source', 'company') == source else '' }}>{{ label }}</option>{% endfor %}</select></label>
   <p>For AI media, select AI-generated or AI-edited and provide the model and prompt. This enables visual review and platform AI disclosure.</p>
   {% with values=upload_form %}{% include "rights_fields.html" %}{% endwith %}

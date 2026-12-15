@@ -11,6 +11,8 @@ from social.assets.image_provenance import verify_asset_metadata
 from social.assets.provenance import (
     asset_source_error,
     asset_type,
+    fact_products,
+    media_kind,
     real_drive_media_error,
     requires_ai_review,
 )
@@ -41,11 +43,9 @@ from ..security import public_url
 from ..storage import load_assets, storage
 from . import editorial
 from .lifecycle import PostConflict, lock_post, transition
+from .testimonials import possible_testimonial
 
 URL_RE = re.compile(r"https?://[^\s<>]+")
-TESTIMONIAL_RE = re.compile(
-    r"testimonial|review|customer\s+(?:says|said|loves)|[\u201c\u201d\"]|\b[1-5][ -]star\b", re.I
-)
 
 
 def post_link(post, url):
@@ -208,7 +208,8 @@ def check_rights(db, assets, at, live):
     return not details, details
 
 
-def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=False, *, caption_only=False):
+def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=False, *, caption_only=False,
+             preparation_issue=""):
     at = at or now()
     providers = providers or Providers(settings)
     from social.ads.platforms import PAID_ONLY
@@ -217,6 +218,9 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     profile = platform_profile(settings, post.platform, paid=post.ad_only)
     facts = Facts.model_validate(db.get(FactSheet, post.facts_id).document)
     assets = load_assets(db, post.asset_ids)
+    needed = any(requires_ai_review(a) for a in assets)
+    kind = media_kind(assets, needed)
+    allowed_products = fact_products(post.product, assets)
     run_id = uid()
     results = []
 
@@ -236,7 +240,6 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     def grounding():
         expected = render(post.parts, profile, facts, post.platform, settings, paid=post.ad_only)
         ids = caption_fact_ids(post.parts)
-        allowed_products = {post.product, "company"}
         relevant = all(f.product in allowed_products for f in facts.facts if f.id in ids)
         return expected == post.caption and ids == post.fact_ids and relevant, {
             "fact_ids": ids,
@@ -323,7 +326,8 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
     check(
         "testimonials",
         lambda: (
-            not (TESTIMONIAL_RE.search(post.caption) or any(f.kind == "testimonial" for f in selected))
+            not (possible_testimonial(post.caption, software="design_studio" in allowed_products)
+                 or any(f.kind == "testimonial" for f in selected))
             or any(
                 a.tags.get("real_customer_content") and a.customer_permission and a.permission_reference
                 for a in assets
@@ -331,7 +335,6 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
             {},
         ),
     )
-    needed = any(requires_ai_review(a) for a in assets)
     check("disclosure", lambda: check_disclosure(post, assets, live, settings=settings))
 
     check("rights", lambda: check_rights(db, assets, at, live))
@@ -339,7 +342,13 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         check("drive_media", lambda: (not (error := real_drive_media_error(db, assets)), {"reason": error}))
     check("media", lambda: (not (errors := media_errors(assets, profile, post.platform)), {"errors": errors}))
     # Every video has sound and ends with a cut to the Tudelu logo.
-    check("video_finish", lambda: (not (errors := video_rule_errors(assets)), {"reasons": errors}))
+    def video_finish():
+        errors = video_rule_errors(assets)
+        if preparation_issue:
+            errors.append(preparation_issue)
+        return not errors, {"reasons": errors}
+
+    check("video_finish", video_finish)
     check(
         "provenance_integrity",
         lambda: (
@@ -411,7 +420,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         "platform": post.platform,
         "product": post.product,
         "content_kind": post.kind,
-        "media_kind": "ai_inspiration" if needed else "real_media",
+        "media_kind": kind,
         "execution_mode": "live" if live else "dry_run",
         "public_publication": live,
         "at": at.isoformat(),
@@ -461,7 +470,7 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
         )
 
     def vision_review():
-        if not needed and not any(a.tags.get("repair_routes") for a in assets):
+        if kind != "screen_recording" and not needed and not any(a.tags.get("repair_routes") for a in assets):
             return True, {"reason": "Company media; AI vision check not required"}
         # Measured from the pixels, not judged from the sampled frames the visual check sees.
         frozen = still_clips(db, settings, assets)
@@ -553,8 +562,11 @@ def run_gate(db, settings, post, *, human_actor=None, editorial_note=None, **kwa
         db.rollback()
         raise PostConflict("This post has already changed status. Refresh its page before running checks.")
     from social.assets.video_provenance import prepare_video_declarations
+    from social.studio.editing.platform_media import prepare_for_review
 
-    if prepare_video_declarations(db, settings, post) and human_actor:
+    prepared, issue = prepare_for_review(db, settings, post)
+    declared = prepare_video_declarations(db, settings, post)
+    if (prepared or declared) and human_actor:
         # The approval was for the old file. Show the checked delivery copy for a fresh approval.
         human_actor = None
         post.human_review_required = True
@@ -565,7 +577,7 @@ def run_gate(db, settings, post, *, human_actor=None, editorial_note=None, **kwa
 
         if post.platform in PAID_ONLY:
             kwargs["live"] = not requires_simulation(db, post)
-    results, assets = evaluate(db, settings, post, **kwargs)
+    results, assets = evaluate(db, settings, post, preparation_issue=issue, **kwargs)
     transition(db, post, "checked", "Automated checks completed")
     accept = bool(human_actor) and human_actor != ACTOR and editorial_note is not None
     failures = [c.name for c in results if not c.passed and not (accept and editorial.can_accept(c))]

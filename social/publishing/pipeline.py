@@ -4,7 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from social.ads.platforms import AD_PLATFORMS, PAID_ONLY
-from social.assets.provenance import real_drive_media_error, requires_ai_review
+from social.assets.provenance import fact_products, media_kind, real_drive_media_error, requires_ai_review
 from social.studio.recovery import CAPTION_FAILED, caption_error
 
 from ..config import PLATFORMS, REAL_MEDIA_ONLY, platform_profile, profiles
@@ -137,6 +137,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         .limit(8)
     ).all()
     limits = fact_limits(facts)
+    products = fact_products(post.product, assets)
     # Ads carry no hashtags: each one is a way out of the ad that the tracked link doesn't count.
     brand_tags = [] if post.ad_only else facts.hashtags.get(post.platform, [])[: profile.hashtag_limit]
     context = {
@@ -151,7 +152,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
         "facts": [
             f.model_dump(mode="json") | ({"limits": limits[f.id]} if f.id in limits else {})
             for f in facts.facts
-            if active(f, now()) and f.product in {post.product, "company"}
+            if active(f, now()) and f.product in products
         ],
         "brand_voice": facts.brand_voice,
         "banned_phrases": facts.banned_phrases,
@@ -161,8 +162,7 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
             "content_slots": 0 if post.ad_only else max(profile.hashtag_limit - len(brand_tags), 0),
         },
         "ai_disclosure": post.ai_disclosure,
-        # Real company media shows completed projects; AI media is inspiration for how they can be used.
-        "media_kind": "ai_inspiration" if post.ai_disclosure else "real_media",
+        "media_kind": media_kind(assets, post.ai_disclosure),
         "style_brief": {
             "variant": variant,
             "tone": [
@@ -221,7 +221,8 @@ def caption_proposal(db, settings, post, providers=None, *, revision_request="",
             MediaJob.post_id == post.id, MediaJob.brief["series_episode"].as_string().is_not(None)
         ))
         if episode:
-            context["media_kind"] = "design_study"
+            if context["media_kind"] != "screen_recording":
+                context["media_kind"] = "design_study"
             context["style_brief"]["series_direction"] = episode["series_direction"]
             context["media"][0]["idea"] = episode["prompt"]
             context["media"][0]["episode"] = episode["series_episode"]

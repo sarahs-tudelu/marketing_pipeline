@@ -317,6 +317,8 @@ def ingest(
 
         rights_expire_at = rights_expire_at.astimezone(timezone.utc).replace(tzinfo=None)
     media = inspect_media(data, filename, settings)
+    if tags.get("capture_type") == "screen_recording" and not media["mime"].startswith("video/"):
+        raise ValueError("Choose a video file for a screen recording.")
     from .studio.generation.video_rules import background_music_error
 
     if error := background_music_error(media.get("mime"), source, generator, prompt, tags):

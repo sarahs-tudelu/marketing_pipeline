@@ -20,6 +20,7 @@ from social.publishing.human_review import lock_delivery
 from .planning.creative_brief import CreativeBrief, validate_sources
 from .planning.idea_plan import Shot
 from .planning.idea_signals import END_CARD_SECONDS, MIN_CLIP_SECONDS
+from .tulia_facts import includes_capabilities
 
 TULIA = Path(__file__).parents[1] / "resources" / "tulia.yaml"
 
@@ -90,7 +91,8 @@ def episode_tags(filename, edition):
     match = next((ep for ep in series.episodes if ep.file == filename), None)
     if not match or edition not in ("Posts", "Widescreen"):
         raise ValueError("Choose a numbered Tulia MP4 with its original playlist filename and folder.")
-    return {"series": series.id, "series_edition": edition, "product": match.product}
+    return {"series": series.id, "series_edition": edition, "product": match.product,
+            "capture_type": "screen_recording"}
 
 
 def episode_files(db, series, brief, episodes):
@@ -137,15 +139,18 @@ def series_status(db, campaign):
     remaining = series.remaining(campaign.sequence)
     episodes = [item for item in remaining if isinstance(item, Episode)]
     resolved, issues = episode_files(db, series, brief, episodes) if episodes else ({}, {})
-    facts = Facts.model_validate(db.get(FactSheet, brief.facts_id).document)
+    document = db.get(FactSheet, brief.facts_id).document
+    facts = Facts.model_validate(document)
     current = [f for f in facts.facts if active(f, now()) and not facts.demo_only]
+    if not series.episodes:
+        current = [f for f in current if f.product != "design_studio"]
     return {
         "total": len(series.episodes or series.builds), "next": remaining[0] if remaining else None,
         "remaining": remaining, "ready": len(resolved), "missing": issues,
         "editions": {p: series.edition(p) for p in brief.platforms},
         "facts": facts.version, "has_facts": bool(current),
-        "expires": max((f.valid_until.date() for f in current), default=None)
-        if all(f.valid_until for f in current) else None,
+        "tulia_facts": includes_capabilities(document),
+        "expires": min((f.valid_until.date() for f in current if f.valid_until), default=None),
     }
 
 
@@ -157,9 +162,10 @@ def next_slot(db, campaign, brief):
         return series, None
     slot = remaining[0]
     facts = Facts.model_validate(db.get(FactSheet, brief.facts_id).document)
-    if facts.demo_only or not any(
-        active(f, now()) and f.product in (slot.product, "company") for f in facts.facts
-    ):
+    products = {slot.product, "company"}
+    if isinstance(slot, Episode):
+        products.add("design_studio")
+    if facts.demo_only or not any(active(f, now()) and f.product in products for f in facts.facts):
         raise ValueError(f"Select current approved facts for {slot.title} before continuing the series.")
     return series, slot
 

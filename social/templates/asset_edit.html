@@ -23,6 +23,9 @@
       <label>Generation/edit prompt<textarea name="prompt" rows="3">{{ values.get('prompt', '') }}</textarea></label>
     </div>
     <label>Product/campaign tags (JSON)<textarea name="tags" rows="4">{{ values.get('tags', '{}') }}</textarea></label>
+    {% if a.media.mime.startswith('video/') and not a.tags.get('series') %}
+    <label class="checkbox"><input type="checkbox" name="screen_recording" {{ 'checked' if values.get('screen_recording') == 'on' else '' }}>Screen recording of a software demo</label>
+    {% endif %}
     <label class="checkbox"><input type="checkbox" name="brand_logo" {{ 'checked' if values.get('brand_logo') == 'on' else '' }}>This is the Tudelu logo</label>
     <label class="checkbox"><input type="checkbox" name="background_music" {{ 'checked' if values.get('background_music') == 'on' else '' }}>Ambient music for real videos (audio you own or have licensed, not AI-made)</label>
     <label class="checkbox"><input type="checkbox" name="real_customer_content" {{ 'checked' if values.get('real_customer_content') == 'on' else '' }}>This depicts real customer content</label>

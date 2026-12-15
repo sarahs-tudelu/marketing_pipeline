@@ -59,7 +59,7 @@ def install(app, settings, page, templates):
         }
         try:
             arguments = media_form_arguments(values)
-            # These two tags have dedicated controls in the editor.
+            # These tags have dedicated controls in the editor.
             for key in ("brand_logo", "real_customer_content", MUSIC_TAG):
                 arguments["tags"].pop(key, None)
                 if values[key] == "on":

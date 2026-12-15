@@ -15,6 +15,7 @@ from social.prompts.studio.library import VISUAL_DESCRIPTION
 
 from ..db import now
 from ..storage import storage
+from .provenance import media_kind, requires_ai_review
 
 
 class VisualSummary(BaseModel):
@@ -146,6 +147,7 @@ def ensure_visual_summary(db, settings, asset):
                             "basis": basis,
                             "sampled_timestamps_seconds": timestamps,
                             "source": asset.source,
+                            "media_kind": media_kind([asset], requires_ai_review(asset)),
                             "limitations": limitations,
                         }
                     )

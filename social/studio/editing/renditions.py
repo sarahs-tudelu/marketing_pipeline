@@ -113,7 +113,8 @@ def video_rendition(data, width, height, duration, soundtrack=None, *, start=0):
     return video_sequence([(data, start, duration)], width, height, soundtrack)
 
 
-def video_sequence(clips, width, height, soundtrack=None, *, require_full_duration=False, transforms=None, playback_rates=None):
+def video_sequence(clips, width, height, soundtrack=None, *, require_full_duration=False, transforms=None,
+                   playback_rates=None, max_bytes=100_000_000):
     """Join ordered source intervals, retaining their audio timing or replacing the soundtrack.
 
     `transforms` optionally gives each clip a function that turns a decoded frame into the output-sized
@@ -126,7 +127,12 @@ def video_sequence(clips, width, height, soundtrack=None, *, require_full_durati
         video = target.add_stream("libx264", rate=30)
         video.width, video.height, video.pix_fmt = width, height, "yuv420p"
         video.gop_size = 60  # Two-second keyframe spacing also fits Facebook Reels' 2-5 second GOP limit.
-        video.options = {"crf": "21", "preset": "veryfast"}
+        # Cap bursts well below the 25 Mbps delivery limit. Reserve room for stereo AAC,
+        # MP4 headers and the encoder buffer even when the finished video runs 90 seconds.
+        seconds = sum(clip[2] for clip in clips)
+        kbps = min(16_000, max(128, int(max_bytes * 8 * 0.9 / 1000 / max(seconds, 1)) - 256))
+        video.options = {"crf": "21", "preset": "veryfast", "maxrate": f"{kbps}k",
+                         "bufsize": f"{kbps // 2}k"}
         next_index = 0
         # Add the audio stream before writing the MP4 header; absent clips get timed silence.
         has_audio = soundtrack is not None

@@ -89,6 +89,8 @@ def create_app(settings=None):
     from .studio.editing.video_repair import REPAIR_LABELS
     templates.env.globals["repair_labels"] = REPAIR_LABELS
     templates.env.globals["source_query"] = source_query
+    from .assets.provenance import is_screen_recording
+    templates.env.globals["is_screen_recording"] = is_screen_recording
     templates.env.globals["studio_review_url"] = studio_review_url
     templates.env.globals["studio_review_states"] = STUDIO_REVIEW_STATES
     templates.env.filters["money"] = money

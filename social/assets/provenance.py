@@ -1,6 +1,37 @@
 """Keep AI creation records, review and disclosure consistent."""
 
 
+def is_tulia_episode(asset):
+    tags = asset.tags or {}
+    return (
+        tags.get("series") == "tulia-mini" and tags.get("series_edition") in ("Posts", "Widescreen")
+        and (asset.media or {}).get("mime", "").startswith("video/")
+    )
+
+
+def is_screen_recording(asset):
+    """Capture describes the scene. It never changes the underlying AI declaration."""
+    tags = asset.tags or {}
+    return (
+        asset.source in {"company", "ai_edited"}
+        and (asset.media or {}).get("mime", "").startswith("video/")
+        and (tags.get("capture_type") == "screen_recording" or is_tulia_episode(asset))
+    )
+
+
+def media_kind(assets, ai):
+    if len(assets) == 1 and is_screen_recording(assets[0]):
+        return "screen_recording"
+    return "ai_inspiration" if ai else "real_media"
+
+
+def fact_products(product, assets):
+    products = {product, "company"}
+    if len(assets) == 1 and (is_screen_recording(assets[0]) or is_tulia_episode(assets[0])):
+        products.add("design_studio")
+    return products
+
+
 def requires_ai_review(asset):
     # The generator/prompt fields describe AI creation, not camera/encoder metadata.
     # Legacy uploads could retain these fields while incorrectly selecting company.
@@ -24,8 +55,14 @@ def source_error(source, generator, prompt, tags):
 
 
 def asset_source_error(asset):
-    if asset.source == "company" and (asset.media or {}).get("embedded_provenance", {}).get("ai_declared"):
-        return "Embedded IPTC metadata declares AI media; correct its Source and creation record"
+    from .image_provenance import TYPES
+
+    embedded = (asset.media or {}).get("embedded_provenance", {})
+    if embedded.get("ai_declared"):
+        if asset.source == "company":
+            return "Embedded IPTC metadata declares AI media; correct its Source and creation record"
+        if embedded.get("digital_source_type") != TYPES.get(asset.source):
+            return "Embedded IPTC declaration conflicts with the selected AI source. Verify the creation record."
     return source_error(
         asset.source, (asset.generator or "").strip(), (asset.prompt or "").strip(), asset.tags or {}
     )

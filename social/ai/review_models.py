@@ -87,7 +87,7 @@ def vision_context(context):
         **({"repair_library": context["repair_library"]} if context.get("repair_library") else {}),
         "product_constraints": current_constraints(),
         "rendering_guidelines": rendering_policy(),
-        **{key: context[key] for key in ("platform", "product", "at", "execution_mode", "public_publication")
+        **{key: context[key] for key in ("platform", "product", "media_kind", "at", "execution_mode", "public_publication")
            if key in context},
         # Product names and availability only. Claim limits ("do not imply rainproof seating") are caption
         # rules that the caption review applies; read as picture rules they forbid ordinary scenes.

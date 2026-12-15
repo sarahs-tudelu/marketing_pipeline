@@ -39,6 +39,24 @@ def install(app, settings, page):
         )
         return RedirectResponse("/admin/media-studio#recurring", status_code=303)
 
+    @app.post("/forms/media-campaigns/{campaign_id}/tulia-facts", dependencies=mutation)
+    def add_tulia_facts(campaign_id: str, request: Request, db: DB, facts_id: Annotated[str, Form()]):
+        from social.studio.tulia_facts import upgrade_tulia_campaign
+
+        campaign = lock_campaign(db, campaign_id)
+        if not campaign:
+            raise HTTPException(404, "Campaign not found")
+        if campaign.brief.get("facts_id") != facts_id:
+            raise HTTPException(409, "The campaign’s facts changed. Refresh before adding the Tulia facts.")
+        try:
+            sheet = upgrade_tulia_campaign(db, campaign)
+            db.commit()
+        except ValueError as exc:
+            db.rollback()
+            return page(request, db, "media-studio", error_message=friendly(exc), status_code=400)
+        request.session["notice"] = f"Future Tulia Mini episodes will use {sheet.version}."
+        return RedirectResponse(f"/admin/media-studio#campaign-{campaign_id}", status_code=303)
+
     @app.post("/api/media-jobs", dependencies=mutation)
     def create_media_job(payload: CreativeBrief, request: Request, db: DB):
         jobs = queue_prompt(db, settings, payload, request.state.prompt_account)

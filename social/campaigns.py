@@ -210,7 +210,12 @@ def import_campaigns(db, settings, path, *, add_platforms=False, account=None):
             if unknown := sorted(set(values) - FIELDS):
                 raise ValueError(f"Unknown fields: {', '.join(unknown)}")
             series = Series.model_validate(values.pop("series")) if "series" in values else None
-            brief = CreativeBrief(**values, facts_id=sheet.id, create_posts=True, workflow="automatic")
+            chosen = sheet
+            if series_id == "tulia-mini" and not version:
+                from .studio.tulia_facts import with_tulia_facts
+
+                chosen = with_tulia_facts(db, sheet)
+            brief = CreativeBrief(**values, facts_id=chosen.id, create_posts=True, workflow="automatic")
             validate_campaign(db, settings, brief)
             if series:
                 series.validate_brief(brief)

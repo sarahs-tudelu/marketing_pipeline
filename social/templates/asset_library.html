@@ -60,6 +60,7 @@
         </td>
         <td>{{ a.original_name }}<small>{{ a.id }}</small>
           {% if a.tags.get('series') == 'tulia-mini' %}<small>Tulia Mini · {{ a.tags.get('series_edition') }}</small>{% endif %}
+          {% if is_screen_recording(a) %}<small>Screen recording</small>{% endif %}
           {% if a.removed_at %}<small>Deleted {{ a.removed_at.strftime('%Y-%m-%d %H:%M') }} UTC{{ ' by ' ~ a.removed_by if a.removed_by else '' }}; kept for the posts that use it.</small>{% endif %}
           <div class="actions"><a class="button" href="{{ asset_url }}" target="_blank" rel="noopener noreferrer">View asset</a>
             {% if a.removed_at %}

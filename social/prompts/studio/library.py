@@ -4,6 +4,8 @@ VISUAL_DESCRIPTION = (
     "Describe only what is visibly present in these images for a social caption writer. "
     "Summarize subjects, setting, composition, colors, mood and observed actions in 2-4 sentences. "
     "List clearly readable visible text separately, without treating it as verified claims. "
+    "For a screen_recording, describe the visible software interaction. Distinguish interface branding, "
+    "prompts and model annotations from advertising copy or a physical installation. "
     "Do not infer product performance, identities, location, customer experiences, facts, or audio. "
     "For video, describe how the scene unfolds across the supplied chronological sampled frames, "
     "such as camera movement or changing light, and only changes those frames support. "

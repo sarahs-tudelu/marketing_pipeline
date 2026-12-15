@@ -259,13 +259,15 @@ def test_library_videos_get_the_logo_ending_and_library_music(db, settings, fact
     assert storage(settings).read(clip.storage_key) == seed_media(duration=5)[1]
 
 
-def test_held_real_video_gets_the_logo_ending_and_library_music(db, settings, facts, logo):  # noqa: F811
+def test_held_real_video_gets_the_logo_ending_and_library_music(db, settings, facts, request):  # noqa: F811
     track = music_track(db, settings, "calm.wav", 330)
     old = ingest(db, settings, seed_media(duration=5)[1], "old.mp4", rights="public")
     post = draft(db, "tiktok", "Old video", [old.id], facts.id, human_review_required=False)
     generate(db, settings, post)
     run_gate(db, settings, post)
     assert post.status == "held"
+    # A new upload makes the manual action available to a post held before there was a logo.
+    uploaded_logo = request.getfixturevalue("logo")
     with TestClient(create_app(settings)) as client:
         page = client.get(f"/posts/{post.id}").text
         assert "Every video needs sound and must end with a cut to the Tudelu logo." in page
@@ -276,7 +278,7 @@ def test_held_real_video_gets_the_logo_ending_and_library_music(db, settings, fa
         assert response.status_code == 200, response.text
     db.refresh(post)
     copy = db.get(Asset, post.asset_ids[0])
-    assert post.status == "awaiting_review" and copy.tags["end_card"]["asset_id"] == logo.id
+    assert post.status == "awaiting_review" and copy.tags["end_card"]["asset_id"] == uploaded_logo.id
     assert copy.tags["ambient_music"]["asset_id"] == track.id and abs(copy.media["duration"] - 8) < 0.2
 
 
