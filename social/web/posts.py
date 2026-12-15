@@ -171,6 +171,7 @@ def install(app, settings, engine, page):
         ad_platform: str | None = None,
         source_asset_id: str | None = None,
         ad_audience: str | None = None,
+        note: str = "",
     ):
         post = visible_post(db, post_id, request)
         return apply_action(
@@ -186,6 +187,7 @@ def install(app, settings, engine, page):
             ad_platform,
             source_asset_id,
             ad_audience,
+            note,
         )
 
     @app.post("/forms/posts", dependencies=mutation)
@@ -408,6 +410,7 @@ def install(app, settings, engine, page):
                 form.get("ad_platform"),
                 form.get("source_asset_id") or None,
                 form.get("ad_audience") or None,
+                str(form.get("note", "")),
             )
         except PostBusy:
             db.rollback()
@@ -436,8 +439,10 @@ def install(app, settings, engine, page):
             return page(request, db, "post", post, error_message=str(exc), status_code=400, post_values=typed)
         if action == "restart" and post.status == "deleted":
             return RedirectResponse(f"/admin/create?from_post={post.id}", status_code=303)
+        if action == "approve_anyway" and post.status == "held":
+            request.session["notice"] = "A required check still blocks this post. Review the findings below."
         if (
-            action == "approve"
+            action in {"approve", "approve_anyway"}
             and not post.ad_only
             and source == "media-queue"
             and post.status in DELIVERY_STATES

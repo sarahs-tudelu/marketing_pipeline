@@ -11,6 +11,52 @@ from social.publishing.gate import run_gate
 pytestmark = pytest.mark.skipif(not os.getenv('BROWSER_BINARY'), reason='BROWSER_BINARY is not configured')
 
 
+def test_approve_anyway_confirmation_for_held_post(db, settings, post, monkeypatch):
+    from social.providers import Providers, Review
+    from tests.web.test_studio_ui import serve_studio_request
+
+    playwright = pytest.importorskip("playwright.async_api")
+    monkeypatch.setattr(Providers, "review", lambda *args: Review(score=0.1, reasons=["Review wording"]))
+    run_gate(db, settings, post)
+    assert post.status == "held"
+
+    async def exercise(client):
+        async with playwright.async_playwright() as driver:
+            browser = await driver.chromium.launch(executable_path=os.environ["BROWSER_BINARY"], headless=True)
+            page = await browser.new_page(viewport={"width": 390, "height": 844})
+            page.set_default_timeout(8000)
+            await page.route("**/*", lambda route: serve_studio_request(route, client, follow_redirects=False))
+            await page.goto(f"http://studio.test/posts/{post.id}?source=media-queue")
+            approve = page.get_by_role("button", name="Approve anyway", exact=True)
+            await playwright.expect(approve).to_be_visible()
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            await page.get_by_label("Approval note (optional)").fill("Wording reviewed.")
+            messages = []
+
+            async def confirm(dialog):
+                messages.append(dialog.message)
+                if len(messages) == 1:
+                    await dialog.dismiss()
+                else:
+                    await dialog.accept()
+
+            page.on("dialog", confirm)
+            await approve.click()
+            await playwright.expect(approve).to_be_enabled()
+            assert "schedule a simulation" in messages[0]
+            await page.set_viewport_size({"width": 1440, "height": 960})
+            await approve.click()
+            await playwright.expect(page.get_by_role("heading", name="Published posts", exact=True)).to_be_visible()
+            await playwright.expect(page).to_have_url("http://studio.test/admin/published-posts#simulated-linkedin")
+            assert len(messages) == 2
+            await browser.close()
+
+    with TestClient(create_app(settings), base_url="http://studio.test") as client:
+        asyncio.run(exercise(client))
+    db.refresh(post)
+    assert post.status == "scheduled" and post.dry_run
+
+
 def test_review_workspace_preview_approval_stop_and_restart(db, settings, post, tmp_path):
     playwright = pytest.importorskip('playwright.async_api')
     post.human_review_required = True

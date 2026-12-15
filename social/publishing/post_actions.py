@@ -29,6 +29,7 @@ def apply_action(
     ad_platform=None,
     source_asset_id=None,
     ad_audience=None,
+    note="",
 ):
     if action in {"check", "approve", "reject", "edit", "tiktok_status"}:
         lock_post(db, post)
@@ -63,10 +64,10 @@ def apply_action(
         post = create(db, settings, post, actor, confirmed_removed)
     elif action in {"delete", "restart"}:
         delete_draft(db, post, actor)
-    elif action == "approve":
+    elif action in {"approve", "approve_anyway"}:
         from .human_review import approve
 
-        approve(db, settings, post, actor, reviewed_digest)
+        approve(db, settings, post, actor, reviewed_digest, anyway=action == "approve_anyway", note=note)
         if post.status == "approved" and not post.ad_only:
             schedule(db, settings, post)
     elif action == "stop":

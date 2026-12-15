@@ -39,6 +39,7 @@ from ..providers import PAID_DESTINATION, Providers
 from ..reporting import usage
 from ..security import public_url
 from ..storage import load_assets, storage
+from . import editorial
 from .lifecycle import PostConflict, lock_post, transition
 
 URL_RE = re.compile(r"https?://[^\s<>]+")
@@ -537,12 +538,16 @@ def evaluate(db, settings, post, at=None, providers=None, url_client=None, live=
             {"live": live, "demo_facts": facts.demo_only, "ai_mode": settings.ai_mode},
         ),
     )
+    if not caption_only:
+        editorial.apply_at_delivery(db, post, assets, results, live)
     db.flush()
     return results, assets
 
 
 @usage.for_post
-def run_gate(db, settings, post, *, human_actor=None, **kwargs):
+def run_gate(db, settings, post, *, human_actor=None, editorial_note=None, **kwargs):
+    from social.ads.switches import ACTOR
+
     lock_post(db, post)
     if post.status != "generated":
         db.rollback()
@@ -562,7 +567,8 @@ def run_gate(db, settings, post, *, human_actor=None, **kwargs):
             kwargs["live"] = not requires_simulation(db, post)
     results, assets = evaluate(db, settings, post, **kwargs)
     transition(db, post, "checked", "Automated checks completed")
-    failures = [c.name for c in results if not c.passed]
+    accept = bool(human_actor) and human_actor != ACTOR and editorial_note is not None
+    failures = [c.name for c in results if not c.passed and not (accept and editorial.can_accept(c))]
     if failures:
         post.human_approved_digest = ""
         transition(db, post, "held", ", ".join(failures))
@@ -573,14 +579,18 @@ def run_gate(db, settings, post, *, human_actor=None, **kwargs):
         if post.human_review_required and post.human_approved_digest != post.approved_digest:
             transition(db, post, "awaiting_review", "All checks passed; waiting for human review")
         else:
-            from social.ads.switches import ACTOR
-
             reason = "All checks passed"
-            if human_actor:
-                # The record says who approved: a person, or Studio where administrators allow it.
+            if accept:
+                warnings = ", ".join(c.name.replace("_", " ") for c in results if not c.passed)
+                reason = "Approve anyway · " + (warnings or "No editorial findings on recheck")
+                if editorial_note:
+                    reason += " · " + editorial_note
+            elif human_actor:
                 reason = ("Approved without a person, as administrators allow; all checks passed"
                           if human_actor == ACTOR else "Human approved this media and caption; all checks passed")
             transition(db, post, "approved", reason, human_actor or "pipeline")
+            if accept:
+                editorial.record(db, post, results, human_actor, editorial_note, kwargs.get("live", False))
     from social.studio.editing.clip_replace import source_job
 
     repair_job = source_job(db, post)

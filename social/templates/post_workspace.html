@@ -70,6 +70,16 @@
     {% if post.error %}<p class="error">{{ post.error }}</p>{% endif %}
     {% if post.status == 'awaiting_review' %}<p class="muted">{% if console_ad %}Review the wording and media for placement in {{ post.platform|ad_platform }}. Approval runs the checks again.{% elif post.ad_only %}Approve the caption and media for paid review in Ads Optimizer.{% else %}Approval reruns all checks and schedules {{ 'live delivery' if post_wants_live else 'a simulated post' }}. Changes to this content require another review.{% endif %}</p>
     <form method="post" action="/forms/posts/{{ post.id }}/approve{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="reviewed_digest" value="{{ reviewed_digest }}"><button class="primary">{{ 'Approve ad creative' if post.ad_only else 'Approve & schedule' }}</button></form>{% endif %}
+    {% if can_approve_anyway %}
+    <form method="post" action="/forms/posts/{{ post.id }}/approve_anyway{{ post_query }}"
+          data-confirm="Accept editorial findings for this exact caption and media and {{ 'approve the creative for separate paid review' if post.ad_only else 'schedule live delivery' if post_wants_live else 'schedule a simulation' }}? Your decision will be recorded.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="reviewed_digest" value="{{ reviewed_digest }}">
+      <p>Accept caption, visual, audio, duplicate and video branding warnings for this version, including at delivery. Rights, disclosure, fact validity and platform checks still apply.</p>
+      <label>Approval note (optional)<input name="note" maxlength="500" placeholder="Why these findings are acceptable"></label>
+      <button>Approve anyway</button>
+    </form>
+    {% endif %}
     <div class="actions">
     {% for action,label,statuses in [('generate','Generate caption',['draft']),('check','Run automated checks',['generated','held']),('schedule','Schedule post',['approved']),('stop','Stop scheduled post',['approved','scheduled']),('tiktok_status','Check TikTok completion',['awaiting_manual'])] %}
     {% if post.status in statuses and not (post.ad_only and action in ["schedule", "stop"]) and not (action == 'check' and not post.caption) %}<form method="post" action="/forms/posts/{{ post.id }}/{{ action }}{{ post_query }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ 'danger' if action == 'stop' else '' }}">{{ label }}</button></form>{% endif %}{% endfor %}
@@ -95,7 +105,7 @@
 {% if media_changes and not media_changes.pending %}{% include 'post_changes.html' %}{% endif %}
 {% include 'post_clips.html' %}
 <section><details><summary>Lifecycle</summary><ol class="timeline">{% for t in history %}<li><b>{{ t.to_status|replace('_',' ') }}</b><small>{{ t.created_at }} UTC · {{ t.actor }}</small><p>{{ t.reason }}</p></li>{% endfor %}</ol></details></section>
-<section><h2>Check history</h2>{% for c in checks %}<details><summary><span class="{{ 'pass' if c.passed else 'error' }}">{{ 'PASS' if c.passed else 'HOLD' }}</span> {{ c.name|replace('_',' ') }} <small>{{ c.created_at }}</small></summary><pre>{{ json.dumps(c.details,indent=2) }}</pre></details>{% else %}<p>No checks yet.</p>{% endfor %}</section>
+<section><h2>Check history</h2>{% for c in checks %}<details><summary><span class="{{ 'pass' if c.passed else 'error' }}">{{ 'ACCEPTED' if c.details.get('admin_approval') or c.name == 'editorial_approval' else 'PASS' if c.passed else 'HOLD' }}</span> {{ c.name|replace('_',' ') }} <small>{{ c.created_at }}</small></summary><pre>{{ json.dumps(c.details,indent=2) }}</pre></details>{% else %}<p>No checks yet.</p>{% endfor %}</section>
 <section><details><summary>Request audit</summary><p>Credentials are redacted. Binary bodies reference the preserved asset bytes and their checksums.</p>
   {% for r in requests %}<details><summary>{{ r.step }} · {{ r.state }} · {{ 'simulated' if r.dry_run else 'live' }}</summary>
     <pre>{{ json.dumps(dict(r.request.items()|rejectattr(0, 'equalto', 'embedding')), indent=2) }}</pre>

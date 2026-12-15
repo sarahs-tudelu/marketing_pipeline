@@ -105,6 +105,7 @@
     "generate-asset": ["Generating media…", "Creating your media. This may take a few minutes."],
     check: ["Checking post…", "Reviewing the caption, facts, and media."],
     approve: ["Rechecking post…", "Checking the reviewed content before scheduling."],
+    approve_anyway: ["Rechecking post…", "Checking publication requirements and recording your decision."],
     edit: ["Saving and checking…", "Reviewing your changes."],
     delete: ["Deleting draft…", "Removing this draft from your workspace."],
     "delete-published": ["Deleting post…", "Waiting for confirmation."],

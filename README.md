@@ -180,7 +180,7 @@ Create fresh posts for live publication. Already scheduled dry-run posts remain 
 
 - **Kill switch:** Stop all publishing at the top of every admin page. The worker checks it before each HTTP step. It cannot recall a request already accepted by a platform. Resuming preserves queued work.
 - **Platform pause:** Pause or resume one account in **Automation & connections**. A policy/permission rejection pauses immediately; repeated failures pause at `FAILURE_PAUSE_THRESHOLD`. Authentication refresh failures also pause and alert. Fix the issue before resuming.
-- **Held queue:** Open Needs attention, inspect stored check reasons, correct fact selections/assets/facts, and choose Recheck & approve. This runs all gates again; human approval cannot override a failing check. Reject marks the post failed.
+- **Held queue** · Open **Needs attention** to inspect the findings. Correct the caption, facts or assets and run the checks again, or use [Approve anyway](#approve-anyway) for editorial findings you accept.
 - **Drafts.** Choose **Delete draft** on the dashboard, the post detail page, or a completed post in **In progress** to remove an unpublished post and cancel its schedule. The asset files and audit history are kept. If delivery may already have started, the app keeps the post for review.
 - **Review and delivery.** In **In progress**, open **Start review slideshow** to move through ready posts. Failed or held items have their own section. After approval, open **Published posts** and expand a platform under **Real posts** or **Simulated posts** to check delivery.
 - **Progress:** Generation, upload and other submitted forms show an animated status indicator and disable repeated submission. Returning with the browser's Back button restores the controls. Reduced-motion preferences are respected.
@@ -228,5 +228,13 @@ Optional browser checks: install `playwright` in your development environment an
 Agent workflows are included at [content generation](.agents/skills/tudelu-content/SKILL.md) and [post review](.agents/skills/tudelu-post-review/SKILL.md). The adapter boundary in `social/adapters/base.py` allows a unified official posting provider to replace one adapter without changing generation, gates or scheduling. No automatic publishing permission is granted by an agent skill.
 
 User-created posts (including one-off ideas, next-post requests, library drafts and human retries) pass automated checks, then wait in `awaiting_review`. The post workspace previews the actual ordered publishing media beside its caption. **Approve & schedule** rechecks and records the exact content digest; scheduling and delivery both enforce that approval. Caption/media/permission edits invalidate it. Recurring organic campaign posts schedule automatically after their checks pass, including when the pipeline repairs shared media. Each destination keeps its own review requirement through the repair. **Stop scheduled post** removes a reservation and requires human approval to resume. Delivery already started or uncertain cannot be stopped/deleted through this workflow. **Delete & try again** preserves the media and audit, and opens the original idea for a new plan.
+
+### Approve anyway
+
+Open a post with a finished caption and media. An administrator can add an optional note and select **Approve anyway** on a draft, generated post, held post or post awaiting review. The confirmation identifies live scheduling, simulation or separate paid review. A post with a replacement in progress must wait for that replacement or its cancellation. Stop a scheduled post before reviewing it again.
+
+This decision accepts automated caption, picture, audio, duplicate and video branding findings, including missing sound or a logo ending. It applies to that version of that platform's post through delivery. **Check history** marks accepted findings and retains the automated verdict. **Lifecycle** shows who approved the post and their note. Stopping, editing or replacing the post requires a new decision.
+
+Checks still run. Missing reviews, unverifiable repost sources, usage rights, consent, disclosure, fact validity, explicit brand bans, media integrity and platform requirements can still hold the post. Posting limits, account controls, simulations and paid review remain in effect. Automatic approval uses the ordinary checks.
 
 Deleted drafts are hidden from post lists, In progress and its polling API. Existing deleted drafts disappear automatically; internal delivery and generation audit records remain available to prevent unsafe retries.

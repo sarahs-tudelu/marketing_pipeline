@@ -24,6 +24,8 @@ from social.assets.library import (
 from social.assets.rights import RIGHTS, rights_label
 from social.publishing.availability import LABELS
 from social.publishing.delivery_privacy import requires_simulation
+from social.publishing.editorial import REVIEW_STATES
+from social.publishing.human_review import require_no_replacement, require_unpublished
 from social.publishing.retries import block_reason, original_post
 from social.reporting import website
 from social.reporting.analytics import dashboard as performance_dashboard
@@ -149,9 +151,17 @@ def post_context(db, settings, post, *, editor):
     context["promotion"] = draft_promotions(db, [post]).get(post.id)
     if post.ad_only and post.platform in console.CONSOLES:
         context["console_ad"] = console.material(db, post, assets)
-    if post.status == "awaiting_review":
-        context["reviewed_digest"] = content_digest(post, assets) if None not in assets else ""
+    if post.status in REVIEW_STATES:
+        context["reviewed_digest"] = content_digest(post, assets) if assets and None not in assets else ""
         context["post_wants_live"] = not requires_simulation(db, post) and settings.wants_live(post.platform, db.get(Account, post.platform))
+        if context["reviewed_digest"] and post.caption.strip():
+            try:
+                require_unpublished(db, post)
+                require_no_replacement(db, post)
+            except ValueError:
+                pass  # The in-progress delivery or replacement has its own controls.
+            else:
+                context["can_approve_anyway"] = True
     if post.status in caption_editing.EDITABLE:
         context.update(caption_editing.context(db, settings, post))
     if post.status == "published":
